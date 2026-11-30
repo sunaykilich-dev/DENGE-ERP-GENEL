@@ -58,6 +58,9 @@ export interface IsSerisi {
   cihaz_durumu_aciklama?: string | null;
   onarim_bilgisi?: string | null;
   aksesuarlar?: { kind: string; qty: number; description?: string | null }[] | null;
+  /** 2026-11-30: listeden ya da "Diğer" ile elle yazılan marka/model. */
+  marka?: string | null;
+  model?: string | null;
 }
 
 export type CihazDurumu = "CALISIYOR" | "ARIZALI" | "HASARLI" | "PARCA_EKSIK";
@@ -76,6 +79,9 @@ export interface CihazBilgisi {
   cihaz_durumu_aciklama?: string | null;
   onarim_bilgisi?: string | null;
   aksesuarlar?: { kind: string; qty: number; description?: string | null }[] | null;
+  /** 2026-11-30: listeden ya da "Diğer" ile elle yazılan marka/model. */
+  marka?: string | null;
+  model?: string | null;
 }
 
 export const DURUM_RENKLERI: Record<string, string> = {
@@ -690,6 +696,11 @@ export const teknikServisApi = {
     id: number,
     govde: { seri_no?: string | null; frekans?: Record<string, unknown> | null; version: number | null },
   ) => api.put<CihazBilgisiDurumu>(`${isYolu(id)}/cihaz-bilgisi`, govde),
+  /** Açılış formu marka/model açılır listesi (2026-11-30). */
+  markaModelleri: (birim?: string) =>
+    api.get<{ marka: string; modeller: string[] }[]>(
+      `${TS}/isler/marka-modelleri` + (birim ? `?birim=${encodeURIComponent(birim)}` : ""),
+    ),
   kutukCihazlari: (birim: string, musteriId: number, adresId?: number | null) =>
     api.get<KutukCihazi[]>(
       `${TS}/isler/kutuk-cihazlari?birim=${encodeURIComponent(birim)}&musteri_id=${musteriId}` +

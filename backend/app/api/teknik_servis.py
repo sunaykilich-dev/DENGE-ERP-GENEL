@@ -171,6 +171,9 @@ class CihazBilgisiAlanlari(BaseModel):
     onarim_bilgisi: str | None = Field(default=None, max_length=4000)
     # 2026-11-25: cihazla gelen aksesuarlar (atölye türleri; doğrulama serviste).
     aksesuarlar: list[CihazAksesuariIn] | None = Field(default=None, max_length=50)
+    # 2026-11-30: listeden seçilen ya da "Diğer" ile elle yazılan marka/model.
+    marka: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=80)
 
 
 class CihazNotuIn(CihazBilgisiAlanlari):
@@ -1043,6 +1046,15 @@ async def kutuk_cihazlari(
     return await cihaz_bilgisi.musteri_cihazlari(
         db, user, birim=birim, musteri_id=musteri_id, adres_id=adres_id
     )
+
+
+@router.get("/isler/marka-modelleri", response_model=None)
+async def marka_modelleri(
+    db: DbDep, user: Okuyucu, birim: str | None = Query(default=None, max_length=20)
+) -> list[dict[str, Any]]:
+    """İş açma formu: cihaz marka/model açılır listesi (2026-11-30). Listede
+    olmayan marka/model ekranda "Diğer" ile elle yazılır."""
+    return await cihaz_notlari.marka_modelleri(db, birim)
 
 
 @router.get("/isler/form-verileri", response_model=None)
