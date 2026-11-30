@@ -2404,6 +2404,14 @@ export function ServisIsListesi({
           <span className="fl-kucuk-gri">/</span>
         ),
     },
+    {
+      title: "Kaydı Açan",
+      key: "acan",
+      width: 130,
+      align: "center",
+      responsive: ["xl"],
+      render: (_, r) => <span className="fl-kucuk-gri">{r.acan?.ad ?? "—"}</span>,
+    },
   ];
 
   const listeMenusu = [

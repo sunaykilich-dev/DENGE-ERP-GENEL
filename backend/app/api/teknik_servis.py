@@ -650,7 +650,9 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
         db, {s.address_id for s in sos if s.address_id}
     )
     ekipler = await _ekipler(db, idler)
-    adlar = await _kisi_adlari(db, {a.user_id for e in ekipler.values() for a in e})
+    adlar = await _kisi_adlari(
+        db, {a.user_id for e in ekipler.values() for a in e} | {s.created_by for s in sos}
+    )
     beklemeler = await is_emirleri.aktif_bekleme_nedenleri(db, idler)
     satirlar = []
     for s in sos:
@@ -680,6 +682,10 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                     {"id": sorumlu.user_id, "ad": adlar.get(sorumlu.user_id)} if sorumlu else None
                 ),
                 "ekip_sayisi": len(ekip),
+                # Kaydı açan personel (2026-11-30, listede bildirenin yanında).
+                "acan": (
+                    {"id": s.created_by, "ad": adlar.get(s.created_by)} if s.created_by else None
+                ),
                 "iletisim_ad": s.iletisim_ad,
                 "iletisim_telefon": _telefon(user, s.iletisim_telefon),
                 "aktif_bekleme": beklemeler.get(s.id),

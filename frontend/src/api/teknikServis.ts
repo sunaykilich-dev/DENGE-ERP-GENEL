@@ -135,6 +135,8 @@ export interface IsSatiri {
   closed_at: string | null;
   sorumlu: { id: number; ad: string | null } | null;
   ekip_sayisi: number;
+  /** Kaydı açan personel (yoksa null: içe aktarma/sistem). */
+  acan?: { id: number; ad: string | null } | null;
   iletisim_ad: string | null;
   iletisim_telefon: string | null;
   aktif_bekleme: string | null;
