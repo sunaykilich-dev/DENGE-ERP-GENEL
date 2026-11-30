@@ -5,8 +5,9 @@ Elektronik güvenlik cihazlarını, Mobilite kendi ürünlerini görür) ya da O
 olur (her şirket görür). Görünürlük kuralı `services/sirket_kapsami.py`'de.
 
 Kimlik politikası türden gelir: seri numaralı cihaz (`CIHAZ_SERILI`) → SERI_NO;
-aksesuar, sarf ve hizmet → kimliksiz (YOK, adetle izlenir). IMEI'li takip
-cihazı bu profilden açılmaz — onun kaydı cihaz profiliyle ve ürün ekranından.
+"Cihaz (IMEI)" → IMEI (takip cihazı, dashcam; 2026-11-30); aksesuar, sarf ve
+hizmet → kimliksiz (YOK, adetle izlenir); "Yedek parça" → kimliksiz ve
+`yedek_parca` işaretli (servis parça açılış stoğu bunu ister).
 
 Anahtar ürün kodudur (`uq_products_code`): sistemde olan kod çakışma verir,
 varsayılan ATLA; "güncelle" kararıyla dosyada dolu alanlar yazılır.
@@ -34,7 +35,16 @@ TUR_ESLEME: dict[str, tuple[str, str]] = {
     "sarf": ("AKSESUAR", "YOK"),
     "malzeme": ("AKSESUAR", "YOK"),
     "hizmet": ("HIZMET", "YOK"),
+    # 2026-11-30 stok aktarımı: IMEI'li takip cihazı ve kamera (Mobilite).
+    "cihaz (imei)": ("CIHAZ_SERILI", "IMEI"),
+    "cihaz imei": ("CIHAZ_SERILI", "IMEI"),
+    "imei": ("CIHAZ_SERILI", "IMEI"),
+    # Servis yedek parçası: adetle izlenir, `yedek_parca` işaretli açılır
+    # (parça açılış stoğu ve servis parça hareketi bunu ister).
+    "yedek parca": ("AKSESUAR", "YOK"),
+    "parca": ("AKSESUAR", "YOK"),
 }
+YEDEK_PARCA_YAZIMLARI = {"yedek parca", "parca"}
 ORTAK_YAZIMLARI = {"", "ortak", "hepsi", "tum sirketler", "tumu"}
 
 KOLON = Product.__table__.c
@@ -46,7 +56,9 @@ SUTUNLAR = (
     Sutun(
         "tur",
         ("Tür", "Tur"),
-        aciklama="Cihaz (seri no'lu) / Aksesuar / Hizmet. Boşsa Aksesuar.",
+        aciklama=(
+            "Cihaz (seri no'lu) / Cihaz (IMEI) / Aksesuar / Yedek parça / Hizmet. Boşsa Aksesuar."
+        ),
         ham=True,
     ),
     Sutun(
@@ -104,8 +116,13 @@ class UrunProfili(Profil):
             tur = tr_normkey(clean_cell(ham.get("tur")) or "aksesuar")
             if tur in TUR_ESLEME:
                 r.veri["type"], r.veri["identity_kind"] = TUR_ESLEME[tur]
+                if tur in YEDEK_PARCA_YAZIMLARI:
+                    r.veri["yedek_parca"] = True
             else:
-                r.hatalar.append(f"tür tanınmadı: {ham.get('tur')} (Cihaz / Aksesuar / Hizmet)")
+                r.hatalar.append(
+                    f"tür tanınmadı: {ham.get('tur')} "
+                    "(Cihaz / Cihaz (IMEI) / Aksesuar / Yedek parça / Hizmet)"
+                )
 
             try:
                 r.veri["sirket"] = _sirket_coz(clean_cell(ham.get("sirket")) or "")
@@ -188,6 +205,8 @@ class UrunProfili(Profil):
                 mevcut.updated_by = user_id
                 sayac["guncellendi"] += 1
                 continue
+            if "yedek_parca" in veri:  # parti satırı metin olarak saklanır
+                veri["yedek_parca"] = str(veri["yedek_parca"]).lower() == "true"
             db.add(Product(**veri, created_by=user_id))
             sayac["eklendi"] += 1
         await db.flush()

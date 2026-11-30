@@ -147,3 +147,12 @@ class TestHat:
         Sağlama sorusunun cevabı "hayır"dır, istisna değil."""
         assert iccid_luhn_ok("MSISDN:+905014693254") is False
         assert iccid_luhn_ok("ABCDEFGHIJKLMNOPQRST") is False
+
+
+def test_clean_cell_excel_satir_basi_artigini_atar() -> None:
+    """2026-11-30: '_x000d_' ürün koduna/adına giriyordu."""
+    from app.services.normalize import clean_cell
+
+    assert clean_cell("SNCLR.ANTN.0003_x000d_") == "SNCLR.ANTN.0003"
+    assert clean_cell("HYTERA AN0148H07_x000D_ VHF ANTEN") == "HYTERA AN0148H07 VHF ANTEN"
+    assert clean_cell("satır\r\nikinci") == "satır\nikinci"

@@ -306,6 +306,38 @@ class TestUrunProfili:
         assert urunler["HZM.0001"].sirket is None
         assert urunler["HZM.0001"].type == "HIZMET"
 
+    async def test_imei_cihaz_ve_yedek_parca_turu(self, client, kullanici_ac, db):
+        """2026-11-30 stok aktarımı: takip cihazı IMEI'li, servis parçası işaretli."""
+        await _giris(client, kullanici_ac)
+        r = await _yukle(
+            client,
+            "urun",
+            xlsx(
+                [
+                    ["Ürün Kodu", "Tanım", "Tür", "Şirket"],
+                    ["MOB.STK.T1", "GS900 ARAÇ TAKİP CİHAZI", "Cihaz (IMEI)", "MOBILITE"],
+                    ["GUV.YDP.T1", "D733 BUZZER", "Yedek parça", "ELEKTRONIK"],
+                ]
+            ),
+        )
+        assert r.status_code == 201, r.text
+        assert all(not s["hatalar"] for s in r.json()["satirlar"])
+        parti_id = r.json()["parti"]["id"]
+        u = await client.post(f"/api/ice-aktarma/partiler/{parti_id}/uygula", json={})
+        assert u.json()["sonuc"]["eklendi"] == 2
+        urunler = {
+            p.code: p
+            for p in (
+                await db.scalars(
+                    select(Product).where(Product.code.in_(["MOB.STK.T1", "GUV.YDP.T1"]))
+                )
+            ).all()
+        }
+        assert urunler["MOB.STK.T1"].identity_kind == "IMEI"
+        assert urunler["MOB.STK.T1"].yedek_parca is False
+        assert urunler["GUV.YDP.T1"].identity_kind == "YOK"
+        assert urunler["GUV.YDP.T1"].yedek_parca is True
+
     async def test_mukerrer_kod_ve_taninmayan_deger_hata(self, client, kullanici_ac):
         await _giris(client, kullanici_ac)
         r = await _yukle(

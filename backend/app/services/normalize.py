@@ -75,9 +75,14 @@ def validate_imei(raw: str | int | float) -> str:
     return text
 
 
+# Excel hücredeki satır başını (CR) bazen "_x000D_" kaçışıyla yazar ve openpyxl
+# bunu düz metin bırakır; ürün kodu/adı bu artıkla kayda giriyordu (2026-11-30).
+_EXCEL_CR = re.compile(r"_x000d_|\r", re.IGNORECASE)
+
+
 def _stringify(raw: str | int | float) -> str:
     if isinstance(raw, str):
-        return raw.strip()
+        return _EXCEL_CR.sub("", raw).strip()
     if isinstance(raw, int):
         return str(raw)
     if isinstance(raw, float):
