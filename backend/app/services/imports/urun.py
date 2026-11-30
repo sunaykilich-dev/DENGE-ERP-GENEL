@@ -175,7 +175,8 @@ class UrunProfili(Profil):
                         "kayit_id": mevcut.id,
                         "aciklama": (
                             f"{mevcut.code} — {mevcut.name} zaten kayıtlı. Güncellenirse ad, "
-                            "şirket, birim, marka ve not yazılır; tür ve kimlik değişmez."
+                            "şirket, birim, marka ve not yazılır (Tür 'Yedek parça' ise parça "
+                            "olarak işaretlenir); tür ve kimlik değişmez."
                         ),
                     }
         return sonuclar
@@ -202,6 +203,10 @@ class UrunProfili(Profil):
                     if alan in veri:
                         setattr(mevcut, alan, veri[alan])
                 mevcut.sirket = satir["veri"].get("sirket")
+                # "Yedek parça" türüyle güncellenen serisiz ürün parça olarak
+                # işaretlenir (2026-11-30: katalogdaki parçalar işaretsiz açılmıştı).
+                if str(veri.get("yedek_parca")).lower() == "true" and mevcut.identity_kind == "YOK":
+                    mevcut.yedek_parca = True
                 mevcut.updated_by = user_id
                 sayac["guncellendi"] += 1
                 continue

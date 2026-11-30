@@ -309,8 +309,12 @@ async def denge_stogu(
     sonuc = []
     for u in urunler:
         serili = u.identity_kind in ("IMEI", "SERI_NO")
+        # Seri numaralı üründe de adet hareketi olabilir: depo sayımından seri
+        # listesi olmadan açılan stok (2026-11-30 sahip kararı). Elde = kayıtlı
+        # cihazlar + seri okutulmamış adet.
+        seri_okutulmamis = serisiz.get(u.id, 0) if serili else 0
         if serili:
-            elde = sum(durumlar.get((u.id, d), 0) for d in ELDEKI)
+            elde = sum(durumlar.get((u.id, d), 0) for d in ELDEKI) + seri_okutulmamis
             yolda = sum(durumlar.get((u.id, d), 0) for d in YOLDAKI)
             ayrilmis = sum(durumlar.get((u.id, d), 0) for d in AYRILMIS)
             sahada = sum(durumlar.get((u.id, d), 0) for d in ("AKTIF", "MONTAJ_BEKLIYOR"))
@@ -337,6 +341,7 @@ async def denge_stogu(
                     konum: adet for (pid, konum), adet in konumlar.items() if pid == u.id and adet
                 },
                 "servis_deposunda": 0 if serili else servis_deposunda.get(u.id, 0),
+                "seri_okutulmamis": seri_okutulmamis,
             }
         )
     return sonuc
@@ -355,19 +360,16 @@ async def stok_hareketi(
 ):
     """Serisiz ürüne stok hareketi yazar.
 
-    Serili üründe kullanılmaz: orada adet, cihaz kayıtlarının kendisidir ve
-    ikinci bir sayaç tutmak iki rakamın ayrışması demekti.
+    Seri numaralı üründe de kabul edilir (2026-11-30 sahip kararı): depoda
+    seri listesi olmadan sayılmış cihazlar "seri okutulmamış adet" olarak
+    durur; çıkışı da adetle düşülür. Cihaz kaydı açıldıkça bu adet sayımla
+    azaltılmalıdır (ikisi `denge_stogu`'nda toplanır).
     """
     from app.models import Product, StockMovement
 
     urun = await db.get(Product, product_id)
     if urun is None or urun.is_deleted:
         raise TransferHatasi(f"Ürün bulunamadı: {product_id}")
-    if urun.identity_kind in ("IMEI", "SERI_NO"):
-        raise TransferHatasi(
-            f"{urun.code} seri numarasıyla takip ediliyor; adet stok hareketi girilemez. "
-            "Cihazları tek tek kaydedin ya da toplu içe aktarın."
-        )
     if qty == 0:
         raise TransferHatasi("Adet sıfır olamaz")
     if warehouse_id is not None:

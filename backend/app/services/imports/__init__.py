@@ -92,6 +92,8 @@ _EK_PROFIL_MODULLERI = (
     "app.services.imports.servis_talep",
     # 2026-11-24: organizasyon listesinden toplu kullanıcı (rol + şirket + giriş).
     "app.services.imports.kullanici",
+    # 2026-11-30: depo sayım listesinden stok açılışı (depoyu da açar).
+    "app.services.imports.stok_acilis",
 )
 
 

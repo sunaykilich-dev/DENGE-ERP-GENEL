@@ -338,6 +338,23 @@ class TestUrunProfili:
         assert urunler["GUV.YDP.T1"].identity_kind == "YOK"
         assert urunler["GUV.YDP.T1"].yedek_parca is True
 
+    async def test_guncelleme_yedek_parca_isaretler(self, client, kullanici_ac, urun_ac, db):
+        u = await urun_ac("PRC.1", identity_kind="YOK", type="AKSESUAR")
+        urun_id = u.id
+        await _giris(client, kullanici_ac)
+        r = await _yukle(
+            client,
+            "urun",
+            xlsx([["Ürün Kodu", "Tanım", "Tür"], ["PRC.1", "D733 ANAKART", "Yedek parça"]]),
+        )
+        parti_id = r.json()["parti"]["id"]
+        u = await client.post(
+            f"/api/ice-aktarma/partiler/{parti_id}/uygula", json={"kararlar": {"1": "guncelle"}}
+        )
+        assert u.json()["sonuc"]["guncellendi"] == 1, u.text
+        db.expire_all()
+        assert (await db.get(Product, urun_id)).yedek_parca is True
+
     async def test_mukerrer_kod_ve_taninmayan_deger_hata(self, client, kullanici_ac):
         await _giris(client, kullanici_ac)
         r = await _yukle(
@@ -1144,3 +1161,57 @@ class TestKullaniciProfili:
             client, "kullanici", xlsx([self.BASLIK, ["A B", "DEPO", "", "", "", "", ""]])
         )
         assert r.status_code == 403
+
+
+class TestStokAcilisProfili:
+    """2026-11-30: depo sayım listesinden açılış; depo dosyadan açılır."""
+
+    async def test_depoyu_acar_adet_yazar_ikinci_kez_yuklenmez(
+        self, client, kullanici_ac, urun_ac, db
+    ):
+        from app.models import Warehouse
+
+        await urun_ac("KBL.1", "YOK", type="AKSESUAR", sirket="TELEKOM")
+        await urun_ac("PNC.1", "SERI_NO", type="CIHAZ_SERILI", sirket="TELEKOM")
+        db.add(Warehouse(code="SRV-X", name="Servis X", birim="GUVENLIK", servis_deposu=True))
+        await db.commit()
+        await _giris(client, kullanici_ac)
+        dosya = xlsx(
+            [
+                ["Ürün Kodu", "Depo Kodu", "Depo Adı", "Birim", "Adet"],
+                ["KBL.1", "tlk-mrk", "Telekom Deposu", "HABERLESME", 40],
+                ["PNC.1", "TLK-MRK", "Telekom Deposu", "HABERLESME", "233"],
+            ]
+        )
+        r = await _yukle(client, "stok_acilis", dosya)
+        assert r.status_code == 201, r.text
+        s = r.json()["satirlar"]
+        assert all(not x["hatalar"] for x in s), s
+        assert any("Depo açılacak" in u for u in s[0]["uyarilar"])
+        assert any("seri okutulmamış" in u for u in s[1]["uyarilar"])
+        u = await client.post(
+            f"/api/ice-aktarma/partiler/{r.json()['parti']['id']}/uygula", json={}
+        )
+        assert u.json()["sonuc"]["eklendi"] == 2, u.text
+
+        depo = await db.scalar(select(Warehouse).where(Warehouse.code == "TLK-MRK"))
+        assert depo.birim == "HABERLESME" and not depo.servis_deposu
+        ozet = {x["kod"]: x for x in (await client.get("/api/stok/ozet")).json()}
+        assert ozet["KBL.1"]["elde"] == 40
+        assert ozet["PNC.1"]["elde"] == 233 and ozet["PNC.1"]["seri_okutulmamis"] == 233
+
+        # İkinci açılış ve servis deposu reddedilir.
+        r = await _yukle(client, "stok_acilis", dosya)
+        assert all(any("daha önce" in h for h in x["hatalar"]) for x in r.json()["satirlar"])
+        r = await _yukle(
+            client,
+            "stok_acilis",
+            xlsx([["Ürün Kodu", "Depo Kodu", "Adet"], ["KBL.1", "SRV-X", 1]]),
+        )
+        assert any("servis" in h for h in r.json()["satirlar"][0]["hatalar"])
+        r = await _yukle(
+            client,
+            "stok_acilis",
+            xlsx([["Ürün Kodu", "Depo Kodu", "Adet"], ["KBL.1", "YOK-DEPO", 1]]),
+        )
+        assert any("Depo Adı ve Birim" in h for h in r.json()["satirlar"][0]["hatalar"])
