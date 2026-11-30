@@ -21,6 +21,7 @@ import {
   type IsSerisi,
 } from "../api/teknikServis";
 import { AksesuarSecici, aksesuarTemizle } from "./AksesuarSecici";
+import { MarkaModelAlanlari } from "./MarkaModelSecici";
 
 type KodAd = { kod: string; ad: string };
 
@@ -48,13 +49,17 @@ const MUSTERIYE = (
 export function CihazBilgisiAlanlari({
   onek,
   aksesuarTurleri,
+  birim,
 }: {
   onek: (string | number)[];
+  /** Marka/model listesini işin birimine göre daraltır (2026-11-30). */
+  birim?: string;
   /** Verilirse cihazla gelen aksesuar kutucukları da gösterilir (2026-11-25). */
   aksesuarTurleri?: KodAd[];
 }) {
   return (
     <>
+      <MarkaModelAlanlari onek={onek} birim={birim} />
       <Row gutter={12}>
         <Col xs={24} sm={10}>
           <Form.Item name={[...onek, "cihaz_durumu"]} label={<>Cihaz durumu{MUSTERIYE}</>}>
@@ -105,8 +110,10 @@ export function CihazlarBolumu({
   seriler,
   duzenlenebilir,
   onKaydedildi,
+  birim,
 }: {
   isId: number;
+  birim?: string;
   seriler: IsSerisi[];
   duzenlenebilir: boolean;
   onKaydedildi: () => void;
@@ -131,6 +138,8 @@ export function CihazlarBolumu({
           notlar: secili.notlar ?? undefined,
           onarim_bilgisi: secili.onarim_bilgisi ?? undefined,
           aksesuarlar: (secili.aksesuarlar ?? []).map((a) => ({ ...a })),
+          marka: secili.marka ?? undefined,
+          model: secili.model ?? undefined,
         },
       });
     }
@@ -169,12 +178,15 @@ export function CihazlarBolumu({
               )
             }
           >
+            <Satir etiket="Marka / model" deger={[s.marka, s.model].filter(Boolean).join(" ") || null} />
             <Satir etiket="Durum açıklaması" deger={s.cihaz_durumu_aciklama} />
             <Satir etiket="Müşteri şikâyeti" deger={s.musteri_sikayeti} />
             <Satir etiket="Notlar" deger={s.notlar} />
             <Satir etiket="Onarım bilgisi" deger={s.onarim_bilgisi} />
             <Satir etiket="Aksesuarlar" deger={aksesuarMetni(s.aksesuarlar, turler)} />
-            {!s.cihaz_durumu_aciklama &&
+            {!s.marka &&
+              !s.model &&
+              !s.cihaz_durumu_aciklama &&
               !s.musteri_sikayeti &&
               !s.notlar &&
               !s.onarim_bilgisi &&
@@ -208,10 +220,12 @@ export function CihazlarBolumu({
               notlar: c.notlar ?? null,
               onarim_bilgisi: c.onarim_bilgisi ?? null,
               aksesuarlar: aksesuarTemizle(c.aksesuarlar ?? []),
+              marka: c.marka ?? null,
+              model: c.model ?? null,
             });
           }}
         >
-          <CihazBilgisiAlanlari onek={["c"]} aksesuarTurleri={turler} />
+          <CihazBilgisiAlanlari onek={["c"]} aksesuarTurleri={turler} birim={birim} />
         </Form>
       </Modal>
     </>

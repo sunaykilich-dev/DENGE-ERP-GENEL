@@ -5,7 +5,8 @@ Bir işe birden fazla cihaz (seri) eklenir; her cihazın kendi bilgisi:
 - **Yalnız personel:** `notlar`, `musteri_sikayeti`. Müşteri belgesine
   (onarım fişi, servis formu) ve müşteri bağlantısına BASILMAZ.
 - **Müşteriye giden:** `cihaz_durumu` (sabit liste) + `cihaz_durumu_aciklama`,
-  `onarim_bilgisi`, `aksesuarlar` (2026-11-25) — onarım fişindeki cihaz tablosu.
+  `onarim_bilgisi`, `aksesuarlar` (2026-11-25), `marka`/`model` (2026-11-30) —
+  onarım fişindeki cihaz tablosu.
 
 Dört alan açılışta girilir, iş kapanana kadar düzenlenir (kapalı/iptal işte
 değişmez). Her düzenleme olay geçmişine yazılır (metin değil, yalnız hangi
@@ -35,6 +36,9 @@ ALANLAR = (
     "onarim_bilgisi",
     # 2026-11-25: cihazla gelen aksesuarlar (atölye kabulüyle aynı türler).
     "aksesuarlar",
+    # 2026-11-30: marka/model (listeden ya da "Diğer" ile elle).
+    "marka",
+    "model",
 )
 DURUM_ADLARI = {
     "CALISIYOR": "Çalışıyor",
@@ -147,8 +151,46 @@ def musteri_ciktisi(satir: ServiceOrderSerial) -> dict[str, Any]:
     """Müşteri belgesi için: yalnız durum ve onarım (not/şikâyet YOK)."""
     return {
         "seri_no": satir.seri_no,
+        "marka_model": " ".join(x for x in (satir.marka, satir.model) if x) or None,
         "cihaz_durumu": DURUM_ADLARI.get(satir.cihaz_durumu or ""),
         "cihaz_durumu_aciklama": satir.cihaz_durumu_aciklama,
         "onarim_bilgisi": satir.onarim_bilgisi,
         "aksesuarlar": aksesuar_metni(satir.aksesuarlar),
     }
+
+
+async def marka_modelleri(db: AsyncSession, birim: str | None = None) -> list[dict[str, Any]]:
+    """Açılış formundaki marka/model listesi (2026-11-30).
+
+    Kaynak: ekipman kütüğündeki marka/modeller (birim verilirse o birimin) ve
+    atölye model listesi. Büyük/küçük harf farkı tek kayıt sayılır; ilk
+    görülen yazım kalır. Listede olmayan ekranda "Diğer" ile elle girilir."""
+    from sqlalchemy import select
+
+    from app.models.servis_atolye import AtolyeModeli
+    from app.models.servis_ekipman import ServiceEquipment
+    from app.services.normalize import tr_normkey
+
+    stmt = (
+        select(ServiceEquipment.brand, ServiceEquipment.model)
+        .where(ServiceEquipment.brand.is_not(None), ServiceEquipment.is_deleted.is_(False))
+        .distinct()
+    )
+    if birim:
+        stmt = stmt.where(ServiceEquipment.birim == birim)
+    ciftler = list((await db.execute(stmt)).all())
+    ciftler += list((await db.execute(select(AtolyeModeli.marka, AtolyeModeli.model))).all())
+
+    markalar: dict[str, dict[str, Any]] = {}
+    for marka, model in ciftler:
+        marka = _temiz(marka)
+        if not marka or tr_normkey(marka) == "diger":
+            continue
+        m = markalar.setdefault(tr_normkey(marka), {"marka": marka, "modeller": {}})
+        model = _temiz(model)
+        if model:
+            m["modeller"].setdefault(tr_normkey(model), model)
+    return [
+        {"marka": m["marka"], "modeller": sorted(m["modeller"].values(), key=str.casefold)}
+        for m in sorted(markalar.values(), key=lambda x: x["marka"].casefold())
+    ]

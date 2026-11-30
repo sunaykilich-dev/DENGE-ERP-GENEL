@@ -1161,6 +1161,7 @@ export function IsDetayCekmecesi({
                     {d.seriler.length > 0 && (
                       <CihazlarBolumu
                         isId={d.id}
+                        birim={d.birim}
                         seriler={d.seriler}
                         duzenlenebilir={yetkili("servis.yaz") && !["KAPATILDI", "IPTAL"].includes(d.status)}
                         onKaydedildi={yenile}

@@ -735,6 +735,10 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
     # 2026-11-25: cihazla gelen aksesuarlar [{kind, qty, description}] — türler
     # atölyeyle ortak (`servis_atolye.AKSESUAR_TURLERI`); onarım fişine basılır.
     aksesuarlar: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # 2026-11-30: cihazın marka/modeli (açılışta listeden ya da "Diğer" ile
+    # elle; serbest metin, kütükle aynı uzunluk). Onarım fişine basılır.
+    marka: Mapped[str | None] = mapped_column(String(60))
+    model: Mapped[str | None] = mapped_column(String(80))
 
 
 class ServiceOrderEvent(Base, PkMixin):

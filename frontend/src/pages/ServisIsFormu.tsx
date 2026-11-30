@@ -828,6 +828,16 @@ export default function ServisIsFormu({
                 form.setFieldValue("seriler", tekCihaz ? [c.serial_no] : [...mevcutSeriler, c.serial_no]);
               // Kütükten seçilen seri okutulmuş sayılmaz (cihaz yanında değil).
               if (c?.serial_no) setKaynaklar((x) => ({ ...x, [seriAnahtari(c.serial_no!)]: "ELLE" }));
+              // Kütükteki marka/model cihaz kartına hazır gelir (2026-11-30).
+              if (c?.serial_no && (c.brand || c.model)) {
+                const anahtar = seriAnahtari(c.serial_no);
+                const tum: Record<string, CihazBilgisi> = form.getFieldValue("cihaz_bilgileri") ?? {};
+                const onceki = tum[anahtar] ?? {};
+                form.setFieldValue("cihaz_bilgileri", {
+                  ...tum,
+                  [anahtar]: { ...onceki, marka: onceki.marka || c.brand, model: onceki.model || c.model },
+                });
+              }
             }}
             options={(kutukCihazlari.data ?? [])
               .filter((c) => c.serial_no)
@@ -858,6 +868,7 @@ export default function ServisIsFormu({
                   <CihazBilgisiAlanlari
                     onek={["cihaz_bilgileri", seriAnahtari(seri)]}
                     aksesuarTurleri={formVerileri?.aksesuar_turleri}
+                    birim={birim}
                   />
                 </Card>
               ))}
