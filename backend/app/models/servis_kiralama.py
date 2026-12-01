@@ -263,7 +263,7 @@ class Rental(
 
 
 class RentalItem(Base, PkMixin, TimestampMixin, ActorMixin):
-    """Kiralama kalemi: ürün + istenen adet."""
+    """Kiralama kalemi: ürün + istenen adet (+ okutulan seriler)."""
 
     __tablename__ = "rental_items"
     __table_args__ = (
@@ -277,6 +277,11 @@ class RentalItem(Base, PkMixin, TimestampMixin, ActorMixin):
     )
     qty: Mapped[int] = mapped_column(Integer)
     note: Mapped[str | None] = mapped_column(String(300))
+    # Formda barkodla okutulan seriler (2026-12-01): kalemin istenen cihazları.
+    # Cihazı bağlayan kayıt tahsistir; adet okutulan seri sayısından az olamaz.
+    seriler: Mapped[list[str]] = mapped_column(
+        ARRAY(String(200)), server_default=text("'{}'::varchar[]"), default=list
+    )
 
 
 class RentalContact(Base, PkMixin, TimestampMixin, ActorMixin):

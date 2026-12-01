@@ -39,7 +39,7 @@ import {
   Typography,
 } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -445,7 +445,7 @@ interface FormDegerleri {
   lokasyon_metni?: string;
   tarihler: [Dayjs, Dayjs];
   notes?: string;
-  kalemler: { id?: number; product_id: number; qty: number; note?: string }[];
+  kalemler: { id?: number; product_id: number; qty: number; note?: string; seriler?: string[] }[];
   irtibatlar: { id?: number; contact_id: number; rol: string }[];
 }
 
@@ -514,7 +514,13 @@ function KiralamaFormu({
         lokasyon_metni: kayit.lokasyon_metni ?? undefined,
         tarihler: [dayjs(kayit.baslangic), dayjs(kayit.bitis)],
         notes: kayit.notes ?? undefined,
-        kalemler: kayit.kalemler.map((k) => ({ id: k.id, product_id: k.product_id, qty: k.qty, note: k.note ?? undefined })),
+        kalemler: kayit.kalemler.map((k) => ({
+          id: k.id,
+          product_id: k.product_id,
+          qty: k.qty,
+          note: k.note ?? undefined,
+          seriler: k.seriler ?? [],
+        })),
         irtibatlar: (kayit.irtibatlar ?? []).map((i) => ({ id: i.id, contact_id: i.contact_id, rol: i.rol })),
       });
     } else {
@@ -545,6 +551,7 @@ function KiralamaFormu({
         product_id: k.product_id,
         qty: k.qty,
         note: k.note?.trim() || null,
+        seriler: k.seriler ?? [],
       }));
       if (kayit) {
         // Tarih değişikliği seri cihazı başka kiralamayla çakıştırırsa (M10.1)
@@ -653,7 +660,18 @@ function KiralamaFormu({
                     </Form.Item>
                   </Col>
                   <Col xs={8} md={3}>
-                    <Form.Item name={[a.name, "qty"]} rules={[{ required: true, message: "Adet" }]}>
+                    <Form.Item
+                      name={[a.name, "qty"]}
+                      rules={[
+                        { required: true, message: "Adet" },
+                        {
+                          validator: (_, v?: number) =>
+                            (kalemler?.[a.name]?.seriler?.length ?? 0) > (v ?? 0)
+                              ? Promise.reject(new Error("Okutulan seriden az"))
+                              : Promise.resolve(),
+                        },
+                      ]}
+                    >
                       <InputNumber min={1} precision={0} style={{ width: "100%" }} disabled={!kalemDegisebilir} />
                     </Form.Item>
                   </Col>
@@ -675,6 +693,33 @@ function KiralamaFormu({
                         ✕
                       </Button>
                     )}
+                  </Col>
+                  <Col span={24}>
+                    {/* 2026-12-01: barkod okuyucuyla okutulan seri aynı kaleme yazılır;
+                        adet okutulan seri sayısının altına düşmez. */}
+                    <Form.Item name={[a.name, "seriler"]} style={{ marginTop: -8 }}>
+                      <SeriOkutucu
+                        disabled={!kalemDegisebilir || !kalemler?.[a.name]?.product_id}
+                        placeholder={
+                          kalemler?.[a.name]?.product_id
+                            ? "Barkod okutun: seri bu kaleme eklenir"
+                            : "Önce ürün seçin, sonra barkod okutun"
+                        }
+                        onOkundu={(seri) => {
+                          const baska = (kalemler ?? []).findIndex(
+                            (x, i) => i !== a.name && (x?.seriler ?? []).some((s) => seriAnahtari(s) === seriAnahtari(seri)),
+                          );
+                          if (baska >= 0) {
+                            message.warning(`${seri}: ${baska + 1}. kalemde zaten okutuldu`);
+                            return false;
+                          }
+                        }}
+                        onChange={(liste) => {
+                          const adet = form.getFieldValue(["kalemler", a.name, "qty"]) ?? 0;
+                          if (liste.length > adet) form.setFieldValue(["kalemler", a.name, "qty"], liste.length);
+                        }}
+                      />
+                    </Form.Item>
                   </Col>
                 </Row>
               ))}
@@ -1052,6 +1097,22 @@ function KalemTahsisTablosu({ k, cozebilir, onCoz }: { k: KiralamaKarti; cozebil
           { title: "Sevk", dataIndex: "sevk", width: 70, align: "right" },
           { title: "İade", dataIndex: "iade", width: 70, align: "right" },
           { title: "Kayıp", dataIndex: "kayip", width: 70, align: "right", render: (v: number) => (v ? <Tag color="red">{v}</Tag> : 0) },
+          {
+            title: "Okutulan seri",
+            dataIndex: "seriler",
+            render: (v: string[] | undefined) =>
+              v?.length ? (
+                <Space size={[4, 4]} wrap>
+                  {v.map((s) => (
+                    <Tag key={s} className="mono">
+                      {s}
+                    </Tag>
+                  ))}
+                </Space>
+              ) : (
+                ""
+              ),
+          },
           { title: "Not", dataIndex: "note", ellipsis: true, render: (v) => v ?? "" },
         ]}
       />
@@ -1151,6 +1212,7 @@ function TahsisPenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: (
                   <CihazSecici
                     productId={x.product_id}
                     depoId={secim[x.id]?.depo_id}
+                    onerilen={x.seriler}
                     sinir={x.qty - x.tahsisli}
                     value={secim[x.id]?.cihazlar ?? []}
                     onChange={(v) => setSecim((s) => ({ ...s, [x.id]: { ...s[x.id], cihazlar: v } }))}
@@ -1181,9 +1243,12 @@ function CihazSecici({
   sinir,
   value,
   onChange,
+  onerilen,
 }: {
   productId: number;
   depoId?: number;
+  /** Kiralama formunda bu kaleme okutulan seriler: hazırsa önceden seçilir. */
+  onerilen?: string[];
   sinir: number;
   value: number[];
   onChange: (v: number[]) => void;
@@ -1195,6 +1260,18 @@ function CihazSecici({
   });
   const kayitlar = cihazlar.data?.kayitlar ?? [];
   const seriyle = (s: string) => kayitlar.find((c) => seriAnahtari(c.serial_no) === seriAnahtari(s));
+  const onerildi = useRef(false);
+  useEffect(() => {
+    if (onerildi.current || !cihazlar.data || !onerilen?.length || value.length) return;
+    onerildi.current = true;
+    const idler = onerilen
+      .map((s) => seriyle(s))
+      .filter((c): c is NonNullable<typeof c> => !!c && c.kiralama_id == null)
+      .map((c) => c.id)
+      .slice(0, sinir);
+    if (idler.length) onChange(idler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cihazlar.data]);
   // KARARLAR 2026-11-20 §2: hazırlıkta barkod okuyucuyla cihaz eklenir,
   // okunan adet kiralama adediyle karşılaştırılır.
   return (
