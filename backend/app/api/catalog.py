@@ -118,14 +118,19 @@ async def getir(urun_id: int, db: DbDep, user: Okuyucu) -> UrunOut:
 
 
 async def _stok_adedi(db: DbDep, urun: Product, user: User) -> int:
-    """Serilide eldeki cihaz sayısı, serisizde hareket toplamı."""
+    """Eldeki adet: kayıtlı cihazlar (serilide) + adet hareketleri toplamı.
+
+    Seri numaralı üründe de adet hareketi olabilir: depo sayımından seri
+    listesi olmadan açılan stok (2026-11-30; `stock.denge_stogu` ile aynı kural).
+    """
     from sqlalchemy import func
 
     from app.models import Device, StockMovement
     from app.services.stock import ELDEKI
 
+    cihaz = 0
     if urun.identity_kind in ("IMEI", "SERI_NO"):
-        return (
+        cihaz = (
             await db.scalar(
                 select(func.count()).where(
                     Device.product_id == urun.id,
@@ -134,7 +139,7 @@ async def _stok_adedi(db: DbDep, urun: Product, user: User) -> int:
                 )
             )
         ) or 0
-    return (
+    adet = (
         await db.scalar(
             kapsam.uygula(
                 select(func.coalesce(func.sum(StockMovement.qty), 0)).where(
@@ -145,6 +150,7 @@ async def _stok_adedi(db: DbDep, urun: Product, user: User) -> int:
             )
         )
     ) or 0
+    return cihaz + adet
 
 
 def _sirket_yazilabilir_mi(user: User, sirket: str | None) -> None:

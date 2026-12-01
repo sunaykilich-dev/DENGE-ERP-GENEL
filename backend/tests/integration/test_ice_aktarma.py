@@ -1215,3 +1215,106 @@ class TestStokAcilisProfili:
             xlsx([["Ürün Kodu", "Depo Kodu", "Adet"], ["KBL.1", "YOK-DEPO", 1]]),
         )
         assert any("Depo Adı ve Birim" in h for h in r.json()["satirlar"][0]["hatalar"])
+
+    async def test_olmayan_urunu_satirdaki_bilgiyle_acar(self, client, kullanici_ac, db):
+        """2026-12-01: canlıda katalog yüklenmeden açılış 391 satır hata verdi; dosya
+        kendi kendine yetsin — ürün yoksa Ürün Adı/Tür/Şirket ile açılır."""
+        await _giris(client, kullanici_ac)
+        r = await _yukle(
+            client,
+            "stok_acilis",
+            xlsx(
+                [
+                    [
+                        "Ürün Kodu",
+                        "Ürün Adı",
+                        "Tür",
+                        "Şirket",
+                        "Marka",
+                        "Depo Kodu",
+                        "Depo Adı",
+                        "Depo Birimi",
+                        "Adet",
+                    ],
+                    [
+                        "MOB.T.1",
+                        "GS900 ARAÇ TAKİP CİHAZI",
+                        "Cihaz (IMEI)",
+                        "MOBILITE",
+                        "",
+                        "MOB-STOK",
+                        "Mobilite Stok Deposu",
+                        "MOBILITE",
+                        685,
+                    ],
+                    [
+                        "GUV.P.1",
+                        "D733 BUZZER",
+                        "Yedek parça",
+                        "ELEKTRONIK",
+                        "POWERGUARD",
+                        "ELK-STOK",
+                        "Elektronik Stok Deposu",
+                        "GUVENLIK",
+                        1,
+                    ],
+                    ["YOK.1", "", "", "", "", "ELK-STOK", "Elektronik Stok Deposu", "GUVENLIK", 3],
+                ]
+            ),
+        )
+        s = r.json()["satirlar"]
+        assert any("Ürün açılacak" in u for u in s[0]["uyarilar"])
+        assert any("Ürün Adı gerekli" in h for h in s[2]["hatalar"])
+
+        r = await _yukle(
+            client,
+            "stok_acilis",
+            xlsx(
+                [
+                    [
+                        "Ürün Kodu",
+                        "Ürün Adı",
+                        "Tür",
+                        "Şirket",
+                        "Depo Kodu",
+                        "Depo Adı",
+                        "Depo Birimi",
+                        "Adet",
+                    ],
+                    [
+                        "MOB.T.1",
+                        "GS900 ARAÇ TAKİP CİHAZI",
+                        "Cihaz (IMEI)",
+                        "MOBILITE",
+                        "MOB-STOK",
+                        "Mobilite Stok Deposu",
+                        "MOBILITE",
+                        685,
+                    ],
+                    [
+                        "GUV.P.1",
+                        "D733 BUZZER",
+                        "Yedek parça",
+                        "ELEKTRONIK",
+                        "ELK-STOK",
+                        "Elektronik Stok Deposu",
+                        "GUVENLIK",
+                        1,
+                    ],
+                ]
+            ),
+        )
+        assert all(not x["hatalar"] for x in r.json()["satirlar"]), r.text
+        u = await client.post(
+            f"/api/ice-aktarma/partiler/{r.json()['parti']['id']}/uygula", json={}
+        )
+        assert u.json()["sonuc"]["eklendi"] == 2, u.text
+        urunler = {
+            p.code: p
+            for p in (
+                await db.scalars(select(Product).where(Product.code.in_(["MOB.T.1", "GUV.P.1"])))
+            ).all()
+        }
+        assert urunler["MOB.T.1"].identity_kind == "IMEI"
+        assert urunler["MOB.T.1"].sirket == "MOBILITE"
+        assert urunler["GUV.P.1"].yedek_parca is True

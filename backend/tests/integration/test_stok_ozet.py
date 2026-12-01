@@ -70,6 +70,9 @@ class TestStokOzeti:
         assert satir["serili"] is True
         assert satir["seri_okutulmamis"] == 3
         assert satir["elde"] == 3
+        # Ürün kartındaki "Stokta" da aynı kuralla sayar (2026-12-01: 0 görünüyordu).
+        kart = (await client.get(f"/api/urunler/{u.id}")).json()
+        assert kart["stok_adedi"] == 3
 
     async def test_sifir_adet_reddedilir(self, client, kullanici_ac, urun_ac):
         u = await urun_ac("KABLO-5M", "YOK", type="AKSESUAR")
