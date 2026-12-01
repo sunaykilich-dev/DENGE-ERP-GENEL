@@ -152,13 +152,17 @@ async def _cakisma_denetimi(
 
 
 class KalemIn(BaseModel):
-    """Kalem: ürün + adet. Seri alanı YOKTUR (seri tahsisten türetilir);
-    gövdede gelen fazla alan (ör. `seri_listesi`) yok sayılır."""
+    """Kalem: ürün + adet + formda barkodla okutulan seriler (2026-12-01).
+    Seriler kalemin istenen cihazlarıdır; cihazı bağlayan kayıt tahsistir.
+    `seriler` verilmezse (None) düzenlemede mevcut liste korunur."""
 
     id: int | None = None
     product_id: int
     qty: int
     note: str | None = Field(default=None, max_length=300)
+    seriler: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        default=None, max_length=500
+    )
 
 
 class IrtibatIn(BaseModel):
@@ -443,6 +447,7 @@ class KalemOut(BaseModel):
     seri_takipli: bool
     qty: int
     note: str | None
+    seriler: list[str] = []
     tahsisli: int
     sevk: int
     iade: int
@@ -752,6 +757,7 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
                 seri_takipli=bool(urun and urun.identity_kind == "SERI_NO"),
                 qty=x.qty,
                 note=x.note,
+                seriler=list(x.seriler or []),
                 tahsisli=sum(t.qty for t in ilgili if t.durum == "AKTIF"),
                 sevk=sum(t.sevk_adet for t in ilgili),
                 iade=sum(t.iade_adet for t in ilgili),
@@ -1797,7 +1803,9 @@ async def sayim_iptal(
 
 
 def _kalem_girdisi(k: KalemIn) -> svc.KalemGirdisi:
-    return svc.KalemGirdisi(product_id=k.product_id, qty=k.qty, note=k.note, id=k.id)
+    return svc.KalemGirdisi(
+        product_id=k.product_id, qty=k.qty, note=k.note, id=k.id, seriler=k.seriler
+    )
 
 
 def _irtibat_girdisi(i: IrtibatIn) -> svc.IrtibatGirdisi:

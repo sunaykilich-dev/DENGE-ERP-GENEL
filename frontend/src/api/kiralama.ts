@@ -166,6 +166,8 @@ export interface KalemOut {
   seri_takipli: boolean;
   qty: number;
   note: string | null;
+  /** Formda barkodla okutulan seriler (istenen cihazlar). */
+  seriler: string[];
   tahsisli: number;
   sevk: number;
   iade: number;
@@ -374,6 +376,7 @@ export interface KalemGirdisi {
   product_id: number;
   qty: number;
   note?: string | null;
+  seriler?: string[];
 }
 
 export interface IrtibatGirdisi {

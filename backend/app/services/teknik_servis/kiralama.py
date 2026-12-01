@@ -61,6 +61,7 @@ from app.models.servis_kiralama import (
 from app.permissions import BIRIMLER
 from app.services import audit
 from app.services.accounts import kapsam_disinda_mi, kapsam_musteri
+from app.services.normalize import normalize_seri
 from app.services.statemachine import KIRALAMA, SERVIS_IS_EMRI
 from app.services.teknik_servis import ek_kapsam, kancalar
 from app.services.teknik_servis import kiralama_tahsis as tahsis_svc
@@ -151,6 +152,8 @@ class KalemGirdisi:
     qty: int
     note: str | None = None
     id: int | None = None
+    # None: düzenlemede mevcut liste korunur.
+    seriler: list[str] | None = None
 
 
 @dataclass
@@ -203,6 +206,30 @@ def _tarih_dogrula(baslangic: date | None, bitis: date | None) -> None:
         raise girdi("Başlangıç ve bitiş tarihi zorunlu")
     if bitis <= baslangic:
         raise girdi("Bitiş (iade günü) başlangıçtan sonra olmalı")
+
+
+def _kalem_serileri(kalemler: list[KalemGirdisi], mevcut: dict[int, Any] | None = None) -> None:
+    """Okutulan serileri kırpar, boşları atar (2026-12-01). `seriler=None` olan
+    mevcut kalem eski listesini korur. Aynı seri iki kez (aynı ya da farklı
+    kalemde) 400; adet okutulan seri sayısından az olamaz."""
+    gorulen: set[str] = set()
+    for k in kalemler:
+        if k.seriler is None:
+            eski = (mevcut or {}).get(k.id) if k.id is not None else None
+            k.seriler = list(eski.seriler or []) if eski is not None else []
+        temiz: list[str] = []
+        for ham in k.seriler:
+            seri = " ".join(str(ham).split())
+            if not seri:
+                continue
+            anahtar = normalize_seri(seri)
+            if anahtar in gorulen:
+                raise girdi(f"'{seri}' iki kez okutuldu")
+            gorulen.add(anahtar)
+            temiz.append(seri)
+        k.seriler = temiz
+        if k.qty is not None and k.qty < len(temiz):
+            raise girdi(f"Kalem adedi ({k.qty}) okutulan seri sayısından ({len(temiz)}) az olamaz")
 
 
 async def _urun_kalemi_dogrula(db: AsyncSession, birim: str, k: KalemGirdisi) -> Product:
@@ -281,6 +308,7 @@ async def olustur(
     _tarih_dogrula(veri.baslangic, veri.bitis)
     if not veri.kalemler:
         raise girdi("En az bir kalem girilmeli")
+    _kalem_serileri(veri.kalemler)
     urunler: set[int] = set()
     for k in veri.kalemler:
         await _urun_kalemi_dogrula(db, veri.birim, k)
@@ -316,6 +344,7 @@ async def olustur(
                 product_id=k.product_id,
                 qty=k.qty,
                 note=_bos(k.note),
+                seriler=k.seriler or [],
                 created_by=user.id,
             )
         )
@@ -413,6 +442,7 @@ async def guncelle(
         gelen: list[KalemGirdisi] = alanlar["kalemler"]
         if not gelen:
             raise girdi("En az bir kalem girilmeli")
+        _kalem_serileri(gelen, mevcut_kalemler)
         urunler: set[int] = set()
         istenen = {}
         for k in gelen:
@@ -443,6 +473,13 @@ async def guncelle(
             "eski": {str(k.product_id): k.qty for k in mevcut_kalemler.values()},
             "yeni": {str(p): q for p, q in istenen.items()},
         }
+        eski_seri = {str(k.product_id): list(k.seriler or []) for k in mevcut_kalemler.values()}
+        yeni_seri = {str(g.product_id): list(g.seriler or []) for g in gelen}
+        if eski_seri != yeni_seri:
+            kalem_ozeti = {
+                "eski": {"adet": kalem_ozeti["eski"], "seriler": eski_seri},
+                "yeni": {"adet": kalem_ozeti["yeni"], "seriler": yeni_seri},
+            }
 
     # Rezervli kiralamada müsaitlik (artan adet ya da değişen tarih)
     if kiralama.status in REZERV_DURUMLARI:
@@ -513,6 +550,7 @@ async def guncelle(
                 k.product_id = g.product_id
                 k.qty = g.qty
                 k.note = _bos(g.note)
+                k.seriler = g.seriler or []
             else:
                 db.add(
                     RentalItem(
@@ -520,6 +558,7 @@ async def guncelle(
                         product_id=g.product_id,
                         qty=g.qty,
                         note=_bos(g.note),
+                        seriler=g.seriler or [],
                         created_by=user.id,
                     )
                 )
