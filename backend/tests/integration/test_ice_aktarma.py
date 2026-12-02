@@ -1318,3 +1318,182 @@ class TestStokAcilisProfili:
         assert urunler["MOB.T.1"].identity_kind == "IMEI"
         assert urunler["MOB.T.1"].sirket == "MOBILITE"
         assert urunler["GUV.P.1"].yedek_parca is True
+
+
+class TestKiralamaAktarimProfili:
+    """2026-12-02: kiralamada 'Katalogdan ürün' boştu — katalog + kiralama deposu +
+    envanter tek dosyadan; bariyer adedi stok deposundan taşınır."""
+
+    async def test_katalog_depo_envanter_ve_kaynak_dusumu(self, client, kullanici_ac, urun_ac, db):
+        from app.models import RentalAsset, RentalCatalogItem, StockMovement, Warehouse
+
+        await urun_ac("BRY.1", "SERI_NO", type="CIHAZ_SERILI", sirket="ELEKTRONIK")
+        await urun_ac("TLS.1", "YOK", type="AKSESUAR", sirket="TELEKOM")
+        await urun_ac("EKP.1", "YOK", type="AKSESUAR", sirket="TELEKOM")
+        stok = Warehouse(code="ELK-STOK", name="Elektronik Stok", birim="GUVENLIK")
+        db.add(stok)
+        await db.flush()
+        bry = await db.scalar(select(Product).where(Product.code == "BRY.1"))
+        db.add(StockMovement(product_id=bry.id, warehouse_id=stok.id, qty=10, reason="GIRIS"))
+        await db.commit()
+        bry_id, stok_id = bry.id, stok.id
+        await _giris(client, kullanici_ac)
+        basliklar = [
+            "Ürün Kodu",
+            "Ürün Adı",
+            "Şirket",
+            "Kiralama Birimi",
+            "Kategori",
+            "Kiralama Deposu",
+            "Kiralama Deposu Adı",
+            "Seri No",
+            "Adet",
+            "Durum",
+            "Kaynak Depo",
+        ]
+        r = await _yukle(
+            client,
+            "kiralama_aktarim",
+            xlsx(
+                [
+                    basliklar,
+                    [
+                        "BRY.1",
+                        "",
+                        "",
+                        "BARIYER",
+                        "Bariyer",
+                        "KRL-BAR",
+                        "Bariyer Kiralama",
+                        "",
+                        8,
+                        "",
+                        "ELK-STOK",
+                    ],
+                    ["EKP.1", "", "", "HABERLESME", "Batarya", "", "", "", "", "", ""],
+                    [
+                        "TLS.1",
+                        "",
+                        "",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama",
+                        "SN-1",
+                        "",
+                        "HAZIR_DEGIL",
+                        "",
+                    ],
+                    [
+                        "YENI.370",
+                        "HYTERA PNC370",
+                        "TELEKOM",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama",
+                        "SN-9",
+                        "",
+                        "",
+                        "",
+                    ],
+                    [
+                        "BRY.1",
+                        "",
+                        "",
+                        "BARIYER",
+                        "",
+                        "KRL-BAR",
+                        "Bariyer Kiralama",
+                        "",
+                        5,
+                        "",
+                        "ELK-STOK",
+                    ],
+                ]
+            ),
+        )
+        s = r.json()["satirlar"]
+        # 8 + 5 > 10: kaynak depoda yetmez → hepsi-ya-hiç, düzeltilmeden yazılmaz.
+        assert any("yeterli adet yok" in h for h in s[4]["hatalar"]), s[4]
+        assert all(not x["hatalar"] for x in s[:4]), s[:4]
+
+        r = await _yukle(
+            client,
+            "kiralama_aktarim",
+            xlsx(
+                [
+                    basliklar,
+                    [
+                        "BRY.1",
+                        "",
+                        "",
+                        "BARIYER",
+                        "Bariyer",
+                        "KRL-BAR",
+                        "Bariyer Kiralama",
+                        "",
+                        8,
+                        "",
+                        "ELK-STOK",
+                    ],
+                    ["EKP.1", "", "", "HABERLESME", "Batarya", "", "", "", "", "", ""],
+                    [
+                        "TLS.1",
+                        "",
+                        "",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama",
+                        "SN-1",
+                        "",
+                        "HAZIR_DEGIL",
+                        "",
+                    ],
+                    [
+                        "YENI.370",
+                        "HYTERA PNC370",
+                        "TELEKOM",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama",
+                        "SN-9",
+                        "",
+                        "",
+                        "",
+                    ],
+                ]
+            ),
+        )
+        assert all(not x["hatalar"] for x in r.json()["satirlar"]), r.text
+        u = await client.post(
+            f"/api/ice-aktarma/partiler/{r.json()['parti']['id']}/uygula", json={}
+        )
+        assert u.status_code == 200, u.text
+        db.expire_all()
+        katalog = {
+            c.product_id: c.birim for c in (await db.scalars(select(RentalCatalogItem))).all()
+        }
+        assert len(katalog) == 4 and katalog[bry_id] == "BARIYER"
+        krl = await db.scalar(select(Warehouse).where(Warehouse.code == "KRL-BAR"))
+        assert krl.kiralama_deposu and krl.birim == "BARIYER"
+        kalan = await db.scalar(
+            select(func.sum(StockMovement.qty)).where(
+                StockMovement.product_id == bry_id, StockMovement.warehouse_id == stok_id
+            )
+        )
+        assert kalan == 2
+        # Serisiz listeden gelen seri takipli bariyer adetli ürüne çevrildi.
+        assert (await db.get(Product, bry_id)).identity_kind == "YOK"
+        tls = await db.scalar(select(Product).where(Product.code == "TLS.1"))
+        assert tls.identity_kind == "SERI_NO"
+        cihazlar = (await db.scalars(select(RentalAsset))).all()
+        assert {(c.serial_no, c.durum) for c in cihazlar} == {
+            ("SN-1", "HAZIR_DEGIL"),
+            ("SN-9", "HAZIR"),
+        }
+        # Kiralama formunun kataloğu artık dolu.
+        kat = (await client.get("/api/kiralama/katalog?birim=BARIYER&aktif=true")).json()
+        assert [k["product_id"] for k in kat] == [bry_id]
