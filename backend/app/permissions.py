@@ -210,6 +210,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Kiralama",
         "Sevk, iade, kurulum/toplama aşamaları, saha değişimi ve geri alma",
     ),
+    # 2026-12-03: Haberleşme kiralaması kapanışı takım lideri (onaya gönderenin
+    # yöneticisi) ve ardından teknik servis yöneticisi onayıyla olur.
+    "kiralama.kapanis_onay": (
+        "Kiralama",
+        "Haberleşme kiralamasının kapanışını teknik servis yöneticisi olarak onaylar",
+    ),
     # --- Teklif / maliyet -------------------------------------------------------
     "teklif.onayla": (
         "Teklif",
@@ -649,6 +655,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "kiralama.yaz",
             "kiralama.envanter",
             "kiralama.asama",
+            "kiralama.kapanis_onay",
             "zaman.yaz",
             "operasyon.gor",
             "operasyon.yonet",

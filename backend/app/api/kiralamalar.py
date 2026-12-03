@@ -55,8 +55,9 @@ from app.services import audit
 from app.services import export as export_svc
 from app.services.accounts import kapsam_disinda_mi
 from app.services.pdf import PdfUretilemedi
-from app.services.statemachine import KIRALAMA, IzinsizGecis
+from app.services.statemachine import IzinsizGecis
 from app.services.teknik_servis import kiralama as svc
+from app.services.teknik_servis import kiralama_kapanis as kapanis_svc
 from app.services.teknik_servis import kiralama_raporlar as rapor_svc
 from app.services.teknik_servis import kiralama_tahsis as tahsis_svc
 from app.services.teknik_servis import kiralik_envanter as envanter_svc
@@ -335,6 +336,8 @@ class GirisIn(BaseModel):
     seriler: list[str] | None = Field(default=None, max_length=2000)
     adet: int | None = None
     not_: str | None = Field(default=None, max_length=300, alias="not")
+    # 2026-12-03: giren adet bu ana (stok) depodan düşülür; boşsa düşüm yok.
+    ana_depo_id: int | None = None
 
     model_config = {
         "populate_by_name": True,
@@ -506,6 +509,14 @@ class KiralamaKarti(KiralamaSatiri):
     servis_isleri: list[BagliIs]
     onerilen_asama: str | None
     geri_alinabilir_olay_id: int | None
+    # Haberleşme akışı (2026-12-03): onaylı kapanış ve dönüş kontrolü.
+    onayli_kapanis: bool = False
+    kapanis_lider_id: int | None = None
+    kapanis_lider_adi: str | None = None
+    kapanis_lider_onay_at: datetime | None = None
+    onay_sirasi: Literal["LIDER", "YONETICI"] | None = None
+    onaylayabilir: bool = False
+    kontrol_bekleyen: int = 0
 
 
 class OlayOut(BaseModel):
@@ -802,6 +813,21 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
     sorumlu = await db.get(User, k.sorumlu_user_id) if k.sorumlu_user_id else None
     isler = await svc.bagli_isler(db, k.id)
     geri_al = await svc.son_geri_alinabilir_olay(db, k.id)
+    lider = await db.get(User, k.kapanis_lider_id) if k.kapanis_lider_id else None
+    onay_sirasi = None
+    onaylayabilir = False
+    if k.status == "ONAY_BEKLIYOR":
+        onay_sirasi = "LIDER" if k.kapanis_lider_onay_at is None else "YONETICI"
+        onaylayabilir = (
+            user.id == k.kapanis_lider_id
+            if onay_sirasi == "LIDER"
+            else user.has(kapanis_svc.KAPANIS_ONAY_IZNI)
+        )
+    kontrol_bekleyen = 0
+    if k.status == "DEPOYA_ALINDI" and kapanis_svc.onayli_kapanis_mi(k):
+        kontrol_bekleyen = len(
+            (await db.scalars(kapanis_svc.kontrol_bekleyen_sorgusu(k.id))).all()
+        ) + await kapanis_svc.kontrol_bekleyen_toplu(db, k.id)
     return KiralamaKarti(
         **satir.model_dump(),
         address_id=k.address_id,
@@ -825,12 +851,19 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
         kalemler=kalem_out,
         tahsisler=tahsis_out,
         irtibatlar=irtibatlar,
-        sonraki_durumlar=sorted(KIRALAMA.sonraki(k.status)),
+        sonraki_durumlar=kapanis_svc.sonraki_durumlar(k),
         servis_isleri=[BagliIs(id=s.id, so_no=s.so_no, tur=s.tur, status=s.status) for s in isler],
         onerilen_asama=svc.onerilen_asama(k, isler),
         geri_alinabilir_olay_id=geri_al.id
         if geri_al is not None and k.status not in svc.KAPALI_DURUMLAR
         else None,
+        onayli_kapanis=kapanis_svc.onayli_kapanis_mi(k),
+        kapanis_lider_id=k.kapanis_lider_id,
+        kapanis_lider_adi=lider.full_name if lider else None,
+        kapanis_lider_onay_at=k.kapanis_lider_onay_at,
+        onay_sirasi=onay_sirasi,
+        onaylayabilir=onaylayabilir,
+        kontrol_bekleyen=kontrol_bekleyen,
     )
 
 
@@ -846,6 +879,7 @@ def _suzgec(
     musteri: int | None = Query(default=None, description="Müşteri (hesap) kimliği"),
     kpi: str | None = None,
     ids: str | None = Query(default=None, description="Virgülle ayrılmış kimlikler"),
+    onayim: bool = Query(default=False, description="Yalnız onayımı bekleyen kapanışlar"),
 ) -> svc.KiralamaSuzgeci:
     idler = None
     if ids:
@@ -854,7 +888,7 @@ def _suzgec(
         except ValueError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Geçersiz kimlik listesi") from exc
     return svc.KiralamaSuzgeci(
-        q=q, durum=durum, birim=birim, musteri_id=musteri, kpi=kpi, idler=idler
+        q=q, durum=durum, birim=birim, musteri_id=musteri, kpi=kpi, idler=idler, onayim=onayim
     )
 
 
@@ -1110,6 +1144,27 @@ def _katalog_out(p: RentalCatalogItem, urun: Product | None) -> KatalogOut:
     )
 
 
+@router.get("/ana-depolar", response_model=list[DepoOut])
+async def ana_depolar(db: DbDep, user: Envanterci) -> list[DepoOut]:
+    """Envanter girişinde malzemenin düşüleceği stok (ana) depoları (2026-12-03).
+
+    Servis ve kiralama depoları hariç; şirket kapsamı stok ekranıyla aynı.
+    """
+    from app.services import sirket_kapsami as sirket_kapsam
+
+    stmt = (
+        select(Warehouse)
+        .where(
+            Warehouse.is_active.is_(True),
+            Warehouse.servis_deposu.is_(False),
+            Warehouse.kiralama_deposu.is_(False),
+        )
+        .order_by(Warehouse.name)
+    )
+    kayitlar = (await db.scalars(sirket_kapsam.uygula(stmt, sirket_kapsam.depo_kosulu(user)))).all()
+    return [DepoOut(id=d.id, code=d.code, name=d.name, birim=d.birim) for d in kayitlar]
+
+
 @router.get("/katalog", response_model=list[KatalogOut])
 async def katalog(
     db: DbDep, user: Okuyucu, birim: str | None = None, aktif: bool | None = None
@@ -1342,6 +1397,7 @@ async def giris(
             seriler=payload.seriler,
             adet=payload.adet,
             note=payload.not_,
+            ana_depo_id=payload.ana_depo_id,
             ip=client_ip(request),
         )
     except KiralamaHatasi as exc:
@@ -1351,6 +1407,8 @@ async def giris(
         "adet": sonuc.adet,
         "kiralik_idler": [c.id for c in sonuc.cihazlar],
         "hareket_idler": [h.id for h in sonuc.hareketler],
+        "ana_depo_dusulen": sonuc.ana_depo_dusulen,
+        "ana_depo_dusulemeyen": sonuc.ana_depo_dusulemeyen,
     }
 
 
@@ -2294,6 +2352,100 @@ async def iptal(
         user,
         clock,
         lambda: svc.iptal(db, k, payload.gerekce, user=user, clock=clock, ip=client_ip(request)),
+    )
+
+
+# --- Haberleşme akışı (2026-12-03): hazırla, kontrol, iki onaylı kapanış ---------------
+
+
+class RetIn(BaseModel):
+    gerekce: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/{kiralama_id}/hazirla", response_model=KiralamaKarti)
+async def hazirla(kiralama_id: int, db: DbDep, clock: ClockDep, user: Yazici) -> KiralamaKarti:
+    """Haberleşme: Yeni kayıt → Hazırlanıyor (müsaitlik yetmezse 409)."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    return await _islem(
+        db, k, user, clock, lambda: kapanis_svc.hazirla(db, k, user=user, clock=clock)
+    )
+
+
+@router.get("/{kiralama_id}/kontrol-bekleyen", response_model=list[CihazSatiri])
+async def kontrol_bekleyen(
+    kiralama_id: int, db: DbDep, clock: ClockDep, user: Okuyucu
+) -> list[CihazSatiri]:
+    """Bu kiralamadan iade alınıp henüz kontrol edilmemiş seri cihazlar."""
+    k = await _kiralama(db, user, kiralama_id)
+    idler = [c.id for c in (await db.scalars(kapanis_svc.kontrol_bekleyen_sorgusu(k.id))).all()]
+    if not idler:
+        return []
+    stmt = envanter_svc.envanter_sorgusu(user, envanter_svc.EnvanterSuzgeci()).where(
+        RentalAsset.id.in_(idler)
+    )
+    return await _cihaz_satirlari(db, list((await db.execute(stmt)).all()), clock)
+
+
+@router.post("/{kiralama_id}/kontrol-tamamla", response_model=KiralamaKarti)
+async def kontrol_tamamla(
+    kiralama_id: int, db: DbDep, clock: ClockDep, user: Asamaci
+) -> KiralamaKarti:
+    """Haberleşme: İade alındı → Kontrol edildi (kontrolsüz cihaz varsa 409)."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    return await _islem(
+        db, k, user, clock, lambda: kapanis_svc.kontrol_tamamla(db, k, user=user, clock=clock)
+    )
+
+
+@router.post("/{kiralama_id}/onaya-gonder", response_model=KiralamaKarti)
+async def onaya_gonder(
+    kiralama_id: int, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+) -> KiralamaKarti:
+    """İşi tamamla: Kontrol edildi → Onay bekliyor; onaycı gönderenin yöneticisi."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    return await _islem(
+        db,
+        k,
+        user,
+        clock,
+        lambda: kapanis_svc.onaya_gonder(db, k, user=user, clock=clock, ip=client_ip(request)),
+    )
+
+
+@router.post("/{kiralama_id}/kapanis-onay", response_model=KiralamaKarti)
+async def kapanis_onay(
+    kiralama_id: int, request: Request, db: DbDep, clock: ClockDep, user: Okuyucu
+) -> KiralamaKarti:
+    """Sıradaki onay: takım lideri (atanan kişi), sonra `kiralama.kapanis_onay` (kapatır)."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    return await _islem(
+        db,
+        k,
+        user,
+        clock,
+        lambda: kapanis_svc.onayla(db, k, user=user, clock=clock, ip=client_ip(request)),
+    )
+
+
+@router.post("/{kiralama_id}/kapanis-red", response_model=KiralamaKarti)
+async def kapanis_red(
+    kiralama_id: int,
+    payload: RetIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Okuyucu,
+) -> KiralamaKarti:
+    """Sıradaki onaycı gerekçeyle reddeder; kayıt Kontrol edildi'ye döner."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    return await _islem(
+        db,
+        k,
+        user,
+        clock,
+        lambda: kapanis_svc.reddet(
+            db, k, payload.gerekce, user=user, clock=clock, ip=client_ip(request)
+        ),
     )
 
 
