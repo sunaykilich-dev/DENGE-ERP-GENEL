@@ -1,88 +1,178 @@
 /**
- * Seri numarası olmadan toplu cihaz (2026-12-03 sahip kararı).
+ * Seri numarası sonra girilecek toplu cihazlar (2026-12-03 sahip kararı).
  *
- * - `CihazGruplariAlani`: açılış formunda marka/model + adet; her grup o kadar
- *   cihaz satırı açar ("Seri girilmedi"). Ör. IFM: 20 × POWERGUARD 5030A ve
- *   30 × kapı dedektörü.
- * - `SeriGirisPenceresi`: kapanıştan önce serisi girilmemiş cihazların
- *   serilerini tek pencerede girer; barkod okuyucu Enter'ı bir sonraki satıra
- *   geçirir. Seri girilmemiş cihaz varken iş tamamlanamaz (sunucu 409).
+ * - `CihazGruplariAlani`: açılış formunda marka/model + adet (+ Güvenlik
+ *   Bakım işinde bakım formu türü). Adet yazılınca aşağıda o kadar cihaz kartı
+ *   açılır; her kart bir cihazdır (not girilebilir). Seriler kapanışta girilir.
+ *   Değerler `cihaz_gruplari.<anahtar>` altında tutulur (Form.List değil:
+ *   marka/model alanları tam yol kullanır, liste içinde bozuluyordu).
+ * - `SeriGirisPenceresi`: serisi girilmemiş cihazlara toplu seri girişi.
  */
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { App, Button, Card, Col, Form, Input, type InputRef, InputNumber, Modal, Row, Space, Typography } from "antd";
+import {
+  App,
+  Button,
+  Card,
+  Col,
+  Form,
+  Input,
+  type InputRef,
+  InputNumber,
+  Modal,
+  Row,
+  Select,
+  Space,
+  Typography,
+} from "antd";
 import { useRef, useState } from "react";
 
 import { teknikServisApi, type IsSerisi } from "../api/teknikServis";
 import { MarkaModelAlanlari } from "./MarkaModelSecici";
 
+export const BAKIM_SABLONLARI = [
+  { value: "KAPI_DEDEKTORU", label: "Kapı tipi metal dedektör" },
+  { value: "XRAY", label: "X-Ray cihazı" },
+];
+
 export interface CihazGrubu {
   marka?: string;
   model?: string;
   adet?: number;
+  sablon?: string;
+  cihazlar?: { notlar?: string }[];
 }
 
-/** Açılış formu: `cihaz_gruplari` Form.List'i. */
-export function CihazGruplariAlani({ birim }: { birim?: string }) {
+/** Bakım formu türü tahmini (sunucu `sablon_tahmin` ile aynı ipuçları). */
+function sablonTahmin(marka?: string, model?: string): string {
+  const m = `${marka ?? ""} ${model ?? ""}`.toLocaleUpperCase("tr");
+  return ["X-RAY", "XRAY", "X RAY", "RAPISCAN", "HEIMANN", "SMITHS", "NUCTECH", "ASTROPHYSICS"].some((i) =>
+    m.includes(i),
+  )
+    ? "XRAY"
+    : "KAPI_DEDEKTORU";
+}
+
+const AZAMI_ADET = 200;
+
+/** Açılış formu bölümü. `bakimFormlu`: Güvenlik Bakım işi (form türü sorulur). */
+export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bakimFormlu: boolean }) {
   const form = Form.useFormInstance();
-  const gruplar: CihazGrubu[] | undefined = Form.useWatch("cihaz_gruplari", form);
-  const toplam = (gruplar ?? []).reduce((t, g) => t + (g?.adet ?? 0), 0);
+  const [anahtarlar, setAnahtarlar] = useState<string[]>([]);
+  const sayac = useRef(0);
+  const degerler: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
+  const toplam = anahtarlar.reduce((t, k) => t + Math.min(degerler?.[k]?.adet ?? 0, AZAMI_ADET), 0);
+
+  const ekle = () => {
+    sayac.current += 1;
+    const k = `g${sayac.current}`;
+    form.setFieldValue(["cihaz_gruplari", k], { adet: 1 });
+    setAnahtarlar((a) => [...a, k]);
+  };
+  const sil = (k: string) => {
+    const tum = { ...form.getFieldValue("cihaz_gruplari") };
+    delete tum[k];
+    form.setFieldValue("cihaz_gruplari", tum);
+    setAnahtarlar((a) => a.filter((x) => x !== k));
+  };
+
   return (
     <Form.Item
       label="Seri numarası sonra girilecek cihazlar"
-      extra="Toplu bakım için: marka ve modeli seçip adedi yazın; o kadar cihaz satırı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
+      extra="Marka ve modeli seçip adedi yazın; aşağıda her cihaz için ayrı kart açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
     >
-      <Form.List name="cihaz_gruplari">
-        {(alanlar, { add, remove }) => (
-          <Space orientation="vertical" style={{ width: "100%" }} size={8}>
-            {alanlar.map((a) => (
-              <Card
-                key={a.key}
-                size="small"
-                extra={<Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => remove(a.name)} />}
-              >
-                <MarkaModelAlanlari onek={["cihaz_gruplari", a.name]} birim={birim} />
-                <Row gutter={12}>
-                  <Col xs={12} sm={8}>
+      <Space orientation="vertical" style={{ width: "100%" }} size={8}>
+        {anahtarlar.map((k) => {
+          const g = degerler?.[k];
+          const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
+          return (
+            <Card
+              key={k}
+              size="small"
+              title={g?.marka || g?.model ? `${g?.marka ?? ""} ${g?.model ?? ""}`.trim() : "Yeni cihaz grubu"}
+              extra={<Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => sil(k)} />}
+            >
+              <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} />
+              <Row gutter={12}>
+                <Col xs={12} sm={6}>
+                  <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: true, message: "Adet girin" }]}>
+                    <InputNumber min={1} max={AZAMI_ADET} precision={0} style={{ width: "100%" }} />
+                  </Form.Item>
+                </Col>
+                {bakimFormlu && (
+                  <Col xs={24} sm={12}>
                     <Form.Item
-                      name={[a.name, "adet"]}
-                      label="Adet"
-                      rules={[{ required: true, message: "Adet girin" }]}
+                      name={["cihaz_gruplari", k, "sablon"]}
+                      label="Bakım formu"
+                      extra="Kapanışta bu cihazlar için açılacak Servis Bakım Formu."
                     >
-                      <InputNumber min={1} max={200} precision={0} style={{ width: "100%" }} />
+                      <Select
+                        allowClear
+                        placeholder={`Otomatik: ${BAKIM_SABLONLARI.find((s) => s.value === sablonTahmin(g?.marka, g?.model))?.label}`}
+                        options={BAKIM_SABLONLARI}
+                      />
                     </Form.Item>
                   </Col>
-                </Row>
-                <GrupOnizleme grup={gruplar?.[a.name]} />
-              </Card>
-            ))}
-            <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({ adet: 1 })}>
-              Marka/model ile cihaz ekle
-            </Button>
-            {toplam > 0 && <Typography.Text type="secondary">Toplam {toplam} cihaz açılacak; serileri kapanışta girilecek.</Typography.Text>}
-          </Space>
+                )}
+              </Row>
+              {adet > 0 && (
+                <Space orientation="vertical" style={{ width: "100%" }} size={4}>
+                  {Array.from({ length: adet }, (_, i) => (
+                    <Row key={i} gutter={8} align="middle">
+                      <Col xs={24} sm={8}>
+                        <Typography.Text>
+                          Cihaz {i + 1}
+                          <Typography.Text type="secondary"> · seri kapanışta</Typography.Text>
+                        </Typography.Text>
+                      </Col>
+                      <Col xs={24} sm={16}>
+                        <Form.Item name={["cihaz_gruplari", k, "cihazlar", i, "notlar"]} style={{ marginBottom: 0 }}>
+                          <Input maxLength={4000} placeholder="Not (yer, kat, kapı vb. — isteğe bağlı)" />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                  ))}
+                </Space>
+              )}
+            </Card>
+          );
+        })}
+        <Button type="dashed" icon={<PlusOutlined />} onClick={ekle}>
+          Marka/model ile cihaz ekle
+        </Button>
+        {toplam > 0 && (
+          <Typography.Text type="secondary">Toplam {toplam} cihaz açılacak; serileri kapanışta girilecek.</Typography.Text>
         )}
-      </Form.List>
+      </Space>
     </Form.Item>
   );
 }
 
-function GrupOnizleme({ grup }: { grup?: CihazGrubu }) {
-  const adet = grup?.adet ?? 0;
-  if (!adet || !grup?.marka || !grup?.model) return null;
-  const gosterilen = Math.min(adet, 5);
-  return (
-    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-      {Array.from({ length: gosterilen }, (_, i) => `Cihaz ${i + 1} · ${grup.marka} ${grup.model} · seri girilmedi`).join(" | ")}
-      {adet > gosterilen ? ` … (+${adet - gosterilen})` : ""}
-    </Typography.Text>
-  );
+export interface SerisizCihaz {
+  marka: string;
+  model: string;
+  bakim_sablonu?: string;
+  notlar?: string;
 }
 
-/** Formdaki grupları gövdeye çevirir (marka, model ve adedi dolu olanlar). */
-export function cihazGruplariGovdesi(gruplar?: CihazGrubu[]): { marka: string; model: string; adet: number }[] {
-  return (gruplar ?? [])
-    .filter((g) => g?.marka?.trim() && g?.model?.trim() && (g.adet ?? 0) > 0)
-    .map((g) => ({ marka: g.marka!.trim(), model: g.model!.trim(), adet: g.adet! }));
+/** Formdaki grupları cihaz cihaz gövdeye çevirir (marka, model ve adedi dolu olanlar). */
+export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bakimFormlu = false): SerisizCihaz[] {
+  const sonuc: SerisizCihaz[] = [];
+  for (const g of Object.values(gruplar ?? {})) {
+    const marka = g?.marka?.trim();
+    const model = g?.model?.trim();
+    const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
+    if (!marka || !model || adet < 1) continue;
+    for (let i = 0; i < adet; i++) {
+      const notlar = g.cihazlar?.[i]?.notlar?.trim();
+      sonuc.push({
+        marka,
+        model,
+        ...(bakimFormlu ? { bakim_sablonu: g.sablon ?? sablonTahmin(marka, model) } : {}),
+        ...(notlar ? { notlar } : {}),
+      });
+    }
+  }
+  return sonuc;
 }
 
 /** Serisi girilmemiş cihazlara toplu seri girişi (barkod okuyucuyla satır satır). */

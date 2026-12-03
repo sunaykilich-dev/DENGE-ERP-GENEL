@@ -332,6 +332,30 @@ class CihazGrubu:
     adet: int
 
 
+# Servis Bakım Formu / form sıra no yalnız Güvenlik Sistemleri işinde (2026-12-03).
+FORMLU_BIRIMLER = ("GUVENLIK",)
+
+
+def _form_sablonu(so: ServiceOrder, satir: ServiceOrderSerial, sablon: str | None) -> dict | None:
+    """Güvenlik Bakım işindeki cihaza Servis Bakım Formu (şablon seçilmediyse tahmin)."""
+    if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
+        return None
+    from app.services.teknik_servis import servis_bakim_formu as sbf
+
+    sec = sbf.sablon_dogrula(sablon) or sbf.sablon_tahmin(satir.marka, satir.model)
+    return sbf.bos_form(sec)
+
+
+async def _formlari_ata(db: AsyncSession, so: ServiceOrder) -> None:
+    """Formu atanmamış cihazlara (seriyle açılan) Servis Bakım Formu atar."""
+    if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
+        return
+    for satir in await aktif_seriler(db, so):
+        if satir.bakim_formu is None:
+            satir.bakim_formu = _form_sablonu(so, satir, None)
+    await db.flush()
+
+
 def cihaz_gruplari_dogrula(tur: str, gruplar: list[CihazGrubu]) -> int:
     """Grupların toplam cihaz sayısı. Seri zorunlu türde (PB, atölye) grup yok."""
     if not gruplar:
@@ -403,6 +427,9 @@ class ServisIsiGirdisi:
     devralinan_seriler: frozenset[str] = frozenset()
     # 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet).
     cihaz_gruplari: list[CihazGrubu] = field(default_factory=list)
+    # 2026-12-03: seri olmadan açılan TEK TEK cihazlar (açılış formunda her
+    # cihazın kartı): marka, model, `bakim_sablonu` ve cihaz bilgisi alanları.
+    serisiz_cihazlar: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _bos(deger: str | None) -> str | None:
@@ -491,7 +518,13 @@ async def olustur(
 
     okumalar = seri_okutma.okuma_haritasi(girdi.seri_okumalari)
     seriler = seri_listesi([*girdi.seriler, *(o.seri_no for o in girdi.seri_okumalari)])
-    serisiz = cihaz_gruplari_dogrula(girdi.tur, girdi.cihaz_gruplari)
+    serisiz = cihaz_gruplari_dogrula(
+        girdi.tur,
+        [
+            *girdi.cihaz_gruplari,
+            *(CihazGrubu(c.get("marka"), c.get("model"), 1) for c in girdi.serisiz_cihazlar),
+        ],
+    )
     if girdi.okutma_denetimi and (seriler or not serisiz):
         await seri_okutma.acilis_dogrula(
             db,
@@ -546,6 +579,9 @@ async def olustur(
         created_by=user.id if user is not None else None,
         updated_by=user.id if user is not None else None,
     )
+    # 2026-12-03: Güvenlik işi Teknik Servis / Servis Bakım Formu sıra no alır.
+    if girdi.birim in FORMLU_BIRIMLER:
+        so.form_no = await numara.form_no(db)
     db.add(so)
     await db.flush()
     for seri in seriler:
@@ -569,7 +605,21 @@ async def olustur(
                     created_by=user.id if user is not None else None,
                 )
             )
+    if girdi.serisiz_cihazlar:
+        from app.services.teknik_servis import cihaz_notlari
+
+        for c in girdi.serisiz_cihazlar:
+            satir = ServiceOrderSerial(
+                service_order_id=so.id,
+                seri_no=None,
+                seri_norm=None,
+                created_by=user.id if user is not None else None,
+            )
+            cihaz_notlari.uygula(satir, c, so.birim)
+            satir.bakim_formu = _form_sablonu(so, satir, c.get("bakim_sablonu"))
+            db.add(satir)
     await db.flush()
+    await _formlari_ata(db, so)
     await gecmis.olay_yaz(
         db,
         so,
@@ -1036,6 +1086,7 @@ async def serileri_yaz(
         raise ServisGirdiHatasi("Gerekçeye irtibat adı veya telefonu yazılamaz") from exc
     # Yeni seri kütükte varsa ekipman bağı ve kayıtlı frekans gelir (KARARLAR §12).
     await cihaz_bilgisi.kutukten_doldur(db, so, user=user, clock=clock)
+    await _formlari_ata(db, so)
     return await aktif_seriler(db, so)
 
 

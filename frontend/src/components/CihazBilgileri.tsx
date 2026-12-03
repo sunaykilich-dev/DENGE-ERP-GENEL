@@ -21,6 +21,7 @@ import {
   type IsSerisi,
 } from "../api/teknikServis";
 import { AksesuarSecici, aksesuarTemizle } from "./AksesuarSecici";
+import BakimFormuPenceresi from "./BakimFormuPenceresi";
 import { SeriGirisPenceresi } from "./CihazGruplari";
 import { MarkaModelAlanlari } from "./MarkaModelSecici";
 
@@ -135,9 +136,12 @@ export function CihazlarBolumu({
   const { message } = App.useApp();
   const [secili, setSecili] = useState<IsSerisi | null>(null);
   const [seriGirisi, setSeriGirisi] = useState(false);
+  const [formCihazi, setFormCihazi] = useState<IsSerisi | null>(null);
   const [form] = Form.useForm<{ c: CihazBilgisi & { seri_no?: string } }>();
   const seriDuzenlenir = tur !== "PB" && tur !== "ATOLYE";
   const seriBekleyen = seriler.filter((s) => !s.seri_no);
+  // 2026-12-03: Güvenlik bakımında cihaz başına Servis Bakım Formu.
+  const formBekleyen = seriler.filter((s) => s.bakim_formu && !s.bakim_formu_tamam);
   const formVerileri = useQuery({
     queryKey: ["servis-form-verileri"],
     queryFn: teknikServisApi.formVerileri,
@@ -192,6 +196,21 @@ export function CihazlarBolumu({
             }
           />
         )}
+        {formBekleyen.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${formBekleyen.length} cihazın bakım formu doldurulmadı; formlar doldurulmadan iş tamamlanamaz.`}
+            action={
+              duzenlenebilir &&
+              formVerileri.data?.bakim_formu && (
+                <Button size="small" type="primary" onClick={() => setFormCihazi(formBekleyen[0])}>
+                  Formu doldur
+                </Button>
+              )
+            }
+          />
+        )}
         {seriler.map((s, i) => (
           <Card
             key={s.id}
@@ -205,13 +224,25 @@ export function CihazlarBolumu({
                   <Tag color="orange">Seri girilmedi</Tag>
                 )}
                 {s.cihaz_durumu_adi && <Tag>{s.cihaz_durumu_adi}</Tag>}
+                {s.bakim_formu && (
+                  <Tag color={s.bakim_formu_tamam ? "green" : "orange"}>
+                    {s.bakim_formu_tamam ? "Bakım formu dolu" : "Bakım formu bekliyor"}
+                  </Tag>
+                )}
               </Space>
             }
             extra={
               duzenlenebilir && (
-                <Button size="small" onClick={() => setSecili(s)}>
-                  Düzenle
-                </Button>
+                <Space size={4}>
+                  {s.bakim_formu && formVerileri.data?.bakim_formu && (
+                    <Button size="small" type={s.bakim_formu_tamam ? "default" : "primary"} onClick={() => setFormCihazi(s)}>
+                      Bakım formu
+                    </Button>
+                  )}
+                  <Button size="small" onClick={() => setSecili(s)}>
+                    Düzenle
+                  </Button>
+                </Space>
               )
             }
           >
@@ -281,6 +312,23 @@ export function CihazlarBolumu({
           <CihazBilgisiAlanlari onek={["c"]} aksesuarTurleri={turler} birim={birim} />
         </Form>
       </Modal>
+      {formCihazi && formVerileri.data?.bakim_formu && (
+        <BakimFormuPenceresi
+          isId={isId}
+          cihaz={formCihazi}
+          sozluk={formVerileri.data.bakim_formu}
+          ayniModelSayisi={
+            seriler.filter(
+              (x) => x.id !== formCihazi.id && x.marka === formCihazi.marka && x.model === formCihazi.model,
+            ).length
+          }
+          onKapat={() => setFormCihazi(null)}
+          onBitti={() => {
+            setFormCihazi(null);
+            onKaydedildi();
+          }}
+        />
+      )}
       {seriGirisi && (
         <SeriGirisPenceresi
           isId={isId}

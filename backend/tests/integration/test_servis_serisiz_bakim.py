@@ -158,3 +158,97 @@ async def test_bakim_ay_sonu_uyarisi(client, db, kisiler, lokasyon_ac) -> None:
         assert await say(yerel) == (0, 0)
     assert await say(ay_sonu - timedelta(days=5)) == (1, 0)
     assert await say(ay_sonu + timedelta(days=2)) == (0, 1)
+
+
+async def test_guvenlik_bakiminda_cihaz_basina_bakim_formu(
+    client, db, kisiler, lokasyon_ac
+) -> None:
+    """Açılıştaki kartlar → cihaz satırı + Servis Bakım Formu; form no otomatik;
+    form eksikken kapanış kancası engeller; "aynı modele uygula" 2 cihazı doldurur."""
+    from app.services.teknik_servis import servis_bakim_formu as sbf
+
+    lok = await lokasyon_ac()
+    await giris(client, "bop")
+    r = await client.post(
+        IS,
+        json=_bakim(
+            lok.account_id,
+            cihaz_gruplari=[],
+            serisiz_cihazlar=[
+                {"marka": "POWERGUARD", "model": "5030A", "notlar": "Giriş kapısı"},
+                {"marka": "POWERGUARD", "model": "5030A"},
+                {"marka": "RAPISCAN", "model": "620DV"},
+            ],
+        ),
+    )
+    assert r.status_code == 201, r.text
+    so = (await client.get(f"{IS}/{r.json()['id']}")).json()
+    assert so["form_no"] and len(so["form_no"]) == 6 and so["form_no"].isdigit()
+    cihazlar = so["seriler"]
+    assert [c["bakim_formu"]["sablon"] for c in cihazlar] == [
+        "KAPI_DEDEKTORU",
+        "KAPI_DEDEKTORU",
+        "XRAY",
+    ]
+    assert cihazlar[0]["notlar"] == "Giriş kapısı"
+    assert not any(c["bakim_formu_tamam"] for c in cihazlar)
+
+    is_ = await db.get(ServiceOrder, so["id"])
+    with pytest.raises(ServisHatasi):
+        await sbf.kapanis_dogrula(db, is_, "TAMAMLANDI", "sonuc")
+
+    # Kapı dedektörü: tümü uygun + aynı modele uygula → iki cihaz dolar; seri de girilir.
+    kapi = {m.kod: {"sonuc": "UYGUN"} for m in sbf.SABLONLAR["KAPI_DEDEKTORU"]}
+    url = f"{IS}/{so['id']}/cihazlar"
+    r = await client.put(
+        f"{url}/{cihazlar[0]['id']}/bakim-formu",
+        json={"sablon": "KAPI_DEDEKTORU", "maddeler": kapi, "seri_no": "PG-1", "ayni_modele": True},
+    )
+    assert r.status_code == 200, r.text
+    assert len(r.json()["yazilan"]) == 2 and r.json()["tamam"]
+    # X-Ray: ölçüm maddesi değersiz → eksik; değerle tamam.
+    xray = {m.kod: {"sonuc": "UYGUN"} for m in sbf.SABLONLAR["XRAY"]}
+    r = await client.put(
+        f"{url}/{cihazlar[2]['id']}/bakim-formu", json={"sablon": "XRAY", "maddeler": xray}
+    )
+    assert r.status_code == 200 and r.json()["tamam"] is False
+    for kod, deger in (("X07F", "140 kV / 0.7 mA"), ("X07G", "32"), ("X07H", "30 AWG")):
+        xray[kod]["deger"] = deger
+    r = await client.put(
+        f"{url}/{cihazlar[2]['id']}/bakim-formu", json={"sablon": "XRAY", "maddeler": xray}
+    )
+    assert r.json()["tamam"] is True
+    # Bilinmeyen madde 400.
+    r = await client.put(
+        f"{url}/{cihazlar[2]['id']}/bakim-formu",
+        json={"sablon": "XRAY", "maddeler": {"YOK": {"sonuc": "UYGUN"}}},
+    )
+    assert r.status_code == 400
+    await db.refresh(is_)
+    await sbf.kapanis_dogrula(db, is_, "TAMAMLANDI", "sonuc")
+
+    # Güvenlik dışı birimde form ve form no yok.
+    await birimli_haberlesme(client, db, lok)
+
+
+async def birimli_haberlesme(client, db, lok) -> None:
+    from app.models import User
+    from app.models.rbac import UserUnit
+
+    kisi = await db.scalar(select(User).where(User.username == "bop"))
+    db.add(UserUnit(user_id=kisi.id, birim="HABERLESME", is_primary=False))
+    await db.commit()
+    r = await client.post(
+        IS,
+        json=_bakim(
+            lok.account_id,
+            birim="HABERLESME",
+            nitelikler=["BAKIM"],
+            cihaz_gruplari=[],
+            serisiz_cihazlar=[{"marka": "HYTERA", "model": "PD785"}],
+        ),
+    )
+    if r.status_code != 201:  # Haberleşme nitelik kuralları değişirse test bunu söylesin
+        raise AssertionError(r.text)
+    so = (await client.get(f"{IS}/{r.json()['id']}")).json()
+    assert so["form_no"] is None and so["seriler"][0]["bakim_formu"] is None

@@ -75,7 +75,7 @@ import MusteriLokasyonSecici, {
 } from "../components/MusteriLokasyonSecici";
 import { aksesuarTemizle } from "../components/AksesuarSecici";
 import { birimAksesuarlari, CihazBilgisiAlanlari } from "../components/CihazBilgileri";
-import { type CihazGrubu, CihazGruplariAlani, cihazGruplariGovdesi } from "../components/CihazGruplari";
+import { type CihazGrubu, CihazGruplariAlani, serisizCihazlarGovdesi } from "../components/CihazGruplari";
 import SeriOkutucu, { seriAnahtari } from "../components/SeriOkutucu";
 import { ELLE_GEREKCELERI, type ElleGerekce, type SeriOkumasi } from "../components/barkod/elleGerekce";
 import type { OkumaKaynagi } from "../components/barkod/okuyucuAlgilama";
@@ -115,7 +115,7 @@ interface FormDegeri {
   tayin_kisiler?: number[];
   tayin_sorumlu?: number;
   /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
-  cihaz_gruplari?: CihazGrubu[];
+  cihaz_gruplari?: Record<string, CihazGrubu>;
 }
 
 const GECIS_GEREKCE_ALT = 10;
@@ -220,6 +220,8 @@ export default function ServisIsFormu({
   const kategoriDegeri = Form.useWatch("kategori", form);
   const turDegeri = Form.useWatch("tur", form);
   const tayinKisileri: number[] | undefined = Form.useWatch("tayin_kisiler", form);
+  // 2026-12-03: Güvenlik Bakım işinde her cihaza Servis Bakım Formu açılır.
+  const bakimFormlu = birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM";
   const gecis = !!Form.useWatch("gecis_kaydi", form) && gecisYetkili;
   const nitelikVar = nitelikSorulur(birim, turDegeri);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
@@ -446,8 +448,8 @@ export default function ServisIsFormu({
       aciklama: v.aciklama?.trim() || null,
       seriler: duz,
       ...(cihazBilgileriKur(v).length ? { cihaz_bilgileri: cihazBilgileriKur(v) } : {}),
-      ...(cihazGruplariGovdesi(v.cihaz_gruplari).length
-        ? { cihaz_gruplari: cihazGruplariGovdesi(v.cihaz_gruplari) }
+      ...(serisizCihazlarGovdesi(v.cihaz_gruplari).length
+        ? { serisiz_cihazlar: serisizCihazlarGovdesi(v.cihaz_gruplari, bakimFormlu) }
         : {}),
       ...(okumalar.length ? { seri_okumalari: okumalar } : {}),
       ...(nitelikSorulur(v.birim, v.tur) ? { nitelikler: v.nitelikler ?? [] } : {}),
@@ -774,7 +776,7 @@ export default function ServisIsFormu({
               const dolu = (v ?? []).filter((s) => s.trim());
               if (tekCihaz && dolu.length > 1)
                 return Promise.reject(new Error("Planlı bakımda tek cihaz olur"));
-              if (okutmaZorunlu && !duzenleme && !dolu.length && !cihazGruplariGovdesi(form.getFieldValue("cihaz_gruplari")).length)
+              if (okutmaZorunlu && !duzenleme && !dolu.length && !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length)
                 return Promise.reject(
                   new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),
                 );
@@ -887,7 +889,7 @@ export default function ServisIsFormu({
           </Space>
         </Form.Item>
       )}
-      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} />}
+      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} bakimFormlu={bakimFormlu} />}
       {!duzenleme && turDegeri === "PLANSIZ_BAKIM" && !(tayinYetkili && tayinKisileri?.length) && (
         <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
           Bakım işi, tayin seçilmezse birimin Saha ve Operasyon Takım Liderine tayin edilir. Ay sonuna 10 gün kala

@@ -82,6 +82,7 @@ from app.services.teknik_servis import (
     kapsam,
     role_montaj,
     seri_okutma,
+    servis_bakim_formu,
     sonuc,
 )
 from app.services.teknik_servis import atolye as atolye_svc
@@ -189,6 +190,26 @@ class CihazDuzenleIn(CihazBilgisiAlanlari):
     seri_no: str | None = Field(default=None, max_length=200)
 
 
+class SerisizCihazIn(CihazBilgisiAlanlari):
+    """Açılış formundaki tek cihaz kartı (seri sonra; 2026-12-03). Güvenlik
+    Bakım işinde `bakim_sablonu` (KAPI_DEDEKTORU/XRAY) formun türünü seçer."""
+
+    bakim_sablonu: Literal["KAPI_DEDEKTORU", "XRAY"] | None = None
+
+
+class BakimFormuIn(BaseModel):
+    """Cihazın Servis Bakım Formu (2026-12-03). `maddeler`: kod → {sonuc, deger}."""
+
+    sablon: Literal["KAPI_DEDEKTORU", "XRAY"]
+    maddeler: dict[str, dict[str, str | None]] = Field(default_factory=dict, max_length=80)
+    not_: str | None = Field(default=None, max_length=1000, alias="not")
+    seri_no: str | None = Field(default=None, max_length=200)
+    # Aynı marka/modeldeki diğer cihazlara da aynı cevaplar (20 cihazı tek seferde).
+    ayni_modele: bool = False
+
+    model_config = {"populate_by_name": True}
+
+
 class CihazGrubuIn(BaseModel):
     """Toplu açılış: aynı marka/modelden `adet` cihaz; seriler kapanışta girilir."""
 
@@ -225,6 +246,9 @@ class IsAcIn(BaseModel):
     iliski_turu: str | None = Field(default=None, max_length=20)
     # 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet).
     cihaz_gruplari: list[CihazGrubuIn] = Field(default_factory=list, max_length=20)
+    # 2026-12-03: seri olmadan açılan cihaz kartları (marka/model seçilip adet
+    # yazılınca ekranda o kadar kart açılır; her kart bir cihaz).
+    serisiz_cihazlar: list[SerisizCihazIn] = Field(default_factory=list, max_length=200)
     # Açık işte aynı seri varsa 409; kullanıcı uyarıyı görüp geçerse true.
     mukerrer_gec: bool = False
     # Geçiş/içe aktarma kaydı (rol testi B5; `servis.gecis_kaydi`): asıl
@@ -810,9 +834,12 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
                         x.okuma_kaynagi, x.elle_gerekce, x.elle_aciklama
                     ),
                     **cihaz_notlari.cikti(x),
+                    "bakim_formu": x.bakim_formu,
+                    "bakim_formu_tamam": servis_bakim_formu.tamam_mi(x.bakim_formu),
                 }
                 for x in aktif_seriler
             ],
+            "form_no": so.form_no,
             # Cihazlı işte açılış/kapanış okutması isteniyor mu (ekran alanı gösterir).
             "seri_okutma_zorunlu": okutma_acik
             and seri_okutma.kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS"),
@@ -881,6 +908,7 @@ def _girdi(payload: IsAcIn) -> is_emirleri.ServisIsiGirdisi:
             is_emirleri.CihazGrubu(marka=g.marka, model=g.model, adet=g.adet)
             for g in payload.cihaz_gruplari
         ],
+        serisiz_cihazlar=[c.model_dump(exclude_unset=True) for c in payload.serisiz_cihazlar],
     )
 
 
@@ -1152,6 +1180,8 @@ async def form_verileri(db: DbDep, user: SozlukOkuyucu) -> dict[str, Any]:
         "oncelikler": list(ONCELIKLER),
         "talep_kanallari": [{"kod": k, "ad": a} for k, a in is_emirleri.KANAL_ADLARI.items()],
         # Cihaz başına aksesuar kutucukları (atölye kabulüyle aynı liste).
+        # 2026-12-03: Güvenlik Servis Bakım Formu şablonları (cihaz başına).
+        "bakim_formu": servis_bakim_formu.sozluk(),
         "aksesuar_turleri": [
             {"kod": k, "ad": atolye_svc.AKSESUAR_ADLARI[k]} for k in AKSESUAR_TURLERI
         ],
@@ -2816,6 +2846,45 @@ async def cihaz_bilgisi_duzenle(
         raise _hata(exc) from exc
     await db.commit()
     return {"id": satir.id, "seri_no": satir.seri_no, **cihaz_notlari.cikti(satir)}
+
+
+@router.put("/isler/{so_id}/cihazlar/{seri_id}/bakim-formu", response_model=None)
+async def bakim_formu_kaydet(
+    so_id: int,
+    seri_id: int,
+    payload: BakimFormuIn,
+    db: DbDep,
+    clock: ClockDep,
+    user: SahaYazici,
+) -> dict[str, Any]:
+    """Cihazın Servis Bakım Formu (Güvenlik, 2026-12-03). İstenirse seri de
+    girilir; `ayni_modele` aynı marka/modeldeki diğer cihazlara da yazar.
+    Kapalı/iptal işte 409."""
+    so = await _kapsamli_is(db, so_id, user)
+    satir = await db.get(ServiceOrderSerial, seri_id)
+    if satir is None or satir.service_order_id != so.id or not satir.is_active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cihaz bu işte yok")
+    if so.status in ("KAPATILDI", "IPTAL"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Kapalı işte bakım formu değişmez")
+    try:
+        if payload.seri_no and payload.seri_no.strip():
+            await cihaz_notlari.seri_gir(db, so, satir, payload.seri_no, user=user, clock=clock)
+        idler = await servis_bakim_formu.kaydet(
+            db,
+            so,
+            satir,
+            sablon=payload.sablon,
+            maddeler=payload.maddeler,
+            not_=payload.not_,
+            ayni_modele=payload.ayni_modele,
+            user=user,
+            clock=clock,
+        )
+    except _HATALAR as exc:
+        await db.rollback()
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"yazilan": idler, "tamam": servis_bakim_formu.tamam_mi(satir.bakim_formu)}
 
 
 @router.get("/isler/{so_id}/ekip", response_model=None)

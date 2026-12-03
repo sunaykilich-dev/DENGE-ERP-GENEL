@@ -28,6 +28,7 @@ SEKANSLAR: dict[str, str] = {
     "service_order_no_seq": "Servis işi (SRV-) ve planlı bakım işi (PB-) — ortak",
     "service_visit_no_seq": "Ziyaret (ZYR-)",
     "seq_bakim_sozlesme_no": "Bakım sözleşmesi (BAKIM-NNNN, aylık değil)",
+    "servis_form_no_seq": "Teknik Servis / Servis Bakım Formu sıra no (NNNNNN)",
 }
 
 # Önek → sequence. Dalga 2'nin önekleri (AT-, KIR-, SAY-) kendi
@@ -69,6 +70,11 @@ async def belge_no(db: AsyncSession, sekans: str, onek: str, tarih: date | datet
     gun = yerel_gun(tarih) if isinstance(tarih, datetime) else tarih
     sira = await _sonraki(db, sekans)
     return f"{onek}-{gun:%Y%m}-{sira:06d}"
+
+
+async def form_no(db: AsyncSession) -> str:
+    """Kâğıt formdaki "SIRA NO" gibi 6 haneli form numarası (2026-12-03)."""
+    return f"{await _sonraki(db, 'servis_form_no_seq'):06d}"
 
 
 async def bakim_sozlesme_no(db: AsyncSession) -> str:

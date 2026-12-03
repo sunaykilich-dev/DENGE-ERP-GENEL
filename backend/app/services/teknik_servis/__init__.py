@@ -60,6 +60,7 @@ from app.services.teknik_servis import atolye_rapor  # noqa: F401
 
 # Kapanışta serisi girilmemiş cihaz kontrolü (2026-12-03, durum_dogrula)
 from app.services.teknik_servis import cihaz_notlari  # noqa: F401
+from app.services.teknik_servis import servis_bakim_formu  # noqa: F401
 
 # Yedek parça (D2-D) — kiralamadan ÖNCE (durum_degisti sırası)
 from app.services.teknik_servis import parca  # noqa: F401
