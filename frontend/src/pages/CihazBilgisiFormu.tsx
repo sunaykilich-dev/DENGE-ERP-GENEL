@@ -65,7 +65,7 @@ export default function CihazBilgisiFormu({
     enabled: soId != null,
   });
   const veri = sorgu.data;
-  const yazabilir = yetkili("servis.yaz") && !kapali;
+  const yazabilir = (yetkili("servis.yaz") || yetkili("servis.saha_yaz")) && !kapali;
   const degerler = (Form.useWatch([], form) as Record<string, unknown> | undefined) ?? {};
 
   useEffect(() => {

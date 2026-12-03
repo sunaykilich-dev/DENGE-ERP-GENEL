@@ -123,10 +123,11 @@ async def test_fatih_benzeri_kullanici_bariyer_ve_telsiz_kiralar(client, db, kul
     musteri = await musteri_ac(db, "Fuar Organizasyon A.Ş.")
     ist = await _istemci()
     try:
-        # --- Bariyer: Elektronik seçiliyken ---------------------------------
-        await _sirket(ist, "ELEKTRONIK")
+        # Açılış dosyası Mobilite seçiliyken (girişteki varsayılan) yüklenir;
+        # bariyer (Elektronik) ve telsiz (Telekom) aynı dosyada. Canlıda yönetici
+        # şirket seçmeden yükleyince "bu birimde katalog yetkiniz yok" almıştı.
         me = (await ist.get("/api/auth/me")).json()
-        assert "BARIYER" in me["gorunur_birimler"]  # formun Birim listesi buradan
+        assert me["aktif_sirket"] == "MOBILITE"
         await _yukle(
             ist,
             [
@@ -142,9 +143,32 @@ async def test_fatih_benzeri_kullanici_bariyer_ve_telsiz_kiralar(client, db, kul
                     50,
                     "",
                     "ELK-STOK",
-                ]
+                ],
+                *[
+                    [
+                        "HYTR.P30.0001",
+                        "",
+                        "",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama Deposu",
+                        f"24D13A{i:04d}",
+                        "",
+                        "",
+                        "",
+                    ]
+                    for i in range(3)
+                ],
             ],
         )
+        # Yükleme oturumun şirketini değiştirmez.
+        assert (await ist.get("/api/auth/me")).json()["aktif_sirket"] == "MOBILITE"
+
+        # --- Bariyer kiralaması: Elektronik seçiliyken -----------------------
+        await _sirket(ist, "ELEKTRONIK")
+        me = (await ist.get("/api/auth/me")).json()
+        assert "BARIYER" in me["gorunur_birimler"]  # formun Birim listesi buradan
         katalog = (
             await ist.get(f"{URL}/katalog", params={"birim": "BARIYER", "aktif": "true"})
         ).json()
@@ -199,25 +223,6 @@ async def test_fatih_benzeri_kullanici_bariyer_ve_telsiz_kiralar(client, db, kul
 
         # --- Telsiz: Telekom seçiliyken, POC listesindeki gibi seriyle -------
         await _sirket(ist, "TELEKOM")
-        await _yukle(
-            ist,
-            [
-                [
-                    "HYTR.P30.0001",
-                    "",
-                    "",
-                    "HABERLESME",
-                    "Telsiz",
-                    "KRL-HAB",
-                    "Haberleşme Kiralama Deposu",
-                    f"24D13A{i:04d}",
-                    "",
-                    "",
-                    "",
-                ]
-                for i in range(3)
-            ],
-        )
         musteri_t = await musteri_ac(db, "Expo Ajans Ltd.")
         r = await ist.post(
             URL,
@@ -256,3 +261,38 @@ async def test_fatih_benzeri_kullanici_bariyer_ve_telsiz_kiralar(client, db, kul
         )
     )
     assert kalan == -50
+
+
+async def test_uye_olunmayan_sirketin_birimi_acik_mesajla_reddedilir(
+    client, db, kullanici_ac
+) -> None:
+    u = await kullanici_ac("fatih_benzeri", "MONTAJ_KOORD")
+    db.add(UserUnit(user_id=u.id, birim="MOBILITE", is_primary=True))
+    for s in ("ELEKTRONIK", "MOBILITE"):  # Telekom üyeliği YOK
+        db.add(KullaniciSirketi(user_id=u.id, sirket_kod=s))
+    db.add(UserPermission(user_id=u.id, permission_code="kiralama.envanter", allow=True))
+    db.add(
+        Product(
+            code="TLS.X", name="Telsiz X", sirket="TELEKOM", type="AKSESUAR", identity_kind="YOK"
+        )
+    )
+    await db.commit()
+    ist = await _istemci()
+    try:
+        r = await ist.post(
+            "/api/ice-aktarma/kiralama_aktarim",
+            files={
+                "file": (
+                    "k.xlsx",
+                    _xlsx(
+                        [BASLIK, ["TLS.X", "", "", "HABERLESME", "Telsiz", "", "", "", "", "", ""]]
+                    ),
+                    "application/vnd.ms-excel",
+                )
+            },
+        )
+        u = await ist.post(f"/api/ice-aktarma/partiler/{r.json()['parti']['id']}/uygula", json={})
+        assert u.status_code == 409, u.text
+        assert "TELEKOM şirketine ait" in u.text and "üyeliğiniz" in u.text
+    finally:
+        await ist.aclose()

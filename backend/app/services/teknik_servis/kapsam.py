@@ -62,6 +62,7 @@ from app.permissions import (
     SCOPE_OWN_JOBS,
     SCOPE_OWN_UNITS,
     SCOPES,
+    kiralama_havuzu,
 )
 from app.services import sirketler
 from app.services.accounts import kendi_hesaplari
@@ -72,9 +73,15 @@ def _sirket_birimleri(user: User) -> frozenset[str] | None:
     return sirketler.etkin_birimler(user)
 
 
-def kullanici_birimleri(user: User) -> frozenset[str]:
-    """Kullanıcının üyesi olduğu birimler (`user_units`) ∩ etkin şirketin birimleri."""
+def kullanici_birimleri(user: User, *, havuz: bool = False) -> frozenset[str]:
+    """Kullanıcının üyesi olduğu birimler (`user_units`) ∩ etkin şirketin birimleri.
+
+    `havuz=True` (yalnız kiralama stoku): üyesi olduğu birimin kiralama
+    havuzundaki kardeş birimler de eklenir (`permissions.kiralama_havuzu`).
+    """
     birimler = frozenset(u.birim for u in user.birimler)
+    if havuz:
+        birimler = frozenset().union(*(kiralama_havuzu(b) for b in birimler))
     sirket = _sirket_birimleri(user)
     return birimler if sirket is None else birimler & sirket
 
@@ -110,9 +117,11 @@ def _kapsam(user: User) -> str | None:
     return kapsam if kapsam in SCOPES else None
 
 
-def _birim_kosulu(user: User, sutun, *, birimsiz_gorunur: bool) -> ColumnElement[bool]:
+def _birim_kosulu(
+    user: User, sutun, *, birimsiz_gorunur: bool, havuz: bool = False
+) -> ColumnElement[bool]:
     """TUMU dışı kapsamlar için birim koşulu; birimsiz kullanıcıda daima yanlış."""
-    birimler = kullanici_birimleri(user)
+    birimler = kullanici_birimleri(user, havuz=havuz)
     if not birimler:
         return false()
     kosul = sutun.in_(sorted(birimler))
@@ -135,7 +144,9 @@ def _sirket_kosulu(user: User, sutun) -> ColumnElement[bool] | None:
 # --- Birimli varlıklar (ekipman, sözleşme, kiralama, depo, teklif, eğitim) ------
 
 
-def kapsam_birim(stmt: Select, user: User, sutun, *, birimsiz_gorunur: bool = True) -> Select:
+def kapsam_birim(
+    stmt: Select, user: User, sutun, *, birimsiz_gorunur: bool = True, havuz: bool = False
+) -> Select:
     """Birim kolonu taşıyan servis varlıklarına liste süzgeci.
 
     `birimsiz_gorunur`: birimi NULL kayıt (ör. ortak depo) birimli kullanıcıya
@@ -148,7 +159,7 @@ def kapsam_birim(stmt: Select, user: User, sutun, *, birimsiz_gorunur: bool = Tr
         return stmt if kosul is None else stmt.where(kosul)
     if kapsam is None:
         return stmt.where(false())
-    return stmt.where(_birim_kosulu(user, sutun, birimsiz_gorunur=birimsiz_gorunur))
+    return stmt.where(_birim_kosulu(user, sutun, birimsiz_gorunur=birimsiz_gorunur, havuz=havuz))
 
 
 def _sirket_disinda_mi(user: User, birim: str | None) -> bool:
@@ -159,7 +170,9 @@ def _sirket_disinda_mi(user: User, birim: str | None) -> bool:
     return birim not in sirket
 
 
-def birim_disinda_mi(user: User, birim: str | None, *, birimsiz_gorunur: bool = True) -> bool:
+def birim_disinda_mi(
+    user: User, birim: str | None, *, birimsiz_gorunur: bool = True, havuz: bool = False
+) -> bool:
     """Tek kayıt için: bu birim kullanıcının kapsamı dışında mı? (→ 404)
 
     `kapsam_birim`'in tek kayıt karşılığı; aynı kuralı taşır.
@@ -169,7 +182,7 @@ def birim_disinda_mi(user: User, birim: str | None, *, birimsiz_gorunur: bool = 
         return _sirket_disinda_mi(user, birim)
     if kapsam is None:
         return True
-    birimler = kullanici_birimleri(user)
+    birimler = kullanici_birimleri(user, havuz=havuz)
     if not birimler:
         return True
     if birim is None:
@@ -189,7 +202,7 @@ def birim_degisimi_yasak_mi(user: User, eski: str | None, yeni: str | None) -> b
     return birim_disinda_mi(user, eski) or birim_disinda_mi(user, yeni, birimsiz_gorunur=False)
 
 
-def katalog_birim_yasak_mi(user: User, birim: str | None) -> bool:
+def katalog_birim_yasak_mi(user: User, birim: str | None, *, havuz: bool = False) -> bool:
     """Gövdedeki katalog öğesi (kurs, yetkinlik, arıza nedeni) başka birimin mi?
 
     True → 403 (kayıt bilinen bir katalog öğesidir; varlığını gizlemenin
@@ -202,7 +215,7 @@ def katalog_birim_yasak_mi(user: User, birim: str | None) -> bool:
         return True
     if birim is None:
         return False
-    return birim not in kullanici_birimleri(user)
+    return birim not in kullanici_birimleri(user, havuz=havuz)
 
 
 # --- Servis işleri ve bağlıları (plan, zaman, onay, ek, atölye, teklif köprüsü) --

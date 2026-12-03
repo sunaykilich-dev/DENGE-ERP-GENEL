@@ -319,7 +319,13 @@ export function aktifYaprak(
 }
 
 /** Servis işinde çalışan (yazan, planlayan, onaylayan, operasyonu izleyen): açılışı Ana Panel. */
-const SERVIS_CALISANI_IZINLERI = ["servis.yaz", "servis.planla", "servis.kalite_onay", "operasyon.gor"];
+const SERVIS_CALISANI_IZINLERI = [
+  "servis.yaz",
+  "servis.saha_yaz",
+  "servis.planla",
+  "servis.kalite_onay",
+  "operasyon.gor",
+];
 
 /**
  * Servis çalışanı olmayan rollerin ana ekranı (ilk uyan, menüde görünürse).

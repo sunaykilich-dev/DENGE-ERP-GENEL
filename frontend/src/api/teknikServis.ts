@@ -23,7 +23,13 @@ export interface KodAd {
 
 export interface FormVerileri {
   birimler: KodAd[];
-  turler: (KodAd & { kategori: string; seri_zorunlu: boolean; ekrandan: boolean })[];
+  turler: (KodAd & {
+    kategori: string;
+    seri_zorunlu: boolean;
+    ekrandan: boolean;
+    /** Yalnız bu birimlerde açılır (null = hepsi). */
+    birimler?: string[] | null;
+  })[];
   kategoriler: KodAd[];
   durumlar: KodAd[];
   durum_gruplari: Record<string, string[]>;

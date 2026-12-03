@@ -106,6 +106,13 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "çakışmayı gerekçeyle geçer",
     ),
     "servis.tamamla": ("Teknik Servis", "Sonuç girer ve işi TAMAMLANDI yapar"),
+    # 2026-12-03 sahip kararı: saha teknisyeni iş AÇMAZ ama tayin edildiği işte
+    # `servis.yaz` sahibinin girdiği her şeyi (form, not, ek, seri, durum) girer.
+    # İş başlığı (müşteri, açıklama) ve iş ilişkisi `servis.yaz`'da kalır.
+    "servis.saha_yaz": (
+        "Teknik Servis",
+        "Tayin edildiği işte form, not, ek, seri ve durum girer; yeni iş açamaz",
+    ),
     "servis.kapat": (
         "Teknik Servis",
         "Kapatır, iptal eder; kapalı işte gerekçeli düzeltme yapar",
@@ -358,6 +365,31 @@ VARSAYILAN_BIRIM_SIRKETLERI: dict[str, str] = {
     "ARAC_TAKIP": "MOBILITE",
 }
 
+# --- Kiralama stok havuzları (2026-12-02 sahip kararı) ------------------------
+# Aynı havuzdaki birimler kiralama kataloğunu, kiralık envanteri ve kiralama
+# depolarını ORTAK kullanır: birbirinin stokunu görür, kiralamasına cihaz
+# verir. Kiralama kaydının kendisi birimine aittir (havuz onu genişletmez).
+KIRALAMA_HAVUZLARI: tuple[frozenset[str], ...] = (
+    frozenset({"HABERLESME", "POC"}),  # DENGE TELEKOM
+    frozenset({"GUVENLIK", "BARIYER"}),  # DENGE ELEKTRONİK
+)
+
+
+def kiralama_havuzu(birim: str | None) -> frozenset[str]:
+    """Birimin kiralama stok havuzu (kendisi dahil); havuzsuz birim yalnız kendisi."""
+    if birim is None:
+        return frozenset()
+    for havuz in KIRALAMA_HAVUZLARI:
+        if birim in havuz:
+            return havuz
+    return frozenset({birim})
+
+
+# Servis işine (açmadan) yazma: `servis.yaz` ya da saha teknisyeninin
+# `servis.saha_yaz`'ı. İş AÇAN uçlar yalnız `servis.yaz` ister.
+SERVIS_YAZMA_IZINLERI = ("servis.yaz", "servis.saha_yaz")
+
+
 # --- Kayıt bazlı kapsam -------------------------------------------------------
 SCOPE_ALL = "TUMU"
 SCOPE_OWN_CUSTOMERS = "KENDI_MUSTERILERI"
@@ -379,7 +411,14 @@ ATANABILIR_SAHA_ROLLERI = ("SEF", "TEKNISYEN", "STAJYER")
 # Saha rolünün BEKLENDİĞİ sistem rolleri (UI/UX I2, 2026-11-18): "Saha rolü
 # girilmemiş" KPI'sı ve satır uyarısı yalnız bu rollerdeki personeli sayar;
 # ofis rollerinde boş saha rolü eksik değildir. Atanabilirliği etkilemez.
-SAHA_ROLU_BEKLENEN_ROLLER = ("SERVIS_SEF", "SERVIS_TEKNISYEN", "ATOLYE", "SAHA_SORUMLUSU")
+SAHA_ROLU_BEKLENEN_ROLLER = (
+    "SERVIS_SEF",
+    "SAHA_OPERASYON_LIDERI",
+    "SERVIS_TEKNISYEN",
+    "SAHA_TEKNISYEN",
+    "ATOLYE",
+    "SAHA_SORUMLUSU",
+)
 AYRILIS_NEDENLERI = ("ISTIFA", "FESIH", "EMEKLILIK", "SOZLESME_BITIMI", "DIGER")
 
 # --- Yetki yükseltme önlemi (E13-01, TS-006) ----------------------------------
@@ -771,6 +810,26 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
         ),
         SCOPE_OWN_JOBS,
     ),
+    # 2026-12-03 sahip kararı: yalnız kendisine tayin edilen işleri görür, takip
+    # eder, formları doldurur ve TAMAMLANDI yapar. Yeni iş açamaz (`servis.yaz`
+    # yok), kapatma/iptal şefte kalır (`servis.kapat` yok).
+    "SAHA_TEKNISYEN": (
+        "Saha Teknisyeni",
+        (
+            "servis.gor",
+            "servis.saha_yaz",
+            "servis.tamamla",
+            "servis.irtibat_gor",
+            "cihaz.gor",
+            "ekipman.gor",
+            "zaman.yaz",
+            "parca.gor",
+            "parca.kullan",
+            "egitim.kendim",
+            "gorev.gor",
+        ),
+        SCOPE_OWN_JOBS,
+    ),
     "ATOLYE": (
         "Atölye Kabul / Usta",
         (
@@ -932,11 +991,20 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
     ),
 }
 
+# 2026-12-03 sahip kararı: Saha ve Operasyon Takım Lideri = Servis Şefi +
+# Operasyon Uzmanı (hızlı müşteri kartı, kiralama talebi, atölye kabulü).
+# Birleşimden türetilir: iki rolden birine eklenen izin lidere de iner.
+ROLES["SAHA_OPERASYON_LIDERI"] = (
+    "Saha ve Operasyon Takım Lideri",
+    tuple(sorted({*ROLES["SERVIS_SEF"][1], *ROLES["SERVIS_OPERASYON"][1]})),
+    SCOPE_OWN_UNITS,
+)
+
 # `takip.gor` (2026-11-09): `servis.gor` taşıyan her rolde VAR, saha
 # teknisyeninde YOK. Elle her role yazılsaydı yeni rol eklenirken unutulurdu;
 # kural burada tek yerde. Canlıda özelleştirilmiş rollere migration
 # fbb000000001 aynı kuralla ekler.
-TAKIP_IZNI_OLMAYAN_ROLLER = frozenset({"SERVIS_TEKNISYEN"})
+TAKIP_IZNI_OLMAYAN_ROLLER = frozenset({"SERVIS_TEKNISYEN", "SAHA_TEKNISYEN"})
 for _kod, (_ad, _izinler, _kapsam) in list(ROLES.items()):
     if "servis.gor" in _izinler and _kod not in TAKIP_IZNI_OLMAYAN_ROLLER:
         ROLES[_kod] = (_ad, (*_izinler, "takip.gor"), _kapsam)
@@ -947,8 +1015,10 @@ del _kod, _ad, _izinler, _kapsam
 SERVIS_ROLLERI = (
     "SERVIS_YONETICI",
     "SERVIS_SEF",
+    "SAHA_OPERASYON_LIDERI",
     "SERVIS_OPERASYON",
     "SERVIS_TEKNISYEN",
+    "SAHA_TEKNISYEN",
     "ATOLYE",
     "SERVIS_DEPO",
     "KIRALAMA_DEPO",

@@ -54,7 +54,7 @@ from app.models.servis_kiralama import (
     KIRALIK_HAREKET_TURLERI,
     KONTROL_SONUCLARI,
 )
-from app.permissions import BIRIMLER
+from app.permissions import BIRIMLER, kiralama_havuzu
 from app.services import audit
 from app.services.normalize import normalize_seri
 from app.services.teknik_servis.kapsam import (
@@ -150,12 +150,12 @@ def birim_dogrula(birim: str | None) -> str:
 
 def kiralik_kosulu(stmt: Select, user: User) -> Select:
     """Seri kiralık cihaz listesine birim kapsamı (birim NOT NULL)."""
-    return kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False)
+    return kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False, havuz=True)
 
 
 def katalog_kosulu(stmt: Select, user: User) -> Select:
     """Katalog profili (ve toplu stok) için birim kapsamı."""
-    return kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False)
+    return kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True)
 
 
 async def kapsamli_kiralik(
@@ -275,7 +275,9 @@ async def katalog_ekle(
     """Ürünü kiralama kataloğuna ekler (profil). Ürün kartı canlı katalogdadır."""
     urun = urun_dogrula(await db.get(Product, product_id))
     birim_dogrula(birim)
-    if katalog_birim_yasak_mi(user, birim) or birim_disinda_mi(user, birim, birimsiz_gorunur=False):
+    if katalog_birim_yasak_mi(user, birim, havuz=True) or birim_disinda_mi(
+        user, birim, birimsiz_gorunur=False, havuz=True
+    ):
         raise KiralamaHatasi("Bu birimde katalog tanımlama yetkiniz yok", "YASAK")
     if sira < 0:
         raise girdi("Sıra negatif olamaz")
@@ -315,7 +317,7 @@ async def katalog_guncelle(
     """Profil düzenleme. Birim değişikliği yalnız ürünün envanteri/kalemi yokken (409)."""
     if "birim" in alanlar and alanlar["birim"] != profil.birim:
         yeni = birim_dogrula(alanlar["birim"])
-        if birim_disinda_mi(user, yeni, birimsiz_gorunur=False):
+        if birim_disinda_mi(user, yeni, birimsiz_gorunur=False, havuz=True):
             raise bulunamadi("Katalog kaydı bulunamadı")
         if await _urunun_envanteri_var_mi(db, profil.product_id):
             raise KiralamaHatasi(
@@ -345,7 +347,7 @@ async def kiralama_deposu(
     """Depo bir AKTİF kiralama deposu ve birimi uyumlu mu (E06-D01/D04)?
 
     Mobilite ya da servis deposu kiralamada kullanılamaz (400). Depo birimi
-    NULL (ortak) ya da kaydın birimiyle aynı olmalı.
+    NULL (ortak) ya da kaydın biriminin kiralama havuzunda olmalı.
     """
     if depo_id is None:
         raise girdi(f"{alan} seçilmedi")
@@ -354,7 +356,7 @@ async def kiralama_deposu(
         raise girdi(f"{alan} bulunamadı")
     if not depo.kiralama_deposu:
         raise girdi(f"'{depo.name}' bir kiralama deposu değil; kiralık envanter orada tutulamaz")
-    if depo.birim is not None and depo.birim != birim:
+    if depo.birim is not None and depo.birim not in kiralama_havuzu(birim):
         raise girdi(
             f"'{depo.name}' {BIRIMLER.get(depo.birim, depo.birim)} biriminin deposu; "
             f"{BIRIMLER.get(birim, birim)} envanteri oraya yazılamaz"
@@ -367,7 +369,7 @@ async def kiralama_depolari(db: AsyncSession, user: User) -> list[Warehouse]:
     stmt = select(Warehouse).where(
         Warehouse.kiralama_deposu.is_(True), Warehouse.is_active.is_(True)
     )
-    stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True)
+    stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
     return list((await db.scalars(stmt.order_by(Warehouse.code))).all())
 
 
@@ -737,7 +739,7 @@ async def giris(
     """Envanter girişi (`kind=GIRIS`). Seri üründe her seri bir cihaz satırı."""
     urun = urun_dogrula(await db.get(Product, product_id))
     profil = await aktif_katalog(db, product_id)
-    if katalog_birim_yasak_mi(user, profil.birim):
+    if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
         raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
     if durum not in GIRIS_DURUMLARI:
         raise girdi(
@@ -979,7 +981,7 @@ async def transfer(
         if seri_takipli_mi(urun):
             raise girdi(f"'{urun.code}' seri takipli; transfer cihaz listesiyle yapılır")
         profil = await aktif_katalog(db, product_id)
-        if katalog_birim_yasak_mi(user, profil.birim):
+        if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
             raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
         kaynak = await kiralama_deposu(db, kaynak_depo_id, profil.birim, alan="Kaynak depo")
         hedef = await kiralama_deposu(db, hedef_depo_id, profil.birim, alan="Hedef depo")
@@ -1181,7 +1183,7 @@ async def kontrol(
             if seri_takipli_mi(urun):
                 raise girdi(f"'{urun.code}' seri takipli; kontrol cihaz seçilerek yapılır")
             profil = await aktif_katalog(db, s.product_id)
-            if katalog_birim_yasak_mi(user, profil.birim):
+            if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
                 raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
             depo = await kiralama_deposu(db, s.depo_id, profil.birim)
             kayit = RentalCheck(
@@ -1268,7 +1270,7 @@ async def bulundu(
         if seri_takipli_mi(urun):
             raise girdi(f"'{urun.code}' seri takipli; cihaz seçilerek işlenir")
         profil = await aktif_katalog(db, product_id)
-        if katalog_birim_yasak_mi(user, profil.birim):
+        if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
             raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
         depo = await kiralama_deposu(db, depo_id, profil.birim)
         hareket = await hareket_yaz(
@@ -1344,7 +1346,7 @@ async def hurda(
         if seri_takipli_mi(urun):
             raise girdi(f"'{urun.code}' seri takipli; cihaz seçilerek işlenir")
         profil = await aktif_katalog(db, product_id)
-        if katalog_birim_yasak_mi(user, profil.birim):
+        if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
             raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
         kaynak_depo = None
         if kaynak_durum != "KAYIP":
@@ -1447,7 +1449,7 @@ def envanter_sorgusu(user: User, s: EnvanterSuzgeci, *, an=None, uzun_gun: int =
     if s.product_id:
         stmt = stmt.where(RentalAsset.product_id == s.product_id)
     if s.birim:
-        stmt = stmt.where(RentalAsset.birim == s.birim)
+        stmt = stmt.where(RentalAsset.birim.in_(sorted(kiralama_havuzu(s.birim))))
     if s.q:
         anahtar = normalize_seri(s.q)
         kosul = [Product.code.ilike(f"%{s.q.strip()}%"), Product.name.ilike(f"%{s.q.strip()}%")]
@@ -1582,7 +1584,7 @@ async def _toplu_dogrula(
             try:
                 urun_dogrula(urun)
                 profil = await aktif_katalog(db, urun.id)
-                if katalog_birim_yasak_mi(user, profil.birim):
+                if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
                     hatalar.append("Başka birimin ürünü")
                     profil = None
             except KiralamaHatasi as exc:

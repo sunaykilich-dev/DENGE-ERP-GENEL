@@ -66,7 +66,7 @@ from app.models.teknik_servis import (
     TALEP_KANALLARI,
 )
 from app.models.teknik_servis import durum_grubu as durum_grubu_hesapla
-from app.permissions import BIRIMLER
+from app.permissions import BIRIMLER, SERVIS_YAZMA_IZINLERI
 from app.services import audit, kvkk, sirketler
 from app.services import export as export_svc
 from app.services.accounts import kapsam_disinda_mi as hesap_kapsam_disinda_mi
@@ -93,6 +93,9 @@ Okuyucu = Annotated[User, Depends(require_permission("servis.gor"))]
 # Ekip yönetimi ekranları (2026-11-09): saha teknisyeninde `takip.gor` yok.
 TakipOkuyucu = Annotated[User, Depends(require_permission("servis.gor", "takip.gor"))]
 Yazici = Annotated[User, Depends(require_permission("servis.yaz"))]
+# İş açmadan işe yazan uçlar: `servis.yaz` ya da saha teknisyeninin `servis.saha_yaz`'ı
+# (kapsam `KENDI_ISLERI` ile tayinli işlerle sınırlı). İş AÇAN uçlar `Yazici`/`IsAcici`.
+SahaYazici = Annotated[User, Depends(require_any_permission(*SERVIS_YAZMA_IZINLERI))]
 # İş açılışı: `servis.yaz` (her tür) ya da yalnız KURULUM açan satış destek
 # (`servis.kurulum_ac`, rol testi B3); tür kuralı `_acilis_on_kontrol`'de.
 IsAcici = Annotated[User, Depends(require_any_permission("servis.yaz", "servis.kurulum_ac"))]
@@ -1053,8 +1056,10 @@ async def marka_modelleri(
     db: DbDep, user: Okuyucu, birim: str | None = Query(default=None, max_length=20)
 ) -> list[dict[str, Any]]:
     """İş açma formu: cihaz marka/model açılır listesi (2026-11-30). Listede
-    olmayan marka/model ekranda "Diğer" ile elle yazılır."""
-    return await cihaz_notlari.marka_modelleri(db, birim)
+    olmayan marka/model ekranda "Diğer" ile elle yazılır. Birim seçilmemişse
+    etkin şirketin birimleri esas alınır (başka şirketin markası gelmez)."""
+    birimler = frozenset({birim}) if birim else sirketler.etkin_birimler(user)
+    return await cihaz_notlari.marka_modelleri(db, birimler)
 
 
 @router.get("/isler/form-verileri", response_model=None)
@@ -1072,6 +1077,8 @@ async def form_verileri(db: DbDep, user: SozlukOkuyucu) -> dict[str, Any]:
                 "kategori": k.kategori,
                 "seri_zorunlu": k.seri_zorunlu,
                 "ekrandan": not k.yalniz_sistem,
+                # None = her birimde açılır; dolu ise yalnız bu birimlerde.
+                "birimler": sorted(k.birim_kisiti) if k.birim_kisiti else None,
             }
             for t, k in is_emirleri.TUR_KURALLARI.items()
         ],
@@ -1797,7 +1804,7 @@ async def toplu_durum(
     request: Request,
     db: DbDep,
     clock: ClockDep,
-    user: Yazici,
+    user: SahaYazici,
 ) -> dict[str, Any]:
     """Servis İşleri listesinde çoklu seçimle durum değişikliği (2026-11-18,
     kullanıcı isteği: "kayıtları hızlıca planlamada/işlemde/atölyede… çekmek").
@@ -1924,7 +1931,7 @@ def _onay_girdisi(payload: OnayIn):
 
 @router.post("/isler/ziyaret-onayi", status_code=status.HTTP_201_CREATED, response_model=None)
 async def ziyaret_onayi(
-    payload: ZiyaretOnayIn, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+    payload: ZiyaretOnayIn, request: Request, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> list[dict[str, Any]]:
     """Aynı müşteri + adres + gündeki işlere tek onay (`onay_grubu`, TS-036).
     Kapsam dışı iş 404 (hiçbiri yazılmaz); kural `s/onay.py`'de (D1-C)."""
@@ -2008,7 +2015,7 @@ async def guncelle(
 
 @router.put("/isler/{so_id}/seriler", response_model=None)
 async def seriler(
-    so_id: int, payload: SerilerIn, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: SerilerIn, request: Request, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     """Seri listesini eşitler (eski satır pasiflenir). PB 409; kapalı işte
     `servis.kapat` + gerekçe."""
@@ -2191,7 +2198,7 @@ async def role_montaj_kaydet(
     request: Request,
     db: DbDep,
     clock: ClockDep,
-    user: Yazici,
+    user: SahaYazici,
 ) -> dict[str, Any]:
     """Kısmi kayıt serbest; eksik zorunlu alan yalnız kapanışı engeller (409)."""
     so = await _kapsamli_is(db, so_id, user)
@@ -2237,7 +2244,7 @@ async def cihaz_bilgisi_kaydet(
     request: Request,
     db: DbDep,
     clock: ClockDep,
-    user: Yazici,
+    user: SahaYazici,
 ) -> dict[str, Any]:
     """Kütükte olmayan seri/frekansı teknisyen girer; eksik yalnız kapanışı engeller."""
     so = await _kapsamli_is(db, so_id, user)
@@ -2428,7 +2435,7 @@ async def ulasim_getir(so_id: int, db: DbDep, user: Okuyucu) -> dict[str, Any]:
 
 @router.put("/isler/{so_id}/ulasim", response_model=None)
 async def ulasim_yaz(
-    so_id: int, payload: UlasimIn, request: Request, db: DbDep, user: Yazici
+    so_id: int, payload: UlasimIn, request: Request, db: DbDep, user: SahaYazici
 ) -> dict[str, Any]:
     """İşleme alırken (plaka + başlangıç km) ve tamamlarken (son km) yazılır.
 
@@ -2461,7 +2468,7 @@ async def ulasim_yaz(
 
 @router.post("/isler/{so_id}/durum", response_model=None)
 async def durum(
-    so_id: int, payload: DurumIn, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: DurumIn, request: Request, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     """Genel saha ilerlemesi. Bu uçtan PLANLANDI/BEKLEMEDE/TAMAMLANDI/KAPATILDI/
     IPTAL/TEKRAR_ACILDI istenirse 400 ("ilgili ucu kullanın")."""
@@ -2537,7 +2544,7 @@ async def _neden_adlari(db) -> dict[str, str]:
 
 @router.post("/isler/{so_id}/bekleme", response_model=None)
 async def bekleme_baslat(
-    so_id: int, payload: BeklemeIn, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: BeklemeIn, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     """İşi bekletir. Katalog dışı/pasif/sistem nedeni 400; DIGER açıklamasız
     400; aktif bekleme varken 409; kapalı iş 409."""
@@ -2560,7 +2567,7 @@ async def bekleme_baslat(
 
 @router.post("/isler/{so_id}/bekleme/bitir", response_model=None)
 async def bekleme_bitir(
-    so_id: int, payload: BeklemeBitirIn, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: BeklemeBitirIn, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     """Beklemeyi bitirir; iş önceki durumuna döner (dönülemiyorsa PLANLAMADA)."""
     so = await _kapsamli_is(db, so_id, user)
@@ -2669,7 +2676,7 @@ async def gecmis_listesi(
 
 @router.post("/isler/{so_id}/notlar", status_code=status.HTTP_201_CREATED, response_model=None)
 async def not_ekle(
-    so_id: int, payload: NotIn, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: NotIn, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     """İş notu (NOT olayı); durum ve sürüm değişmez."""
     so = await _kapsamli_is(db, so_id, user)
@@ -2714,7 +2721,7 @@ async def cihaz_bilgisi_duzenle(
     payload: CihazBilgisiAlanlari,
     db: DbDep,
     clock: ClockDep,
-    user: Yazici,
+    user: SahaYazici,
 ) -> dict[str, Any]:
     """Cihazın notu, müşteri şikâyeti, durumu ve onarım bilgisi (2026-11-24).
     Yalnız gönderilen alanlar yazılır; kapatılmış/iptal işte 409."""
@@ -2805,7 +2812,7 @@ async def onaylar(so_id: int, db: DbDep, user: Okuyucu) -> list[dict[str, Any]]:
 
 @router.post("/isler/{so_id}/onay", status_code=status.HTTP_201_CREATED, response_model=None)
 async def onay_al(
-    so_id: int, payload: OnayIn, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: OnayIn, request: Request, db: DbDep, clock: ClockDep, user: SahaYazici
 ) -> dict[str, Any]:
     from app.services.teknik_servis import onay
 

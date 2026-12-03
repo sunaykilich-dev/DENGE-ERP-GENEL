@@ -17,7 +17,9 @@ Seri girilen üründe ürün seri takipli değilse (kimlik YOK) seri takipliye
 çevrilir: kiralık POC telsizleri seriyle izlenir (2026-12-02 sahip kararı);
 stok deposundaki adetleri "seri okutulmamış" olarak kalır (`stock.denge_stogu`).
 
-Hepsi-ya-hiç: tek hatalı satır varsa hiçbir şey yazılmaz.
+Hepsi-ya-hiç: tek hatalı satır varsa hiçbir şey yazılmaz. Satır birimin
+şirketi adına yazılır: üst çubukta hangi şirket seçili olursa olsun, kullanıcı
+o şirkete üyeyse yüklenir (bariyer + telsiz tek dosyada olabilir).
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from app.models import (
     Warehouse,
 )
 from app.models.rbac import BIRIM_KODLARI
+from app.services import sirketler
 from app.services import stock as stok_svc
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
 from app.services.imports.urun import _sirket_coz
@@ -265,9 +268,22 @@ class KiralamaAktarimProfili(Profil):
         acilan: dict[str, int] = {}
         katalog = 0
         sayac = self.bos_sayac()
+        # Her satır birimin ŞİRKETİ adına yazılır (2026-12-02: yönetici varsayılan
+        # Mobilite seçiliyken yükleyince "bu birimde katalog yetkiniz yok" aldı).
+        # Kullanıcı o şirkete üye değilse açık mesajla durur; sonunda oturumun
+        # şirketi geri bağlanır.
+        birim_sirketi = {b: k.kod for k in await sirketler.katalog(db) for b in k.birimler}
+        onceki_sirket = sirketler.aktif_sirket(user)
         try:
             for s in satirlar:
                 v: dict[str, Any] = s["veri"]
+                hedef = birim_sirketi.get(v["birim"])
+                if hedef and sirketler.aktif_sirket(user) != hedef:
+                    if await sirketler.oturuma_bagla(db, user, hedef) != hedef:
+                        raise ValueError(
+                            f"Satır {s['satir_no']}: {v['birim']} birimi {hedef} şirketine ait; "
+                            "bu şirkete üyeliğiniz olmadığı için yüklenemez"
+                        )
                 if v.get("product_id"):
                     pid = int(v["product_id"])
                 else:
@@ -348,6 +364,8 @@ class KiralamaAktarimProfili(Profil):
                 sayac["eklendi"] += 1
         except (KiralamaHatasi, stok_svc.TransferHatasi) as exc:
             raise ValueError(f"Satır {s['satir_no']}: {exc}") from exc
+        finally:
+            await sirketler.oturuma_bagla(db, user, onceki_sirket)
         sayac["guncellendi"] = katalog  # katalog profili açılan ürün sayısı
         await db.flush()
         return sayac

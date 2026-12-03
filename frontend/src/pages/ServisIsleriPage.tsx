@@ -757,9 +757,12 @@ export function IsDetayCekmecesi({
     );
   }
 
+  // `yazabilir`: iş açan/başlığını düzenleyen (`servis.yaz`). `sahaYazabilir`: işe not,
+  // ek, onay, bekleme girer — saha teknisyeni (`servis.saha_yaz`) da (2026-12-03).
   const yazabilir = yetkili("servis.yaz");
+  const sahaYazabilir = yazabilir || yetkili("servis.saha_yaz");
   const kapali = d ? ["TAMAMLANDI", "KAPATILDI", "IPTAL"].includes(d.status) : false;
-  const ekYazabilir = yazabilir && (!kapali || yetkili("servis.kapat"));
+  const ekYazabilir = sahaYazabilir && (!kapali || yetkili("servis.kapat"));
   const gecisDugmeleri = (d?.gecisler ?? []).filter((g) => g.yetkili);
 
   const gecisTiklandi = (uc: string, h: string) => {
@@ -910,7 +913,7 @@ export function IsDetayCekmecesi({
                 </Button>
               </Tooltip>
             )}
-            {d.status === "BEKLEMEDE" && yazabilir && (
+            {d.status === "BEKLEMEDE" && sahaYazabilir && (
               <Button onClick={() => pencereAc("bekleme_bitir")}>Beklemeyi bitir</Button>
             )}
             {yazabilir && !["IPTAL"].includes(d.status) && (
@@ -921,7 +924,7 @@ export function IsDetayCekmecesi({
                 {d.ekip.length ? TAYIN.tayiniDegistir : TAYIN.tayinEt}
               </Button>
             )}
-            {yazabilir && !["IPTAL", "KAPATILDI"].includes(d.status) && (
+            {sahaYazabilir && !["IPTAL", "KAPATILDI"].includes(d.status) && (
               <Button onClick={() => pencereAc("onay")}>Müşteri onayı</Button>
             )}
             {/* Rol testi tur 2 (§7.5): sözleşmesiz bakımda (PLANSIZ_BAKIM) da form açılır. */}
@@ -1163,7 +1166,10 @@ export function IsDetayCekmecesi({
                         isId={d.id}
                         birim={d.birim}
                         seriler={d.seriler}
-                        duzenlenebilir={yetkili("servis.yaz") && !["KAPATILDI", "IPTAL"].includes(d.status)}
+                        duzenlenebilir={
+                          (yetkili("servis.yaz") || yetkili("servis.saha_yaz")) &&
+                          !["KAPATILDI", "IPTAL"].includes(d.status)
+                        }
                         onKaydedildi={yenile}
                       />
                     )}
@@ -1258,7 +1264,7 @@ export function IsDetayCekmecesi({
                 label: "Geçmiş",
                 children: (
                   <Space orientation="vertical" style={{ width: "100%" }}>
-                    {yazabilir && (
+                    {sahaYazabilir && (
                       <Space.Compact style={{ width: "100%" }}>
                         <Input
                           placeholder="Not ekle (irtibat adı/telefonu yazmayın)"

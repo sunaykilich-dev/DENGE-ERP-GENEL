@@ -112,6 +112,7 @@ SERVIS_TURU_ADLARI = {
     "DEMONTAJ": "Demontaj",
     "TASIMA": "Taşıma",
     "TESLIMAT": "Teslimat",
+    "FREKANS_AYARLAMA": "Frekans ayarlama",
 }
 SONUC_ADLARI = {
     "COZULDU": "Çözüldü",

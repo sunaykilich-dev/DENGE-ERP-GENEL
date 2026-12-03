@@ -140,6 +140,8 @@ export const SERVIS_TUR_ETIKETLERI: Record<string, { ad: string; renk: KategoriR
   TASIMA: { ad: "TAŞIMA", renk: "yesil" },
   // KARARLAR 2026-11-09 S4.1: satıştan açılan teslimat işi.
   TESLIMAT: { ad: "TESLİMAT", renk: "yesil" },
+  // 2026-12-02: Telekom frekans ayarlama işi (günlük servis).
+  FREKANS_AYARLAMA: { ad: "FREKANS AYARLAMA", renk: "kirmizi" },
   PB: { ad: "PLANLI BAKIM", renk: "yesil" },
 };
 
@@ -148,6 +150,7 @@ export const SERVIS_KATEGORI_SIRASI = [
   "ARIZA",
   "PLANSIZ_BAKIM",
   "DESTEK",
+  "FREKANS_AYARLAMA",
   "KURULUM",
   "KESIF",
   "TOPLAMA",

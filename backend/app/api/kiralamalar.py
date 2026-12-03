@@ -50,7 +50,7 @@ from app.models import (
     User,
     Warehouse,
 )
-from app.permissions import BIRIMLER
+from app.permissions import BIRIMLER, kiralama_havuzu
 from app.services import audit
 from app.services import export as export_svc
 from app.services.accounts import kapsam_disinda_mi
@@ -1058,7 +1058,7 @@ async def musaitlik(
             raise envanter_svc.girdi("Bitiş tarihi başlangıçtan sonra olmalı")
         urun = envanter_svc.urun_dogrula(await db.get(Product, product_id))
         profil = await envanter_svc.aktif_katalog(db, urun.id)
-        if envanter_svc.katalog_birim_yasak_mi(user, profil.birim):
+        if envanter_svc.katalog_birim_yasak_mi(user, profil.birim, havuz=True):
             raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
         sonuc = await tahsis_svc.musaitlik(
             db, product_id, baslangic, bitis, user=user, haric_rental_id=haric_kiralama
@@ -1121,7 +1121,7 @@ async def katalog(
         .where(RentalCatalogItem.is_deleted.is_(False))
     )
     if birim:
-        stmt = stmt.where(RentalCatalogItem.birim == birim)
+        stmt = stmt.where(RentalCatalogItem.birim.in_(sorted(kiralama_havuzu(birim))))
     if aktif is not None:
         stmt = stmt.where(RentalCatalogItem.is_active.is_(aktif))
     stmt = envanter_svc.katalog_kosulu(stmt, user).order_by(
