@@ -1,7 +1,8 @@
 """Tek seferlik: saha ekibinin rollerini atar (2026-12-03 sahip listesi).
 
 On kişi "Saha Teknisyeni" (`SAHA_TEKNISYEN`), Hakan Erdal "Saha ve Operasyon
-Takım Lideri" (`SAHA_OPERASYON_LIDERI`) olur. Roller seed'le açılır; bu betik
+Takım Lideri" (`SAHA_OPERASYON_LIDERI`) olur. Aynı gün ek: Ertuğrul Haberleşme
+takım lideri olur (rol + Haberleşme birim üyeliği; `BIRIM_EKLE`). Roller seed'le açılır; bu betik
 seed'den SONRA koşar:
 
     docker compose exec api python -m app.seeds.rol_ata_2026_12_03            # önizleme
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session_factory
 from app.models import Role, User
+from app.models.rbac import UserUnit
 from app.services import audit
 from app.services import auth as auth_service
 from app.services.normalize import tr_normkey
@@ -42,7 +44,11 @@ LISTE: tuple[tuple[str, str], ...] = (
     ("Ali Güler", "SAHA_TEKNISYEN"),
     ("Emirhan Pehlivan", "SAHA_TEKNISYEN"),
     ("Hakan Erdal", "SAHA_OPERASYON_LIDERI"),
+    # 2026-12-03 sahip: "Ertuğrul'u (Haberleşme takım lideri) öyle yap."
+    ("Ertuğrul", "SAHA_OPERASYON_LIDERI"),
 )
+# Rolün yanında üyesi yapılacak birim (takım lideri birim üyeliğiyle tanınır).
+BIRIM_EKLE: dict[str, str] = {"Ertuğrul": "HABERLESME"}
 SAHA_ROLU = {"SAHA_TEKNISYEN": "TEKNISYEN", "SAHA_OPERASYON_LIDERI": "SEF"}
 
 
@@ -77,6 +83,13 @@ async def rolleri_ata(db: AsyncSession, *, uygula: bool) -> list[str]:
         if eski == "ADMIN":
             rapor.append(f"ATLANDI  {ad}: ADMIN rolüne dokunulmaz ({kisi.username})")
             continue
+        birim = BIRIM_EKLE.get(ad)
+        if birim and birim not in kisi.birim_kodlari:
+            rapor.append(
+                f"{'BİRİM   ' if uygula else 'BİRİM?  '} {ad} ({kisi.username}): + {birim}"
+            )
+            if uygula:
+                db.add(UserUnit(user_id=kisi.id, birim=birim, is_primary=not kisi.birimler))
         if eski == kod:
             rapor.append(f"AYNI     {ad} ({kisi.username}): zaten {kod}")
             continue

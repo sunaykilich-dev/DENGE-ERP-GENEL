@@ -48,6 +48,15 @@ async def test_onizleme_yazmaz_uygula_yazar_belirsizi_atlar(seeded, db, kullanic
     ).all()
     assert len(kayitlar) == 2
 
+    # Ertuğrul: Haberleşme takım lideri (rol + birim üyeliği).
+    ertugrul = await kullanici_ac("ertugrul.t", "SERVIS_OPERASYON")
+    ertugrul.full_name = "Ertuğrul Test"
+    await db.commit()
+    rapor = await rolleri_ata(db, uygula=True)
+    assert await _rol(db, ertugrul) == "SAHA_OPERASYON_LIDERI"
+    await db.refresh(ertugrul, attribute_names=["birimler"])
+    assert ertugrul.birim_kodlari == ["HABERLESME"]
+
     # Tekrar koşmak bir şey değiştirmez.
     rapor = await rolleri_ata(db, uygula=True)
     assert any(s.startswith("AYNI     Hakan Erdal") for s in rapor)
