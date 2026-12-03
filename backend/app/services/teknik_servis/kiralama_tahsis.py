@@ -95,6 +95,8 @@ DURUM_ADLARI = {
     "DEVREYE_ALINDI": "Devreye alındı",
     "TOPLANDI": "Toplandı",
     "DEPOYA_ALINDI": "Depoya alındı",
+    "KONTROL_EDILDI": "Kontrol edildi",
+    "ONAY_BEKLIYOR": "Onay bekliyor",
     "KAPANDI": "Kapandı",
     "IPTAL": "İptal",
 }

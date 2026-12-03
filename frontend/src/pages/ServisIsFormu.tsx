@@ -74,7 +74,8 @@ import MusteriLokasyonSecici, {
   type SahaOnerisi,
 } from "../components/MusteriLokasyonSecici";
 import { aksesuarTemizle } from "../components/AksesuarSecici";
-import { CihazBilgisiAlanlari } from "../components/CihazBilgileri";
+import { birimAksesuarlari, CihazBilgisiAlanlari } from "../components/CihazBilgileri";
+import { type CihazGrubu, CihazGruplariAlani, cihazGruplariGovdesi } from "../components/CihazGruplari";
 import SeriOkutucu, { seriAnahtari } from "../components/SeriOkutucu";
 import { ELLE_GEREKCELERI, type ElleGerekce, type SeriOkumasi } from "../components/barkod/elleGerekce";
 import type { OkumaKaynagi } from "../components/barkod/okuyucuAlgilama";
@@ -113,6 +114,8 @@ interface FormDegeri {
   /** Açılışta tayin (yalnız `servis.planla`): personel + sorumlu. */
   tayin_kisiler?: number[];
   tayin_sorumlu?: number;
+  /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
+  cihaz_gruplari?: CihazGrubu[];
 }
 
 const GECIS_GEREKCE_ALT = 10;
@@ -216,6 +219,7 @@ export default function ServisIsFormu({
   const musteri = Form.useWatch("musteri", form);
   const kategoriDegeri = Form.useWatch("kategori", form);
   const turDegeri = Form.useWatch("tur", form);
+  const tayinKisileri: number[] | undefined = Form.useWatch("tayin_kisiler", form);
   const gecis = !!Form.useWatch("gecis_kaydi", form) && gecisYetkili;
   const nitelikVar = nitelikSorulur(birim, turDegeri);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
@@ -284,7 +288,8 @@ export default function ServisIsFormu({
         iletisim_telefon: mevcut.iletisim_telefon ?? undefined,
         konu: mevcut.konu,
         aciklama: mevcut.aciklama ?? undefined,
-        seriler: mevcut.seriler.map((s) => s.seri_no),
+        // Serisi girilmemiş cihaz satırları seri eşitlemesine girmez (sunucu korur).
+        seriler: mevcut.seriler.flatMap((s) => (s.seri_no ? [s.seri_no] : [])),
         proje: mevcut.proje ?? undefined,
         sistem: mevcut.sistem ?? undefined,
         nitelikler: mevcut.nitelikler ?? undefined,
@@ -441,6 +446,9 @@ export default function ServisIsFormu({
       aciklama: v.aciklama?.trim() || null,
       seriler: duz,
       ...(cihazBilgileriKur(v).length ? { cihaz_bilgileri: cihazBilgileriKur(v) } : {}),
+      ...(cihazGruplariGovdesi(v.cihaz_gruplari).length
+        ? { cihaz_gruplari: cihazGruplariGovdesi(v.cihaz_gruplari) }
+        : {}),
       ...(okumalar.length ? { seri_okumalari: okumalar } : {}),
       ...(nitelikSorulur(v.birim, v.tur) ? { nitelikler: v.nitelikler ?? [] } : {}),
       ...(tayinYetkili && !v.uzaktan && v.tayin_kisiler?.length
@@ -762,7 +770,7 @@ export default function ServisIsFormu({
               const dolu = (v ?? []).filter((s) => s.trim());
               if (tekCihaz && dolu.length > 1)
                 return Promise.reject(new Error("Planlı bakımda tek cihaz olur"));
-              if (okutmaZorunlu && !duzenleme && !dolu.length)
+              if (okutmaZorunlu && !duzenleme && !dolu.length && !cihazGruplariGovdesi(form.getFieldValue("cihaz_gruplari")).length)
                 return Promise.reject(
                   new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),
                 );
@@ -867,13 +875,20 @@ export default function ServisIsFormu({
                 <Card key={seriAnahtari(seri)} size="small" title={`Cihaz ${i + 1} · ${seri}`}>
                   <CihazBilgisiAlanlari
                     onek={["cihaz_bilgileri", seriAnahtari(seri)]}
-                    aksesuarTurleri={formVerileri?.aksesuar_turleri}
+                    aksesuarTurleri={birimAksesuarlari(formVerileri, birim)}
                     birim={birim}
                   />
                 </Card>
               ))}
           </Space>
         </Form.Item>
+      )}
+      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} />}
+      {!duzenleme && turDegeri === "PLANSIZ_BAKIM" && !(tayinYetkili && tayinKisileri?.length) && (
+        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
+          Bakım işi, tayin seçilmezse takım liderinize (Personel ekranındaki yöneticiniz) tayin edilir. Ay sonuna 10 gün kala
+          &quot;Tarihi yaklaşan bakım&quot; uyarısı çıkar.
+        </Typography.Paragraph>
       )}
       <MukerrerUyarisi m={mukerrer} />
 

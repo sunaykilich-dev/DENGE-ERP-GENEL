@@ -78,6 +78,9 @@ KIRALAMA_DURUMLARI = (
     "DEVREYE_ALINDI",
     "TOPLANDI",
     "DEPOYA_ALINDI",
+    # Haberleşme akışı (2026-12-03): iade → kontrol → iki onaylı kapanış.
+    "KONTROL_EDILDI",
+    "ONAY_BEKLIYOR",
     "KAPANDI",
     "IPTAL",
 )
@@ -118,7 +121,13 @@ KIRALAMA_OLAY_TURLERI = (
     "KALEM",
     "IRTIBAT",
     "NOT",
+    # Haberleşme kapanış onayı (2026-12-03): onaya gönderme, onay, ret.
+    "ONAY_ISTEK",
+    "ONAY",
+    "RED",
 )
+# Aşamaları kontrol + iki onaylı kapanışla yürüyen birimler (2026-12-03).
+ONAYLI_KAPANIS_BIRIMLERI = ("HABERLESME",)
 # Kiralamaya bağlanabilen servis işi türleri (E06-19, `uq_so_kiralama_tur_acik`).
 KIRALAMA_SERVIS_TURLERI = ("KURULUM", "TOPLAMA")
 # Kiralık envanter ve kiralama bu birimlerde YOK (E06-D05).
@@ -260,6 +269,13 @@ class Rental(
     iptal_gerekcesi: Mapped[str | None] = mapped_column(String(500))
     kapanis_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str | None] = mapped_column(Text)
+    # Haberleşme kapanış onayı (2026-12-03, fcv000000001): onaya gönderende
+    # gönderenin yöneticisi (`users.yonetici_id`, takım lideri) atanır; onu
+    # teknik servis yöneticisi (`kiralama.kapanis_onay`) izler. Ret ikisini sıfırlar.
+    kapanis_lider_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    kapanis_lider_onay_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RentalItem(Base, PkMixin, TimestampMixin, ActorMixin):
@@ -650,6 +666,7 @@ __all__ = [
     "KIRALIK_DURUMLARI",
     "KIRALIK_HAREKET_TURLERI",
     "KIRALIK_SAYIM_DURUMLARI",
+    "ONAYLI_KAPANIS_BIRIMLERI",
     "KONTROL_SONUCLARI",
     "TAHSIS_DURUMLARI",
     "Rental",

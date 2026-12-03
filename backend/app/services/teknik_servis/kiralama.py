@@ -806,7 +806,17 @@ async def kapat(
     db: AsyncSession, kiralama: Rental, *, user: User, clock: Clock, ip: str | None = None
 ) -> Rental:
     """DEPOYA_ALINDI → KAPANDI. Müşteride cihaz varsa 409; sevk edilmemiş kalan
-    tahsisler otomatik çözülür (olay kaydıyla)."""
+    tahsisler otomatik çözülür (olay kaydıyla).
+
+    Haberleşme kiralaması doğrudan kapatılamaz (2026-12-03): Kontrol edildi →
+    İşi tamamla → takım lideri + TS yöneticisi onayı (`kiralama_kapanis`)."""
+    from app.services.teknik_servis.kiralama_kapanis import onayli_kapanis_mi
+
+    if onayli_kapanis_mi(kiralama):
+        raise KiralamaHatasi(
+            "Haberleşme kiralaması doğrudan kapatılmaz: önce dönüş kontrolünü tamamlayıp "
+            "'İşi tamamla' ile onaya gönderin"
+        )
     tahsis_listesi = await tahsis_svc.tahsisler(db, kiralama.id, kilit=True)
     disarida = sum(tahsis_svc.disarida(t) for t in tahsis_listesi if t.durum == "AKTIF")
     if disarida > 0:
@@ -1133,6 +1143,7 @@ class KiralamaSuzgeci:
     musteri_id: int | None = None
     kpi: str | None = None
     idler: list[int] | None = None
+    onayim: bool = False
 
 
 def _disarida_var():
@@ -1204,6 +1215,10 @@ def liste_sorgusu(user: User, s: KiralamaSuzgeci, *, bugun: date) -> Select:
         )
     if s.kpi:
         stmt = stmt.where(kpi_kosulu(s.kpi, bugun))
+    if s.onayim:
+        from app.services.teknik_servis.kiralama_kapanis import bekleyen_onay_kosulu
+
+        stmt = bekleyen_onay_kosulu(stmt, user)
     return kiralama_kosulu(stmt, user).order_by(Rental.id.desc())
 
 

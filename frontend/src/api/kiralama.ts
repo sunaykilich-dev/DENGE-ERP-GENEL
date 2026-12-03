@@ -28,9 +28,27 @@ export const KIRALAMA_DURUM_ADLARI: Record<string, string> = {
   DEVREYE_ALINDI: "Devreye alındı",
   TOPLANDI: "Toplandı",
   DEPOYA_ALINDI: "Depoya alındı",
+  KONTROL_EDILDI: "Kontrol edildi",
+  ONAY_BEKLIYOR: "Onay bekliyor",
   KAPANDI: "Kapandı",
   IPTAL: "İptal",
 };
+
+/**
+ * Haberleşme kiralaması altı aşamayla anılır (2026-12-03): Yeni kayıt →
+ * Hazırlanıyor → Teslim edildi → İade alındı → Kontrol edildi → Kapandı.
+ */
+export const ONAYLI_KAPANIS_BIRIMLERI = ["HABERLESME"];
+const HABERLESME_DURUM_ADLARI: Record<string, string> = {
+  TALEP: "Yeni kayıt",
+  SEVK_EDILDI: "Teslim edildi",
+  DEPOYA_ALINDI: "İade alındı",
+};
+
+export function kiralamaDurumAdi(durum: string, birim?: string | null): string {
+  const ozel = birim && ONAYLI_KAPANIS_BIRIMLERI.includes(birim) ? HABERLESME_DURUM_ADLARI[durum] : undefined;
+  return ozel ?? KIRALAMA_DURUM_ADLARI[durum] ?? durum;
+}
 
 export const KIRALAMA_DURUM_RENKLERI: Record<string, string> = {
   TALEP: "default",
@@ -41,6 +59,8 @@ export const KIRALAMA_DURUM_RENKLERI: Record<string, string> = {
   DEVREYE_ALINDI: "green",
   TOPLANDI: "cyan",
   DEPOYA_ALINDI: "purple",
+  KONTROL_EDILDI: "lime",
+  ONAY_BEKLIYOR: "magenta",
   KAPANDI: "default",
   IPTAL: "red",
 };
@@ -127,6 +147,9 @@ export const OLAY_ADLARI: Record<string, string> = {
   KALEM: "Kalem",
   IRTIBAT: "İrtibat",
   NOT: "Not",
+  ONAY_ISTEK: "Onaya gönderildi",
+  ONAY: "Onaylandı",
+  RED: "Reddedildi",
 };
 
 export const SERVIS_ISI_TURLERI: Record<string, string> = {
@@ -226,6 +249,14 @@ export interface KiralamaKarti extends KiralamaSatiri {
   servis_isleri: BagliIs[];
   onerilen_asama: string | null;
   geri_alinabilir_olay_id: number | null;
+  /** Haberleşme: kontrol + iki onaylı kapanış (2026-12-03). */
+  onayli_kapanis: boolean;
+  kapanis_lider_id: number | null;
+  kapanis_lider_adi: string | null;
+  kapanis_lider_onay_at: string | null;
+  onay_sirasi: "LIDER" | "YONETICI" | null;
+  onaylayabilir: boolean;
+  kontrol_bekleyen: number;
 }
 
 export interface OlayOut {
@@ -430,6 +461,8 @@ export interface KiralamaSuzgeci {
   birim?: string;
   musteri?: number;
   kpi?: string;
+  /** Yalnız onayımı bekleyen kapanışlar. */
+  onayim?: boolean;
 }
 
 export interface EnvanterSuzgeci {
@@ -575,6 +608,14 @@ export const kiralamaApi = {
     api.post<KiralamaKarti>(`${URL_}/${id}/geri-al`, g),
   iptal: (id: number, gerekce: string) => api.post<KiralamaKarti>(`${URL_}/${id}/iptal`, { gerekce }),
   kapat: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/kapat`),
+  // Haberleşme akışı (2026-12-03)
+  hazirla: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/hazirla`),
+  kontrolBekleyen: (id: number) => api.get<CihazSatiri[]>(`${URL_}/${id}/kontrol-bekleyen`),
+  kontrolTamamla: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/kontrol-tamamla`),
+  onayaGonder: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/onaya-gonder`),
+  kapanisOnay: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/kapanis-onay`),
+  kapanisRed: (id: number, gerekce: string) =>
+    api.post<KiralamaKarti>(`${URL_}/${id}/kapanis-red`, { gerekce }),
   servisIsi: (id: number, tur: string) =>
     api.post<BagliIs>(`${URL_}/${id}/servis-isi`, { tur }),
   tutanakYolu: (id: number, tur: "TESLIM" | "IADE") => `${URL_}/${id}/tutanak.pdf?tur=${tur}`,
@@ -611,8 +652,24 @@ export const kiralamaApi = {
   cihaz: (id: number) => api.get<CihazKarti>(`${URL_}/envanter/${id}`),
   cihazGuncelle: (id: number, g: { version: number; serial_no?: string; eksik_notu?: string | null; notes?: string | null }) =>
     api.patch<CihazKarti>(`${URL_}/envanter/${id}`, g),
-  giris: (g: { product_id: number; depo_id: number; durum: string; seriler?: string[] | null; adet?: number | null; not?: string }) =>
-    api.post<{ adet: number; kiralik_idler: number[]; hareket_idler: number[] }>(`${URL_}/envanter`, g),
+  giris: (g: {
+    product_id: number;
+    depo_id: number;
+    durum: string;
+    seriler?: string[] | null;
+    adet?: number | null;
+    not?: string;
+    ana_depo_id?: number | null;
+  }) =>
+    api.post<{
+      adet: number;
+      kiralik_idler: number[];
+      hareket_idler: number[];
+      ana_depo_dusulen: number;
+      ana_depo_dusulemeyen: number;
+    }>(`${URL_}/envanter`, g),
+  /** Girişte malzemenin düşüleceği stok (ana) depoları. */
+  anaDepolar: () => api.get<Depo[]>(`${URL_}/ana-depolar`),
   transfer: (g: {
     hedef_depo_id: number;
     kiralik_idler?: number[] | null;

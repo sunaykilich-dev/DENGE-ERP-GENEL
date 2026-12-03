@@ -837,9 +837,31 @@ function DepoSecici({ value, onChange }: { value?: number; onChange?: (v: number
   );
 }
 
+const ANA_DEPO_ANAHTARI = "kiralik-giris-ana-depo";
+
+function sonAnaDepo(): number | undefined {
+  try {
+    const v = Number(localStorage.getItem(ANA_DEPO_ANAHTARI));
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: () => void }) {
-  const [form] = Form.useForm<{ product_id: number; depo_id: number; durum: string; seriler?: string; adet?: number; not?: string }>();
+  const [form] = Form.useForm<{
+    product_id: number;
+    depo_id: number;
+    durum: string;
+    seriler?: string;
+    adet?: number;
+    not?: string;
+    ana_depo_id?: number;
+  }>();
+  const { message } = App.useApp();
   const katalog = useKatalog();
+  // 2026-12-03: giren malzeme ana (stok) depodan düşülür; stok yoksa giriş yine yapılır.
+  const anaDepolar = useQuery({ queryKey: ["kiralama-ana-depolar"], queryFn: kiralamaApi.anaDepolar });
   const urunId = Form.useWatch("product_id", form);
   const seri = katalog.data?.find((k) => k.product_id === urunId)?.seri_takipli;
   const islem = useIslem(onBitti, "Envanter girişi yapıldı");
@@ -848,10 +870,16 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
       <Form
         form={form}
         layout="vertical"
-        initialValues={{ durum: "HAZIR" }}
+        initialValues={{ durum: "HAZIR", ana_depo_id: sonAnaDepo() }}
         onFinish={(v) =>
-          islem.mutate(() =>
-            kiralamaApi.giris({
+          islem.mutate(async () => {
+            try {
+              if (v.ana_depo_id) localStorage.setItem(ANA_DEPO_ANAHTARI, String(v.ana_depo_id));
+              else localStorage.removeItem(ANA_DEPO_ANAHTARI);
+            } catch {
+              /* tarayıcı deposu kapalı: yalnız hatırlatma çalışmaz */
+            }
+            const sonuc = await kiralamaApi.giris({
               product_id: v.product_id,
               depo_id: v.depo_id,
               durum: v.durum,
@@ -863,8 +891,14 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
                 : null,
               adet: seri ? null : (v.adet ?? null),
               not: v.not?.trim() || undefined,
-            }),
-          )
+              ana_depo_id: v.ana_depo_id ?? null,
+            });
+            if (v.ana_depo_id && sonuc.ana_depo_dusulemeyen > 0)
+              message.info(
+                `Ana depodan ${sonuc.ana_depo_dusulen} adet düşüldü; ${sonuc.ana_depo_dusulemeyen} adet ana depoda yoktu, düşülmedi.`,
+              );
+            return sonuc;
+          })
         }
       >
         <Form.Item name="product_id" label="Ürün" rules={[{ required: true, message: "Ürün seçin" }]}>
@@ -872,6 +906,20 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
         </Form.Item>
         <Form.Item name="depo_id" label="Depo" rules={[{ required: true, message: "Depo seçin" }]}>
           <DepoSecici />
+        </Form.Item>
+        <Form.Item
+          name="ana_depo_id"
+          label="Ana depodan düş"
+          extra="Seçilirse giren adet bu depodan düşülür; ana depoda stok yoksa giriş yine yapılır."
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="Düşülmesin"
+            loading={anaDepolar.isLoading}
+            options={(anaDepolar.data ?? []).map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` }))}
+          />
         </Form.Item>
         <Form.Item name="durum" label="Giriş durumu">
           <Radio.Group options={GIRIS_DURUMLARI.map((d) => ({ value: d, label: KIRALIK_DURUM_ADLARI[d] }))} />
@@ -1042,7 +1090,18 @@ function TransferPenceresi({ cihazlar, onKapat, onBitti }: { cihazlar: CihazSati
 }
 
 /** Dönüş kontrolü (TS-115): UYGUN → Hazır; EKSİK/ARIZALI → Hazır değil, açıklama zorunlu. */
-function KontrolPenceresi({ cihazlar, onKapat, onBitti }: { cihazlar: CihazSatiri[]; onKapat: () => void; onBitti: () => void }) {
+/** Dönüş kontrolü; `rentalId` verilirse (kiralama kartından) satırlar o kiralamaya yazılır. */
+export function KontrolPenceresi({
+  cihazlar,
+  rentalId,
+  onKapat,
+  onBitti,
+}: {
+  cihazlar: CihazSatiri[];
+  rentalId?: number;
+  onKapat: () => void;
+  onBitti: () => void;
+}) {
   const islem = useIslem(onBitti, "Kontrol kaydedildi");
   const seri = cihazlar.length > 0;
   const [satirlar, setSatirlar] = useState<Record<number, { sonuc: string; aciklama?: string; atolye?: boolean }>>(
@@ -1060,6 +1119,7 @@ function KontrolPenceresi({ cihazlar, onKapat, onBitti }: { cihazlar: CihazSatir
           sonuc: satirlar[c.id].sonuc,
           aciklama: satirlar[c.id].aciklama?.trim() || null,
           atolye_kaydi_ac: !!satirlar[c.id].atolye,
+          rental_id: rentalId ?? null,
         })),
       ),
     );
@@ -1150,6 +1210,7 @@ function KontrolPenceresi({ cihazlar, onKapat, onBitti }: { cihazlar: CihazSatir
                   adet: v.adet,
                   kaynak_durum: v.kaynak_durum,
                   aciklama: v.aciklama?.trim() || null,
+                  rental_id: rentalId ?? null,
                 },
               ]),
             )

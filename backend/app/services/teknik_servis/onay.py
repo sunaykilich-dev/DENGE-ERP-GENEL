@@ -514,7 +514,7 @@ async def _is_bolumu(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
         )
     )
     adlar = await _kullanici_adlari(db, ekip_idleri)
-    seriler = [s.seri_no for s in so.seriler if s.is_active]
+    seriler = [s.seri_no for s in so.seriler if s.is_active and s.seri_no]
     onay = await gecerli_onay(db, so.id)
     return {
         "id": so.id,

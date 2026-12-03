@@ -50,6 +50,7 @@ import {
   KIRALAMA_DURUM_ADLARI,
   KIRALAMA_DURUM_RENKLERI,
   kiralamaApi,
+  kiralamaDurumAdi,
   type KiralamaKarti,
   type KiralamaSatiri,
   type KiralamaSuzgeci,
@@ -65,6 +66,7 @@ import { CakismaVazgecildi, useCakismaOnayi } from "../components/KiralamaCakism
 import KiralamaDegisimPenceresi from "../components/KiralamaDegisimPenceresi";
 import IadeOkutmaBolumu from "../components/IadeOkutmaBolumu";
 import KiralamaTalepOnayi from "../components/KiralamaTalepOnayi";
+import { KontrolPenceresi } from "./KiralikEnvanterPage";
 import SeriOkutucu, { seriAnahtari } from "../components/SeriOkutucu";
 import {
   KIRALAMA_DURUM_ETIKETLERI,
@@ -104,8 +106,15 @@ function suzgecOku(p: URLSearchParams): KiralamaSuzgeci {
     birim: p.get("birim") ?? undefined,
     musteri: p.get("musteri") ? Number(p.get("musteri")) : undefined,
     kpi: p.get("kpi") ?? undefined,
+    onayim: ["1", "true"].includes(p.get("onayim") ?? "") || undefined,
   };
 }
+
+/** Haberleşme hücre etiketi: Teslim edildi / İade alındı (2026-12-03). */
+const HABERLESME_ETIKETLERI: Record<string, string> = {
+  SEVK_EDILDI: "İŞLEM-TESLİM EDİLDİ",
+  DEPOYA_ALINDI: "İŞLEM-İADE ALINDI",
+};
 
 function suzgecYaz(s: KiralamaSuzgeci): URLSearchParams {
   const p = new URLSearchParams();
@@ -116,8 +125,8 @@ function suzgecYaz(s: KiralamaSuzgeci): URLSearchParams {
   return p;
 }
 
-export function KiralamaDurumu({ durum }: { durum: string }) {
-  return <Tag color={KIRALAMA_DURUM_RENKLERI[durum]}>{KIRALAMA_DURUM_ADLARI[durum] ?? durum}</Tag>;
+export function KiralamaDurumu({ durum, birim }: { durum: string; birim?: string | null }) {
+  return <Tag color={KIRALAMA_DURUM_RENKLERI[durum]}>{kiralamaDurumAdi(durum, birim)}</Tag>;
 }
 
 // --- Liste --------------------------------------------------------------------------
@@ -184,8 +193,12 @@ export default function KiralamalarPage() {
       align: "center",
       render: (_, r) => (
         <DurumBaglantisi
-          metin={KIRALAMA_DURUM_ETIKETLERI[r.status] ?? KIRALAMA_DURUM_ADLARI[r.status] ?? r.status}
-          ipucu={KIRALAMA_DURUM_ADLARI[r.status]}
+          metin={
+            (r.birim === "HABERLESME" ? HABERLESME_ETIKETLERI[r.status] : undefined) ??
+            KIRALAMA_DURUM_ETIKETLERI[r.status] ??
+            kiralamaDurumAdi(r.status, r.birim)
+          }
+          ipucu={kiralamaDurumAdi(r.status, r.birim)}
           ton={r.status === "IPTAL" ? "olumsuz" : KAPALI.includes(r.status) ? "kapali" : undefined}
           onClick={() => ac(r)}
           alt={
@@ -312,8 +325,13 @@ export default function KiralamalarPage() {
   ];
 
   const ustBilgi =
-    suzgec.kpi || suzgec.musteri ? (
+    suzgec.kpi || suzgec.musteri || suzgec.onayim ? (
       <Space wrap>
+        {suzgec.onayim && (
+          <Tag closable color="magenta" onClose={() => suzgecDegistir({ ...suzgec, onayim: undefined })}>
+            Onayımı bekleyen kapanışlar
+          </Tag>
+        )}
         {suzgec.kpi && (
           <Tag closable color="orange" onClose={() => suzgecDegistir({ ...suzgec, kpi: undefined })}>
             KPI: {ozet.data?.find((k) => k.kod === suzgec.kpi)?.baslik ?? suzgec.kpi}
@@ -809,9 +827,9 @@ function KiralamaCekmecesi({
     queryFn: () => kiralamaApi.gecmis(kiralamaId),
     enabled: kart.isSuccess,
   });
-  const [islem, setIslem] = useState<null | "tahsis" | "sevk" | "iade" | "asama" | "geri" | "iptal" | "degisim">(
-    null,
-  );
+  const [islem, setIslem] = useState<
+    null | "tahsis" | "sevk" | "iade" | "asama" | "geri" | "iptal" | "degisim" | "kontrol" | "red"
+  >(null);
 
   const yaz = yetkili("kiralama.yaz");
   const envanter = yetkili("kiralama.envanter");
@@ -829,23 +847,35 @@ function KiralamaCekmecesi({
 
   const k = kart.data;
   const kapali = k ? KAPALI.includes(k.status) : true;
+  // Haberleşme: altı aşama + iki onaylı kapanış (2026-12-03).
+  const hab = !!k?.onayli_kapanis;
+  const kontrolBekleyen = useQuery({
+    queryKey: ["kiralama-kontrol-bekleyen", kiralamaId],
+    queryFn: () => kiralamaApi.kontrolBekleyen(kiralamaId),
+    enabled: !!k && hab && k.status === "DEPOYA_ALINDI",
+  });
   const aktifTahsisler = (k?.tahsisler ?? []).filter((t) => t.durum === "AKTIF");
   const musteride = aktifTahsisler.reduce((s, t) => s + t.musteride, 0);
 
   const butonlar = !k ? null : (
     <Space wrap>
       {yaz && !kapali && (
-        <Button onClick={() => onDuzenle(k)} disabled={k.status === "DEPOYA_ALINDI"}>
+        <Button onClick={() => onDuzenle(k)} disabled={["DEPOYA_ALINDI", "KONTROL_EDILDI", "ONAY_BEKLIYOR"].includes(k.status)}>
           Düzenle
         </Button>
       )}
       {yaz && k.status === "TALEP" && <KiralamaTalepOnayi kiralamaId={k.id} onBitti={onDegisti} />}
-      {yaz && k.status === "TALEP" && (
+      {yaz && k.status === "TALEP" && !hab && (
         <Button type="primary" loading={basit.isPending} onClick={() => basit.mutate(() => kiralamaApi.planla(k.id))}>
           Planla
         </Button>
       )}
-      {envanter && !kapali && k.status !== "TALEP" && k.status !== "DEPOYA_ALINDI" && (
+      {yaz && hab && ["TALEP", "PLANLANDI"].includes(k.status) && (
+        <Button type="primary" loading={basit.isPending} onClick={() => basit.mutate(() => kiralamaApi.hazirla(k.id))}>
+          Hazırla
+        </Button>
+      )}
+      {envanter && !kapali && !["TALEP", "DEPOYA_ALINDI", "KONTROL_EDILDI", "ONAY_BEKLIYOR"].includes(k.status) && (
         <Button onClick={() => setIslem("tahsis")}>Tahsis</Button>
       )}
       {asamaci && (k.status === "HAZIRLANIYOR" || SEVK_SONRASI.includes(k.status)) && (
@@ -853,7 +883,9 @@ function KiralamaCekmecesi({
           {k.status === "HAZIRLANIYOR" ? "Sevk et" : "Ek sevk"}
         </Button>
       )}
-      {asamaci && k.sonraki_durumlar.some((d) => (ASAMA_HEDEFLERI as readonly string[]).includes(d)) && (
+      {asamaci &&
+        (!hab || ["KURULUM_YAPILDI", "DEVREYE_ALINDI"].includes(k.status)) &&
+        k.sonraki_durumlar.some((d) => (ASAMA_HEDEFLERI as readonly string[]).includes(d)) && (
         <Button onClick={() => setIslem("asama")}>Aşama gir</Button>
       )}
       {asamaci && SEVK_SONRASI.includes(k.status) && musteride > 0 && (
@@ -864,7 +896,50 @@ function KiralamaCekmecesi({
         aktifTahsisler.some((t) => t.kiralik_id && t.musteride > 0) && (
           <Button onClick={() => setIslem("degisim")}>Sahada değişim</Button>
         )}
-      {yaz && k.status === "DEPOYA_ALINDI" && (
+      {hab && k.status === "DEPOYA_ALINDI" && envanter && k.kontrol_bekleyen > 0 && (
+        <Button type="primary" onClick={() => setIslem("kontrol")}>
+          Dönüş kontrolü ({k.kontrol_bekleyen})
+        </Button>
+      )}
+      {hab && k.status === "DEPOYA_ALINDI" && asamaci && (
+        <Button
+          type={k.kontrol_bekleyen > 0 ? "default" : "primary"}
+          disabled={k.kontrol_bekleyen > 0}
+          title={k.kontrol_bekleyen > 0 ? "Önce dönen cihazların kontrolünü kaydedin" : undefined}
+          loading={basit.isPending}
+          onClick={() => basit.mutate(() => kiralamaApi.kontrolTamamla(k.id))}
+        >
+          Kontrol edildi
+        </Button>
+      )}
+      {hab && k.status === "KONTROL_EDILDI" && yaz && (
+        <Button
+          type="primary"
+          loading={basit.isPending}
+          onClick={() =>
+            modal.confirm({
+              title: "İş tamamlansın mı?",
+              content: "Kayıt önce takım liderinizin, sonra teknik servis yöneticisinin onayına gider.",
+              okText: "Onaya gönder",
+              cancelText: "Vazgeç",
+              onOk: () => basit.mutateAsync(() => kiralamaApi.onayaGonder(k.id)),
+            })
+          }
+        >
+          İşi tamamla
+        </Button>
+      )}
+      {hab && k.status === "ONAY_BEKLIYOR" && k.onaylayabilir && (
+        <Button type="primary" loading={basit.isPending} onClick={() => basit.mutate(() => kiralamaApi.kapanisOnay(k.id))}>
+          Onayla
+        </Button>
+      )}
+      {hab && k.status === "ONAY_BEKLIYOR" && k.onaylayabilir && (
+        <Button danger onClick={() => setIslem("red")}>
+          Reddet
+        </Button>
+      )}
+      {yaz && !hab && k.status === "DEPOYA_ALINDI" && (
         <Button
           type="primary"
           loading={basit.isPending}
@@ -888,7 +963,7 @@ function KiralamaCekmecesi({
         </Button>
       )}
       <Button onClick={() => window.open(kiralamaApi.tutanakYolu(k.id, "TESLIM"), "_blank")}>Teslim tutanağı</Button>
-      {SEVK_SONRASI.concat(["DEPOYA_ALINDI", "KAPANDI"]).includes(k.status) && (
+      {SEVK_SONRASI.concat(["DEPOYA_ALINDI", "KONTROL_EDILDI", "ONAY_BEKLIYOR", "KAPANDI"]).includes(k.status) && (
         <Button onClick={() => window.open(kiralamaApi.tutanakYolu(k.id, "IADE"), "_blank")}>İade tutanağı</Button>
       )}
     </Space>
@@ -900,12 +975,23 @@ function KiralamaCekmecesi({
       {k && (
         <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
           <Space wrap>
-            <KiralamaDurumu durum={k.status} />
+            <KiralamaDurumu durum={k.status} birim={k.birim} />
             {k.geciken && <Tag color="red">İade gecikti</Tag>}
             {k.onerilen_asama && (
-              <Tag color="cyan">Önerilen aşama: {KIRALAMA_DURUM_ADLARI[k.onerilen_asama] ?? k.onerilen_asama}</Tag>
+              <Tag color="cyan">Önerilen aşama: {kiralamaDurumAdi(k.onerilen_asama, k.birim)}</Tag>
             )}
           </Space>
+          {hab && k.status === "ONAY_BEKLIYOR" && (
+            <Alert
+              type="info"
+              showIcon
+              message={
+                k.onay_sirasi === "LIDER"
+                  ? `Takım lideri onayı bekleniyor: ${k.kapanis_lider_adi ?? "—"}`
+                  : `Takım lideri onayladı (${k.kapanis_lider_adi ?? "—"}, ${zaman(k.kapanis_lider_onay_at)}); teknik servis yöneticisi onayı bekleniyor`
+              }
+            />
+          )}
           {butonlar}
           <Descriptions size="small" bordered column={{ xs: 1, md: 2 }}>
             <Descriptions.Item label="Birim">{BIRIM_ETIKETLERI[k.birim] ?? k.birim}</Descriptions.Item>
@@ -1021,7 +1107,9 @@ function KiralamaCekmecesi({
                         <Space orientation="vertical" size={0}>
                           <Typography.Text delete={o.geri_alindi}>
                             <strong>{OLAY_ADLARI[o.tur] ?? o.tur}</strong>
-                            {o.yeni_durum && ` → ${KIRALAMA_DURUM_ADLARI[o.yeni_durum] ?? o.yeni_durum}`}
+                            {o.tur === "ONAY" && o.alan && (o.alan === "LIDER" ? " (takım lideri)" : " (TS yöneticisi)")}
+                            {o.tur === "RED" && o.alan && (o.alan === "LIDER" ? " (takım lideri)" : " (TS yöneticisi)")}
+                            {o.yeni_durum && ` → ${kiralamaDurumAdi(o.yeni_durum, k.birim)}`}
                             {o.alan === "asama_onerisi" && o.yeni && ` — öneri: ${String(o.yeni.oneri ?? "")} (${String(o.yeni.so_no ?? "")})`}
                           </Typography.Text>
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -1045,6 +1133,30 @@ function KiralamaCekmecesi({
       {k && islem === "asama" && <AsamaPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />}
       {k && islem === "degisim" && (
         <KiralamaDegisimPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />
+      )}
+      {k && islem === "kontrol" && (
+        <KontrolPenceresi
+          cihazlar={kontrolBekleyen.data ?? []}
+          rentalId={k.id}
+          onKapat={() => setIslem(null)}
+          onBitti={() => {
+            setIslem(null);
+            void kontrolBekleyen.refetch();
+            onDegisti();
+          }}
+        />
+      )}
+      {k && islem === "red" && (
+        <GerekcePenceresi
+          baslik="Kapanışı reddet"
+          aciklama="Kayıt 'Kontrol edildi' aşamasına döner; düzeltildikten sonra yeniden onaya gönderilir."
+          okText="Reddet"
+          onKapat={() => setIslem(null)}
+          onGonder={async (g) => {
+            await kiralamaApi.kapanisRed(k.id, g);
+            onDegisti();
+          }}
+        />
       )}
       {k && (islem === "geri" || islem === "iptal") && (
         <GerekcePenceresi
@@ -1519,11 +1631,13 @@ function AsamaPenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: ()
 function GerekcePenceresi({
   baslik,
   aciklama,
+  okText = "Onayla",
   onKapat,
   onGonder,
 }: {
   baslik: string;
   aciklama: string;
+  okText?: string;
   onKapat: () => void;
   onGonder: (gerekce: string) => Promise<void>;
 }) {
@@ -1535,7 +1649,7 @@ function GerekcePenceresi({
       open
       title={baslik}
       onCancel={onKapat}
-      okText="Onayla"
+      okText={okText}
       okButtonProps={{ danger: true, disabled: gerekce.trim().length < 3 }}
       cancelText="Vazgeç"
       confirmLoading={bekliyor}

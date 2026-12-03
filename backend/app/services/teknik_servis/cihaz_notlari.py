@@ -40,6 +40,12 @@ ALANLAR = (
     "marka",
     "model",
 )
+# 2026-12-03 sahip isteği: "Güvenlik iş kayıtlarında telsiz aksesuarları
+# olmasın." Güvenlik işinde yalnız bu türler seçilir (+ serbest metinli Diğer);
+# listede olmayan birimde bütün türler. Satırda ÖNCEDEN kayıtlı tür korunur.
+BIRIM_AKSESUARLARI: dict[str, tuple[str, ...]] = {
+    "GUVENLIK": ("SARJ_ADAPTORU", "BATARYA", "KABLO", "KUTU", "DIGER"),
+}
 DURUM_ADLARI = {
     "CALISIYOR": "Çalışıyor",
     "ARIZALI": "Arızalı",
@@ -55,17 +61,27 @@ def _temiz(deger: Any) -> Any:
     return deger
 
 
-def _aksesuar_temiz(liste: Any) -> list[dict[str, Any]] | None:
-    """Aksesuar listesini doğrular ve sadeleştirir; boş liste → None."""
+def _aksesuar_temiz(
+    liste: Any, birim: str | None = None, mevcut: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]] | None:
+    """Aksesuar listesini doğrular ve sadeleştirir; boş liste → None.
+
+    Birimin aksesuar listesi varsa (`BIRIM_AKSESUARLARI`) dışındaki tür 400;
+    satırda zaten kayıtlı tür (eski kayıt) korunabilir.
+    """
     if not liste:
         return None
     from app.models.servis_atolye import AKSESUAR_TURLERI
 
+    izinli = BIRIM_AKSESUARLARI.get(birim or "")
+    eskiler = {a.get("kind") for a in (mevcut or [])}
     temiz: list[dict[str, Any]] = []
     for a in liste:
         tur = a.get("kind")
         if tur not in AKSESUAR_TURLERI:
             raise ServisGirdiHatasi(f"Bilinmeyen aksesuar türü: {tur}")
+        if izinli is not None and tur not in izinli and tur not in eskiler:
+            raise ServisGirdiHatasi("Bu aksesuar türü bu birimin iş kaydında kullanılmaz")
         aciklama = _temiz(a.get("description"))
         if tur == "DIGER" and not aciklama:
             raise ServisGirdiHatasi("'Diğer' aksesuarda açıklama zorunlu")
@@ -86,13 +102,19 @@ def aksesuar_metni(liste: list[dict[str, Any]] | None) -> str | None:
     return ", ".join(parcalar)
 
 
-def uygula(satir: ServiceOrderSerial, degerler: dict[str, Any]) -> list[str]:
+def uygula(
+    satir: ServiceOrderSerial, degerler: dict[str, Any], birim: str | None = None
+) -> list[str]:
     """Verilen alanları satıra yazar; değişen alan adlarını döner."""
     degisen: list[str] = []
     for alan in ALANLAR:
         if alan not in degerler:
             continue
-        yeni = _aksesuar_temiz(degerler[alan]) if alan == "aksesuarlar" else _temiz(degerler[alan])
+        yeni = (
+            _aksesuar_temiz(degerler[alan], birim, satir.aksesuarlar)
+            if alan == "aksesuarlar"
+            else _temiz(degerler[alan])
+        )
         if alan == "cihaz_durumu" and yeni is not None and yeni not in CIHAZ_DURUMLARI:
             raise ServisGirdiHatasi(f"Bilinmeyen cihaz durumu: {yeni}")
         if getattr(satir, alan) != yeni:
@@ -101,7 +123,9 @@ def uygula(satir: ServiceOrderSerial, degerler: dict[str, Any]) -> list[str]:
     return degisen
 
 
-def acilista_yaz(satirlar: list[ServiceOrderSerial], bilgiler: list[dict[str, Any]]) -> None:
+def acilista_yaz(
+    satirlar: list[ServiceOrderSerial], bilgiler: list[dict[str, Any]], birim: str | None = None
+) -> None:
     """Açılış gövdesindeki cihaz bilgilerini seriye göre eşleyip yazar.
     İşte olmayan seriye bilgi gönderilirse 400 (sessizce kaybolmasın)."""
     if not bilgiler:
@@ -111,7 +135,7 @@ def acilista_yaz(satirlar: list[ServiceOrderSerial], bilgiler: list[dict[str, An
         satir = norm.get(normalize_seri(b["seri_no"]))
         if satir is None:
             raise ServisGirdiHatasi(f"Cihaz bilgisi işte olmayan seri için: {b['seri_no']}")
-        uygula(satir, b)
+        uygula(satir, b, birim)
 
 
 async def duzenle(
@@ -123,14 +147,14 @@ async def duzenle(
     user: User,
     clock: Clock,
 ) -> list[str]:
-    degisen = uygula(satir, degerler)
+    degisen = uygula(satir, degerler, so.birim)
     if degisen:
         satir.updated_by = user.id
         await gecmis.olay_yaz(
             db,
             so,
             "NOT",
-            f"Cihaz bilgisi güncellendi: {satir.seri_no}",
+            f"Cihaz bilgisi güncellendi: {satir.seri_no or 'serisi girilmemiş cihaz'}",
             user=user,
             clock=clock,
             veri={"seri_id": satir.id, "alanlar": degisen},
@@ -144,13 +168,113 @@ def cikti(satir: ServiceOrderSerial) -> dict[str, Any]:
     return {
         **{alan: getattr(satir, alan) for alan in ALANLAR},
         "cihaz_durumu_adi": DURUM_ADLARI.get(satir.cihaz_durumu or ""),
+        "seri_bekliyor": satir.seri_no is None,
     }
+
+
+# --- Seri girişi / düzeltme (2026-12-03) -------------------------------------------
+# Toplu bakımda seri açılışta bilinmez; kapanışta personel girer. Rastgele
+# girilmiş seri de aynı yoldan düzeltilir: SATIR AYNI KALIR (marka, model,
+# şikâyet, aksesuar korunur), eski → yeni geçmişe yazılır.
+SERI_DEGISMEZ_TURLER = ("PB", "ATOLYE")
+
+
+async def seri_gir(
+    db: AsyncSession,
+    so: ServiceOrder,
+    satir: ServiceOrderSerial,
+    seri: str | None,
+    *,
+    user: User,
+    clock: Clock,
+) -> bool:
+    """Cihaz satırının serisini yazar/düzeltir; değiştiyse True.
+
+    Boş seri 400 (seri silinmez). PB/atölye işinde 409 (seri ekipman ya da
+    atölye kabulünden gelir). Aynı işte aynı seri 400.
+    """
+    from sqlalchemy import select
+
+    temiz = (seri or "").strip()
+    if not temiz:
+        raise ServisGirdiHatasi("Seri numarası boş olamaz")
+    if len(temiz) > 200:
+        raise ServisGirdiHatasi("Seri numarası en çok 200 karakter olabilir")
+    if so.tur in SERI_DEGISMEZ_TURLER:
+        from app.services.teknik_servis.kancalar import ServisHatasi
+
+        raise ServisHatasi("Bu işte seri numarası buradan değiştirilemez")
+    yeni_norm = normalize_seri(temiz)
+    if satir.seri_no == temiz:
+        return False
+    cakisan = await db.scalar(
+        select(ServiceOrderSerial.id).where(
+            ServiceOrderSerial.service_order_id == so.id,
+            ServiceOrderSerial.is_active.is_(True),
+            ServiceOrderSerial.seri_norm == yeni_norm,
+            ServiceOrderSerial.id != satir.id,
+        )
+    )
+    if cakisan is not None:
+        raise ServisGirdiHatasi(f"'{temiz}' bu işte başka bir cihazda zaten var")
+    eski = satir.seri_no
+    satir.seri_no = temiz
+    satir.seri_norm = yeni_norm
+    satir.updated_by = user.id
+    so.updated_by = user.id
+    await db.flush()
+    await gecmis.olay_yaz(
+        db,
+        so,
+        "SERI",
+        f"Seri {'düzeltildi' if eski else 'girildi'}: {eski + ' → ' if eski else ''}{temiz}",
+        user=user,
+        clock=clock,
+        veri={"seri_id": satir.id, "eski": eski, "yeni": temiz},
+    )
+    return True
+
+
+async def seri_bekleyen_sayisi(db: AsyncSession, so: ServiceOrder) -> int:
+    from sqlalchemy import func, select
+
+    return int(
+        await db.scalar(
+            select(func.count()).where(
+                ServiceOrderSerial.service_order_id == so.id,
+                ServiceOrderSerial.is_active.is_(True),
+                ServiceOrderSerial.seri_no.is_(None),
+            )
+        )
+        or 0
+    )
+
+
+async def kapanista_seri_dogrula(
+    db: AsyncSession, so: ServiceOrder, hedef: str, kaynak: str
+) -> None:
+    """`durum_dogrula`: serisi girilmemiş cihaz varken iş tamamlanamaz/kapatılamaz
+    (2026-12-03 sahip kararı: "kapanışta seri numarası olmadan kapatmasın")."""
+    if hedef not in ("TAMAMLANDI", "KAPATILDI"):
+        return
+    eksik = await seri_bekleyen_sayisi(db, so)
+    if eksik:
+        from app.services.teknik_servis.kancalar import ServisHatasi
+
+        raise ServisHatasi(
+            f"{eksik} cihazın seri numarası girilmedi; kapanıştan önce serileri girin"
+        )
+
+
+from app.services.teknik_servis import kancalar as _kancalar  # noqa: E402
+
+_kancalar.kaydet("durum_dogrula", kapanista_seri_dogrula)
 
 
 def musteri_ciktisi(satir: ServiceOrderSerial) -> dict[str, Any]:
     """Müşteri belgesi için: yalnız durum ve onarım (not/şikâyet YOK)."""
     return {
-        "seri_no": satir.seri_no,
+        "seri_no": satir.seri_no or "—",
         "marka_model": " ".join(x for x in (satir.marka, satir.model) if x) or None,
         "cihaz_durumu": DURUM_ADLARI.get(satir.cihaz_durumu or ""),
         "cihaz_durumu_aciklama": satir.cihaz_durumu_aciklama,

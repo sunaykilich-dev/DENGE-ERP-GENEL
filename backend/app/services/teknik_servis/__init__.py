@@ -58,6 +58,9 @@ from app.services.teknik_servis import uyari_uretimi  # noqa: F401
 from app.services.teknik_servis import atolye  # noqa: F401
 from app.services.teknik_servis import atolye_rapor  # noqa: F401
 
+# Kapanışta serisi girilmemiş cihaz kontrolü (2026-12-03, durum_dogrula)
+from app.services.teknik_servis import cihaz_notlari  # noqa: F401
+
 # Yedek parça (D2-D) — kiralamadan ÖNCE (durum_degisti sırası)
 from app.services.teknik_servis import parca  # noqa: F401
 
@@ -66,6 +69,7 @@ from app.services.teknik_servis import kiralama  # noqa: F401
 from app.services.teknik_servis import kiralama_tahsis  # noqa: F401
 from app.services.teknik_servis import kiralik_envanter  # noqa: F401
 from app.services.teknik_servis import kiralama_raporlar  # noqa: F401
+from app.services.teknik_servis import kiralama_kapanis  # noqa: F401
 
 # Teklif / maliyet (D2-E)
 from app.services.teknik_servis import maliyet  # noqa: F401

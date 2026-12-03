@@ -715,6 +715,9 @@ async def _seri_var_mi(db: AsyncSession, product_id: int, anahtar: str) -> Renta
 class GirisSonucu:
     cihazlar: list[RentalAsset] = field(default_factory=list)
     hareketler: list[RentalInventoryMovement] = field(default_factory=list)
+    # Ana depodan aktarım (2026-12-03): düşülen ve stok yetmediği için düşülemeyen adet.
+    ana_depo_dusulen: int = 0
+    ana_depo_dusulemeyen: int = 0
 
     @property
     def adet(self) -> int:
@@ -732,9 +735,14 @@ async def giris(
     seriler: list[str] | None = None,
     adet: int | None = None,
     note: str | None = None,
+    ana_depo_id: int | None = None,
     ip: str | None = None,
 ) -> GirisSonucu:
-    """Envanter girişi (`kind=GIRIS`). Seri üründe her seri bir cihaz satırı."""
+    """Envanter girişi (`kind=GIRIS`). Seri üründe her seri bir cihaz satırı.
+
+    `ana_depo_id` verilirse giren adet o (mobilite/stok) depodan düşülür
+    (`ana_depodan_dus`); ana depoda stok yoksa giriş yine yapılır.
+    """
     urun = urun_dogrula(await db.get(Product, product_id))
     profil = await aktif_katalog(db, product_id)
     if katalog_birim_yasak_mi(user, profil.birim):
@@ -825,11 +833,74 @@ async def giris(
             "durum": durum,
             "adet": sonuc.adet,
             "seri_sayisi": len(sonuc.cihazlar),
+            "ana_depo_id": ana_depo_id,
         },
         user_id=user.id,
         ip=ip,
     )
+    if ana_depo_id is not None:
+        sonuc.ana_depo_dusulen = await ana_depodan_dus(
+            db, user, product_id=product_id, ana_depo_id=ana_depo_id, adet=sonuc.adet, hedef=depo
+        )
+        sonuc.ana_depo_dusulemeyen = sonuc.adet - sonuc.ana_depo_dusulen
     return sonuc
+
+
+async def ana_depo_stogu(db: AsyncSession, product_id: int, depo_id: int) -> int:
+    """Ana (stok) depodaki adet = stok hareketleri toplamı (seri okutulmamış adet dahil)."""
+    from app.models import StockMovement
+
+    return int(
+        await db.scalar(
+            select(func.coalesce(func.sum(StockMovement.qty), 0)).where(
+                StockMovement.product_id == product_id, StockMovement.warehouse_id == depo_id
+            )
+        )
+        or 0
+    )
+
+
+async def ana_depodan_dus(
+    db: AsyncSession,
+    user: User,
+    *,
+    product_id: int,
+    ana_depo_id: int,
+    adet: int,
+    hedef: Warehouse,
+) -> int:
+    """Kiralık envantere girişte malzemeyi ana depodan düşer (2026-12-03).
+
+    Kiralık cihazlar ana depoda çoğu zaman stok olarak tutulmuyor: eldeki
+    kadar düşülür, ana depo EKSİYE İNMEZ, eksik kalan adet engel değildir
+    (giriş yine yapılır, düşülemeyen adet yanıtta ve hareket notunda). Ana depo
+    servis ya da kiralama deposu olamaz (400). Düşülen adet döner.
+    """
+    from app.services import stock as stok_svc
+
+    ana = await db.get(Warehouse, ana_depo_id)
+    if ana is None or not ana.is_active:
+        raise girdi("Ana depo bulunamadı")
+    if ana.servis_deposu or ana.kiralama_deposu:
+        raise girdi(f"'{ana.name}' bir stok (ana) depo değil")
+    eldeki = await ana_depo_stogu(db, product_id, ana.id)
+    dus = min(max(eldeki, 0), adet)
+    if dus > 0:
+        eksik = adet - dus
+        await stok_svc.stok_hareketi(
+            db,
+            product_id=product_id,
+            qty=-dus,
+            reason="CIKIS",
+            warehouse_id=ana.id,
+            document_no="KIRALIK-GIRIS",
+            notes=(
+                f"Kiralık envantere aktarıldı → {hedef.name}"
+                + (f" ({eksik} adet ana depoda yoktu, düşülmedi)" if eksik else "")
+            )[:500],
+            user_id=user.id,
+        )
+    return dus
 
 
 # --- Düzenleme (E06-18) ------------------------------------------------------------

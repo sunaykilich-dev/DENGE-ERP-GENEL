@@ -357,7 +357,7 @@ async def oneriler(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
 async def personel_secenekleri(
     db: AsyncSession, so: ServiceOrder, user: User | None, degerler: dict[str, Any]
 ) -> list[str]:
-    """"Montajı yapan" seçenekleri: işin ekibi + kullanıcının görebildiği
+    """ "Montajı yapan" seçenekleri: işin ekibi + kullanıcının görebildiği
     tayin edilebilir Haberleşme personeli (teknisyen yalnız kendini görür,
     KVKK en az erişim) + kayıtta zaten yazılı adlar."""
     from app.services.teknik_servis import personel

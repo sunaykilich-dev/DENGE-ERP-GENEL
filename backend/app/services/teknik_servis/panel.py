@@ -284,6 +284,34 @@ def _s_uzun_beklemede(stmt, user=None, clock=None, donem=None):
     )
 
 
+# Bakım işi ayı (2026-12-03 sahip kararı): ekrandan açılan "Bakım"
+# (PLANSIZ_BAKIM) işinin süresi açıldığı ayın sonudur. Ay içinde uyarı yok;
+# ay sonuna BAKIM_AY_SONU_UYARI_GUN gün kala "tarihi yaklaşan", ay geçince
+# "geciken" bakım olur. Ay = Türkiye takvim ayı.
+BAKIM_AY_SONU_UYARI_GUN = 10
+
+
+def _ay_basi(gun: date) -> datetime:
+    return yerel_gun_araligi(gun.replace(day=1))[0]
+
+
+def _s_bakim_ayi_yaklasan(stmt, user=None, clock=None, donem=None):
+    bugun = yerel_bugun(_saat_gerekli(clock))
+    esik = _ay_basi(bugun + timedelta(days=BAKIM_AY_SONU_UYARI_GUN))
+    return _acik(_servis(stmt)).where(
+        ServiceOrder.tur == "PLANSIZ_BAKIM",
+        ServiceOrder.created_at < esik,
+        ServiceOrder.created_at >= _ay_basi(bugun),
+    )
+
+
+def _s_bakim_ayi_gecen(stmt, user=None, clock=None, donem=None):
+    bugun = yerel_bugun(_saat_gerekli(clock))
+    return _acik(_servis(stmt)).where(
+        ServiceOrder.tur == "PLANSIZ_BAKIM", ServiceOrder.created_at < _ay_basi(bugun)
+    )
+
+
 # Dönemsel
 
 
@@ -444,6 +472,8 @@ for _t in (
     KpiTanimi("kapanis_gecikmis", "Kapanışı gecikmiş iş", f"{KAPANIS_BEKLEME_UYARI_GUN} günden uzun süredir TAMAMLANDI durumunda bekleyen işler.", _s_kapanis_gecikmis, grup="UYARI", vurgu="uyari"),  # noqa: E501
     KpiTanimi("uzun_beklemede", "Uzun süredir beklemede", f"{BEKLEME_UYARI_GUN} günden uzun süredir beklemede olan işler.", _s_uzun_beklemede, grup="UYARI", vurgu="uyari"),  # noqa: E501
     KpiTanimi("planlamaya_donen", "Yeniden planlanacak iş", "Teklif kararı ya da parça gelişiyle planlama kuyruğuna dönmüş, henüz planlanmamış işler; PB hariç.", _s_planlamaya_donen, grup="UYARI", vurgu="uyari"),  # noqa: E501
+    KpiTanimi("bakim_ayi_yaklasan", "Tarihi yaklaşan bakım", f"Açıldığı ayın bitmesine {BAKIM_AY_SONU_UYARI_GUN} günden az kalan açık Bakım işleri.", _s_bakim_ayi_yaklasan, grup="UYARI", vurgu="uyari"),  # noqa: E501
+    KpiTanimi("bakim_ayi_gecen", "Ayı geçen bakım", "Açıldığı ay bittiği hâlde tamamlanmamış Bakım işleri.", _s_bakim_ayi_gecen, grup="UYARI", vurgu="kritik"),  # noqa: E501
     KpiTanimi("kalite_reddedilen", "Kalitesi reddedilen iş", "Kalite onayı reddedilip düzeltme için açık duruma dönmüş işler.", _s_kalite_reddedilen, grup="UYARI", vurgu="uyari"),  # noqa: E501
     # Dönemsel
     KpiTanimi("tamamlanan", "Tamamlanan", "Seçilen dönemde tamamlanan/kapatılan işler (son tamamlanma anı).", _s_tamamlanan, grup="DONEM", donemsel=True),  # noqa: E501
@@ -650,6 +680,12 @@ _UYARI_KPI = (
         "uyari",
         "Kalite onayı reddedilen iş düzeltme bekliyor; gerekçe iş geçmişinde.",
     ),
+    (
+        "bakim_ayi_yaklasan",
+        "uyari",
+        f"Bakım işinin açıldığı ayın bitmesine {BAKIM_AY_SONU_UYARI_GUN} günden az kaldı.",
+    ),
+    ("bakim_ayi_gecen", "kritik", "Bakım işi açıldığı ay içinde tamamlanmadı."),
 )
 
 
@@ -705,7 +741,7 @@ async def servis_ara(db: AsyncSession, user: User, terim: str, limit: int) -> li
     stmt = stmt.order_by(ServiceOrder.created_at.desc(), ServiceOrder.id.desc()).limit(limit)
     sonuc = []
     for so in (await db.scalars(stmt)).all():
-        seriler = [s.seri_no for s in so.seriler if s.is_active]
+        seriler = [s.seri_no for s in so.seriler if s.is_active and s.seri_no]
         sonuc.append(
             {
                 "tur": "SERVIS_ISI",

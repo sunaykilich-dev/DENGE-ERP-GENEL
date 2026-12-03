@@ -335,14 +335,18 @@ KIRALAMA = StateMachine(
     ad="Kiralama",
     baslangiclar=frozenset({"TALEP"}),
     gecisler=_m(
-        TALEP=("PLANLANDI", "IPTAL"),
+        # Haberleşme (2026-12-03): Yeni kayıt → Hazırlanıyor doğrudan; iade
+        # sonrası Kontrol edildi → Onay bekliyor → Kapandı (ret: Kontrol edildi).
+        TALEP=("PLANLANDI", "HAZIRLANIYOR", "IPTAL"),
         PLANLANDI=("HAZIRLANIYOR", "IPTAL"),
         HAZIRLANIYOR=("SEVK_EDILDI", "IPTAL"),
         SEVK_EDILDI=("KURULUM_YAPILDI", "DEVREYE_ALINDI", "TOPLANDI", "DEPOYA_ALINDI"),
         KURULUM_YAPILDI=("DEVREYE_ALINDI", "TOPLANDI"),
         DEVREYE_ALINDI=("TOPLANDI",),
         TOPLANDI=("DEPOYA_ALINDI",),
-        DEPOYA_ALINDI=("KAPANDI",),
+        DEPOYA_ALINDI=("KONTROL_EDILDI", "KAPANDI"),
+        KONTROL_EDILDI=("ONAY_BEKLIYOR",),
+        ONAY_BEKLIYOR=("KAPANDI", "KONTROL_EDILDI"),
         KAPANDI=(),
         IPTAL=(),
     ),

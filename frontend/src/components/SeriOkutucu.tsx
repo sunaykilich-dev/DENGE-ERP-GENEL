@@ -18,7 +18,9 @@ import { useRef, useState } from "react";
 import { KameraDugmesi } from "./barkod/KameraOkuyucu";
 import { useOkuyucuAlgilama, type OkumaKaynagi } from "./barkod/okuyucuAlgilama";
 
-export function seriAnahtari(s: string): string {
+export function seriAnahtari(s: string | null | undefined): string {
+  // null: serisi henüz girilmemiş cihaz (2026-12-03) — hiçbir seriyle eşleşmez.
+  if (!s) return "";
   return s.toLocaleUpperCase("tr-TR").replace(/[\s\-_./]/g, "");
 }
 
