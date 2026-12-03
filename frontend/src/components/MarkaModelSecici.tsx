@@ -71,6 +71,8 @@ function SecVeyaYaz({
 }
 
 /** Bir cihazın marka + model alanları; `onek` form içindeki yol. */
+/** 2026-12-02 sahip kararı: cihaz kartında marka ve model zorunlu (listeden ya da
+ * "Diğer" ile elle). */
 export function MarkaModelAlanlari({ onek, birim }: { onek: (string | number)[]; birim?: string }) {
   const form = Form.useFormInstance();
   const marka: string | undefined = Form.useWatch([...onek, "marka"], form);
@@ -86,7 +88,11 @@ export function MarkaModelAlanlari({ onek, birim }: { onek: (string | number)[];
   return (
     <Row gutter={12}>
       <Col xs={24} sm={12}>
-        <Form.Item name={[...onek, "marka"]} label="Marka">
+        <Form.Item
+          name={[...onek, "marka"]}
+          label="Marka"
+          rules={[{ required: true, whitespace: true, message: "Marka seçin ya da yazın" }]}
+        >
           <SecVeyaYaz
             secenekler={markalar.map((m) => m.marka)}
             placeholder={liste.isLoading ? "Yükleniyor…" : "Marka seçin"}
@@ -96,7 +102,11 @@ export function MarkaModelAlanlari({ onek, birim }: { onek: (string | number)[];
         </Form.Item>
       </Col>
       <Col xs={24} sm={12}>
-        <Form.Item name={[...onek, "model"]} label="Model">
+        <Form.Item
+          name={[...onek, "model"]}
+          label="Model"
+          rules={[{ required: true, whitespace: true, message: "Model seçin ya da yazın" }]}
+        >
           <SecVeyaYaz
             secenekler={secili?.modeller ?? []}
             placeholder={marka ? "Model seçin" : "Önce marka seçin"}

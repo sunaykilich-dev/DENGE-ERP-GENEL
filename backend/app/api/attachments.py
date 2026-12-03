@@ -138,10 +138,17 @@ async def _kapsam(db, entity: str, entity_id: int, user: User, *, yazma: bool = 
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kayıt bulunamadı")
 
 
+# Yazma izninin kabul edilen eşdeğeri: saha teknisyeni (`servis.saha_yaz`)
+# tayinli işine form fotoğrafı/imzalı belge ekler (2026-12-03). Kapsam ayrıca
+# `ek_kapsam` ile işe bakar.
+YAZMA_ESDEGERI: dict[str, str] = {"servis.yaz": "servis.saha_yaz"}
+
+
 def _izin(user: User, kod: str) -> None:
     """İzin sahip kayda göre değiştiği için `require_permission` bağımlılığı
     kullanılamıyor; kontrol gövdede ama kuralı aynı."""
-    if not user.has(kod):
+    esdeger = YAZMA_ESDEGERI.get(kod)
+    if not user.has(kod) and not (esdeger and user.has(esdeger)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Bu işlem için yetkiniz yok ({kod})")
 
 

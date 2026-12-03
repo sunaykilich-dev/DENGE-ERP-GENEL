@@ -17,8 +17,8 @@ Mevcut kayıtlar değişmez. BEDEL / GERİ ALMA: downgrade onay bekleyen ve
 kontrol edilmiş kiralamaları DEPOYA_ALINDI'ya, yeni olay satırlarını NOT'a
 çevirir; atanan lider ve onay anı kaybolur.
 
-Revision ID: fcv000000001
-Revises: fcu000000001
+Revision ID: fcx000000001
+Revises: fcw000000001
 Create Date: 2026-12-03
 
 """
@@ -29,8 +29,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "fcv000000001"
-down_revision: str | None = "fcu000000001"
+revision: str = "fcx000000001"
+down_revision: str | None = "fcw000000001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -33,7 +33,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
-from app.api.deps import ClockDep, DbDep, client_ip, require_permission, sayfala, sees_cost
+from app.api.deps import (
+    ClockDep,
+    DbDep,
+    client_ip,
+    require_any_permission,
+    require_permission,
+    sayfala,
+    sees_cost,
+)
 from app.models import (
     Account,
     Address,
@@ -52,7 +60,7 @@ from app.models import (
 )
 from app.models.servis_bakim import BAKIM_OLCUMLERI, UYGUNSUZLUK_ONEMLERI
 from app.models.teknik_servis import DURUM_GRUPLARI
-from app.permissions import SCOPE_ALL
+from app.permissions import SCOPE_ALL, SERVIS_YAZMA_IZINLERI
 from app.services import accounts as hesap_svc
 from app.services import audit
 from app.services import settings as ayar_svc
@@ -88,7 +96,8 @@ UcretYazici = Annotated[User, Depends(require_permission("maliyet.gor"))]
 UCRET_YAZMA_IZINLERI = ("bakim.yaz", "tahsilat.yaz")
 ArizaAcan = Annotated[User, Depends(require_permission("bakim.onayla", "servis.yaz"))]
 ServisOkuyucu = Annotated[User, Depends(require_permission("servis.gor"))]
-FormYazici = Annotated[User, Depends(require_permission("servis.yaz"))]
+# Bakım formunu saha teknisyeni de doldurur (`servis.saha_yaz`, 2026-12-03).
+FormYazici = Annotated[User, Depends(require_any_permission(*SERVIS_YAZMA_IZINLERI))]
 FormTamamlayici = Annotated[User, Depends(require_permission("servis.tamamla"))]
 # Bakım Excel'i: KD-06 — servis rollerine `rapor.disaaktar` verilmez.
 Aktarici = Annotated[User, Depends(require_permission("bakim.gor", "servis_rapor.disaaktar"))]
@@ -1608,7 +1617,7 @@ async def form_detay(so_id: int, db: DbDep, clock: ClockDep, user: ServisOkuyucu
     `servis.yaz` sahibi için açılır (ilk görüntüleme = formu başlatma, ek düğme
     yok — G1.9); okuyucu için 404 "Bakım formu bulunamadı"."""
     so = await _bakim_isi(db, user, so_id)
-    if so.tur != "PB" and user.has("servis.yaz"):
+    if so.tur != "PB" and any(user.has(k) for k in SERVIS_YAZMA_IZINLERI):
         await _form(db, so, user, clock)
         await db.commit()
     return await _form_ciktisi(db, so)

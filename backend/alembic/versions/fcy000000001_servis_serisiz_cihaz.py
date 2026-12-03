@@ -12,8 +12,8 @@ BEDEL / GERİ ALMA: downgrade serisi girilmemiş aktif satırları pasifler
 (removed_at) ve sütunları yeniden NOT NULL yapar — o satırlara geçici
 "SERİ GİRİLMEDİ-<id>" metni yazılır ki pasif satır da kısıtı geçsin.
 
-Revision ID: fcw000000001
-Revises: fcv000000001
+Revision ID: fcy000000001
+Revises: fcx000000001
 Create Date: 2026-12-03
 
 """
@@ -24,8 +24,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "fcw000000001"
-down_revision: str | None = "fcv000000001"
+revision: str = "fcy000000001"
+down_revision: str | None = "fcx000000001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

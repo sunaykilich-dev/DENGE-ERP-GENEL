@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 IS = "/api/teknik-servis/isler"
 
 
-async def test_marka_model_listesi(client, db, birimli_kullanici_ac) -> None:
+async def test_marka_model_listesi(client, db, birimli_kullanici_ac, monkeypatch) -> None:
     db.add_all(
         [
             ServiceEquipment(
@@ -41,6 +41,7 @@ async def test_marka_model_listesi(client, db, birimli_kullanici_ac) -> None:
                 model="TK-3000",
             ),
             AtolyeModeli(marka="HYTERA", model="PD785"),
+            AtolyeModeli(marka="CEIA", model="PD240"),
             # "Diğer" marka listeye girmez (ekranda zaten "Diğer" seçeneği var).
             AtolyeModeli(marka="DIGER", model="X"),
         ]
@@ -53,12 +54,30 @@ async def test_marka_model_listesi(client, db, birimli_kullanici_ac) -> None:
     assert r.status_code == 200, r.text
     liste = {m["marka"].upper(): m["modeller"] for m in r.json()}
     assert liste["SMITHS"] == ["HI-SCAN 5030", "HI-SCAN 6040"]
-    assert liste["HYTERA"] == ["PD785"]
+    assert liste["CEIA"] == ["PD240"]
+    # 2026-12-03: telsiz atölyesinin markası (HYTERA) Elektronik biriminde gelmez.
+    assert "HYTERA" not in liste
     assert "KENWOOD" not in liste  # başka birimin kütüğü
     assert "DIGER" not in liste
 
+    r = await client.get(f"{IS}/marka-modelleri", params={"birim": "HABERLESME"})
+    liste = {m["marka"].upper(): m["modeller"] for m in r.json()}
+    assert liste["HYTERA"] == ["PD785"] and liste["KENWOOD"] == ["TK-3000"]
+    assert "SMITHS" not in liste and "CEIA" not in liste
+
+    # Şirket süzgeci yok: hepsi.
     r = await client.get(f"{IS}/marka-modelleri")
-    assert "KENWOOD" in {m["marka"].upper() for m in r.json()}
+    assert {"KENWOOD", "HYTERA", "SMITHS"} <= {m["marka"].upper() for m in r.json()}
+
+    # Birim seçilmeden DENGE ELEKTRONİK etkinken: telsiz markası yok.
+    from app.services import sirketler
+
+    elektronik = frozenset({"GUVENLIK", "BARIYER"})
+    monkeypatch.setattr(sirketler, "etkin_birimler", lambda user: elektronik)
+    r = await client.get(f"{IS}/marka-modelleri")
+    markalar = {m["marka"].upper() for m in r.json()}
+    assert "SMITHS" in markalar and "CEIA" in markalar
+    assert "HYTERA" not in markalar and "KENWOOD" not in markalar
 
 
 async def test_acilista_marka_model(client, db, birimli_kullanici_ac, lokasyon_ac) -> None:

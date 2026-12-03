@@ -625,7 +625,11 @@ export default function ServisIsFormu({
   }
 
   const turler = (formVerileri?.turler ?? []).filter(
-    (t) => (t.ekrandan || t.kod === mevcut?.tur) && (!yalnizKurulum || t.kod === KURULUM),
+    (t) =>
+      (t.ekrandan || t.kod === mevcut?.tur) &&
+      (!yalnizKurulum || t.kod === KURULUM) &&
+      // Birime özel tür (ör. Frekans Ayarlama: Telekom) yalnız o birim seçiliyken.
+      (!t.birimler || t.kod === mevcut?.tur || (!!birim && t.birimler.includes(birim))),
   );
 
   if (sozlukBekleniyor) {

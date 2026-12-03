@@ -94,6 +94,8 @@ _EK_PROFIL_MODULLERI = (
     "app.services.imports.kullanici",
     # 2026-11-30: depo sayım listesinden stok açılışı (depoyu da açar).
     "app.services.imports.stok_acilis",
+    # 2026-12-02: kiralama kataloğu + kiralama deposu + kiralık envanter.
+    "app.services.imports.kiralama_aktarim",
 )
 
 

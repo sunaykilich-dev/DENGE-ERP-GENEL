@@ -125,6 +125,8 @@ SERVIS_TURLERI = (
     # KARARLAR 2026-11-09 S4.1: satıştan (kabul edilen teklif/sipariş) açılan
     # teslimat işi (KURULUM gibi PROJE; SLA yok). Migration fcsatis00001.
     "TESLIMAT",
+    # 2026-12-02 sahip kararı: Telekom (Haberleşme, POC) frekans ayarlama işi.
+    "FREKANS_AYARLAMA",
 )
 # Haberleşme saha işinin niteliği (KARARLAR §10; çoktan seçmeli, açılışta
 # zorunlu). KURULUM/MONTAJ seçili işte röle montaj bilgileri kapanışta zorunlu.
@@ -697,7 +699,7 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
             postgresql_where=text("is_active"),
         ),
         CheckConstraint("is_active OR removed_at IS NOT NULL", name="ck_sos_pasif"),
-        # 2026-12-03 (fcw000000001): seri NULL = cihaz satırı açık, seri bekleniyor.
+        # 2026-12-03 (fcy000000001): seri NULL = cihaz satırı açık, seri bekleniyor.
         CheckConstraint("seri_no IS NULL OR length(trim(seri_no)) > 0", name="ck_sos_seri_bos"),
         CheckConstraint("(seri_no IS NULL) = (seri_norm IS NULL)", name="ck_sos_seri_birlikte"),
         *_okuma_kisitlari("", "sos"),

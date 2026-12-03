@@ -226,7 +226,7 @@ export default function BakimFormu({
     veri != null &&
     veri.form.status === "TASLAK" &&
     !KAPALI.has(veri.so.status) &&
-    yetkili("servis.yaz");
+    (yetkili("servis.yaz") || yetkili("servis.saha_yaz"));
   const tamamlayabilir = formYazabilir && yetkili("servis.tamamla") && veri?.so.status !== "BEKLEMEDE";
   // PLANSIZ_BAKIM (sözleşmesiz): dönem kapanışı ve kapsam dışı talebi yalnız PB'de.
   const planli = (veri?.form.tur ?? "PB") === "PB";

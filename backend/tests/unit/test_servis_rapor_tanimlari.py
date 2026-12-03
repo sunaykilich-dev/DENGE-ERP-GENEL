@@ -53,7 +53,8 @@ def test_rapor_kpi_kaydi_grup_ve_donem_ister():
 
 def test_personel_izni_yalniz_yonetici_ve_sefte():
     sahipler = {kod for kod, (_, izinler, _) in ROLES.items() if "servis_rapor.personel" in izinler}
-    assert sahipler == {"ADMIN", "SERVIS_YONETICI", "SERVIS_SEF"}
+    # 2026-12-03: Saha ve Operasyon Takım Lideri şefin izinlerini taşır.
+    assert sahipler == {"ADMIN", "SERVIS_YONETICI", "SERVIS_SEF", "SAHA_OPERASYON_LIDERI"}
     assert "servis_rapor.personel" not in ROLES["YONETIM"][1]
     # Servis rollerine mobilite rapor izni verilmez (KD-06).
     for kod in ("SERVIS_YONETICI", "SERVIS_SEF", "SERVIS_TEKNISYEN"):

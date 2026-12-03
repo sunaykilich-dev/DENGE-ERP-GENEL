@@ -55,7 +55,6 @@ import {
   type HareketOut,
   HURDA_KAYNAK_DURUMLARI,
   type KatalogOut,
-  KIRALAMA_DISI_BIRIMLER,
   KIRALIK_DURUM_ADLARI,
   KIRALIK_DURUM_RENKLERI,
   kiralamaApi,
@@ -63,7 +62,8 @@ import {
   KONTROL_SONUC_ADLARI,
   type TopluOnizleme,
 } from "../api/kiralama";
-import { BIRIM_ETIKETLERI, BIRIM_KODLARI } from "../api/personel";
+import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
+import { BIRIM_ETIKETLERI } from "../api/personel";
 import { useAuth } from "../auth/AuthContext";
 import KarekodEtiketiDugmesi from "../components/KarekodEtiketi";
 import KiralamaRaporlari from "../components/KiralamaRaporlari";
@@ -84,7 +84,6 @@ const ISLEM_ADLARI = {
   bulundu: "Bulundu",
   hurda: "Hurdaya ayır",
 } as const;
-const KIRALAMA_BIRIMLERI = BIRIM_KODLARI.filter((b) => !KIRALAMA_DISI_BIRIMLER.includes(b));
 const zaman = (d?: string | null) => (d ? dayjs(d).format("DD.MM.YYYY HH:mm") : "—");
 const hataMesaji = (e: unknown) => (e as Error).message;
 
@@ -185,6 +184,7 @@ export default function KiralikEnvanterPage() {
 // --- Seri cihazlar ------------------------------------------------------------------
 
 function CihazSekmesi({ onDegisti }: { onDegisti: () => void }) {
+  const birimSecenekleri = useKiralamaBirimleri();
   const { yetkili } = useAuth();
   const [arama, setArama] = useSearchParams();
   const suzgec = useMemo(() => suzgecOku(arama), [arama]);
@@ -268,7 +268,7 @@ function CihazSekmesi({ onDegisti }: { onDegisti: () => void }) {
             placeholder="Birim"
             value={suzgec.birim}
             onChange={(v) => degistir({ ...suzgec, birim: v })}
-            options={KIRALAMA_BIRIMLERI.map((b) => ({ value: b, label: BIRIM_ETIKETLERI[b] }))}
+            options={birimSecenekleri}
           />
         </Col>
       </Row>
@@ -617,6 +617,7 @@ interface UrunAday {
 }
 
 function KatalogSekmesi({ onDegisti }: { onDegisti: () => void }) {
+  const birimSecenekleri = useKiralamaBirimleri();
   const { yetkili } = useAuth();
   const { message } = App.useApp();
   const envanterci = yetkili("kiralama.envanter");
@@ -643,7 +644,7 @@ function KatalogSekmesi({ onDegisti }: { onDegisti: () => void }) {
           placeholder="Birim"
           value={birim}
           onChange={setBirim}
-          options={KIRALAMA_BIRIMLERI.map((b) => ({ value: b, label: BIRIM_ETIKETLERI[b] }))}
+          options={birimSecenekleri}
         />
         {envanterci && (
           <Button type="primary" onClick={() => setEkleAcik(true)}>
@@ -699,6 +700,7 @@ function KatalogSekmesi({ onDegisti }: { onDegisti: () => void }) {
 }
 
 function KatalogEklePenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: () => void }) {
+  const birimSecenekleri = useKiralamaBirimleri();
   const { message } = App.useApp();
   const [form] = Form.useForm<{ product_id: number; birim: string; kategori?: string; sira?: number }>();
   const [q, setQ] = useState("");
@@ -734,7 +736,7 @@ function KatalogEklePenceresi({ onKapat, onBitti }: { onKapat: () => void; onBit
           />
         </Form.Item>
         <Form.Item name="birim" label="Birim" rules={[{ required: true, message: "Birim seçin" }]}>
-          <Select options={KIRALAMA_BIRIMLERI.map((b) => ({ value: b, label: BIRIM_ETIKETLERI[b] }))} />
+          <Select options={birimSecenekleri} />
         </Form.Item>
         <Row gutter={8}>
           <Col span={16}>

@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from app.clock import Clock
     from app.models import ServiceOrder, User
 
+# Telsiz atölyesinin hizmet verdiği birimler (DENGE TELEKOM).
+TELSIZ_BIRIMLERI = frozenset({"HABERLESME", "POC"})
+
 ALANLAR = (
     "notlar",
     "musteri_sikayeti",
@@ -283,15 +286,21 @@ def musteri_ciktisi(satir: ServiceOrderSerial) -> dict[str, Any]:
     }
 
 
-async def marka_modelleri(db: AsyncSession, birim: str | None = None) -> list[dict[str, Any]]:
+async def marka_modelleri(
+    db: AsyncSession, birimler: frozenset[str] | None = None
+) -> list[dict[str, Any]]:
     """Açılış formundaki marka/model listesi (2026-11-30).
 
-    Kaynak: ekipman kütüğündeki marka/modeller (birim verilirse o birimin) ve
-    atölye model listesi. Büyük/küçük harf farkı tek kayıt sayılır; ilk
-    görülen yazım kalır. Listede olmayan ekranda "Diğer" ile elle girilir."""
+    Kaynak: ekipman kütüğündeki marka/modeller (`birimler` verilirse yalnız
+    o birimlerin) ve atölye model listesi. Atölye listesi birimsizdir ama
+    telsiz atölyesinindir: telsiz markaları (`ATOLYE_MARKALARI`, ör. HYTERA)
+    yalnız Telekom birimlerinde, diğer markalar yalnız Telekom dışı birimlerde
+    gelir (2026-12-03: Elektronik bakım formunda Hytera çıkıyordu). `None` =
+    süzgeç yok. Büyük/küçük harf farkı tek kayıt sayılır; ilk görülen yazım
+    kalır. Listede olmayan ekranda "Diğer" ile elle girilir."""
     from sqlalchemy import select
 
-    from app.models.servis_atolye import AtolyeModeli
+    from app.models.servis_atolye import ATOLYE_MARKALARI, AtolyeModeli
     from app.models.servis_ekipman import ServiceEquipment
     from app.services.normalize import tr_normkey
 
@@ -300,10 +309,16 @@ async def marka_modelleri(db: AsyncSession, birim: str | None = None) -> list[di
         .where(ServiceEquipment.brand.is_not(None), ServiceEquipment.is_deleted.is_(False))
         .distinct()
     )
-    if birim:
-        stmt = stmt.where(ServiceEquipment.birim == birim)
+    if birimler is not None:
+        stmt = stmt.where(ServiceEquipment.birim.in_(sorted(birimler)))
     ciftler = list((await db.execute(stmt)).all())
-    ciftler += list((await db.execute(select(AtolyeModeli.marka, AtolyeModeli.model))).all())
+    telsiz = {tr_normkey(m) for m in ATOLYE_MARKALARI if m != "DIGER"}
+    telsiz_birimi = birimler is None or bool(birimler & TELSIZ_BIRIMLERI)
+    diger_birim = birimler is None or bool(birimler - TELSIZ_BIRIMLERI)
+    for marka, model in (await db.execute(select(AtolyeModeli.marka, AtolyeModeli.model))).all():
+        telsiz_mi = tr_normkey(marka or "") in telsiz
+        if (telsiz_mi and telsiz_birimi) or (not telsiz_mi and diger_birim):
+            ciftler.append((marka, model))
 
     markalar: dict[str, dict[str, Any]] = {}
     for marka, model in ciftler:

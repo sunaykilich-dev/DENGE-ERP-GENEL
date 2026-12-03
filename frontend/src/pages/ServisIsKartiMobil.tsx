@@ -311,7 +311,7 @@ export default function ServisIsKartiMobil() {
           kind="SERVIS_SONRASI"
           baslik="Fotoğraf / ek"
           aciklama="Kamera ile çekip doğrudan yükleyebilirsiniz."
-          yazabilir={k.bana_atanmis && !kapali && yetkili("servis.yaz")}
+          yazabilir={k.bana_atanmis && !kapali && (yetkili("servis.yaz") || yetkili("servis.saha_yaz"))}
           yalnizTur={false}
           accept="image/*,application/pdf"
           capture="environment"

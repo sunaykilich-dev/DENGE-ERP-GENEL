@@ -59,6 +59,7 @@ import {
   SERVIS_ISI_TURLERI,
   type TahsisOut,
 } from "../api/kiralama";
+import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
 import { BIRIM_ETIKETLERI, BIRIM_KODLARI } from "../api/personel";
 import { useAuth } from "../auth/AuthContext";
 import { useSirket } from "../auth/SirketContext";
@@ -503,6 +504,7 @@ function KiralamaFormu({
   onKapat: () => void;
   onKaydedildi: (k: KiralamaKarti) => void;
 }) {
+  const birimSecenekleri = useKiralamaBirimleri();
   const { message } = App.useApp();
   const { kullanici } = useAuth();
   const [form] = Form.useForm<FormDegerleri>();
@@ -616,9 +618,8 @@ function KiralamaFormu({
             <Form.Item name="birim" label="Birim" rules={[{ required: true, message: "Birim seçin" }]}>
               <Select
                 disabled={!!kayit}
-                options={KIRALAMA_BIRIMLERI.filter((b) => !kullanici?.birimler?.length || kullanici.birimler.includes(b)).map(
-                  (b) => ({ value: b, label: BIRIM_ETIKETLERI[b] }),
-                )}
+                options={birimSecenekleri}
+                notFoundContent="Etkin şirkette kiralama yapılabilecek birim yok; üst çubuktan şirketi değiştirin"
               />
             </Form.Item>
           </Col>

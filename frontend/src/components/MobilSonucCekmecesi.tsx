@@ -432,7 +432,7 @@ export default function MobilSonucCekmecesi({ isId, soNo, birim, acik, onKapat }
                     kind="SERVIS_FORMU"
                     baslik="İmzalı servis formu"
                     aciklama="Formun fotoğrafını çekip yükleyin, sonra aşağıdan seçin."
-                    yazabilir={yetkili("servis.yaz")}
+                    yazabilir={(yetkili("servis.yaz") || yetkili("servis.saha_yaz"))}
                     accept="image/*,application/pdf"
                     capture="environment"
                     buyukDugme

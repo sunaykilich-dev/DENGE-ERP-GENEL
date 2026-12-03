@@ -60,9 +60,14 @@ def test_yetkinlik_eslemesi_tur_check_servis_turleriyle_ayni() -> None:
     # f1a000000001 (KARARLAR 2026-11-04, TASIMA) `ck_scr_tur`'u yeniden kurdu:
     # güncel liste o migration'dadır; d3a000000004 tarihsel listedir.
     # fcsatis00001 (KARARLAR 2026-11-09 S4.1) TESLIMAT ile yeniden kurdu.
-    assert set(migration._SERVIS_TURLERI) | {"TASIMA", "TESLIMAT"} == set(SERVIS_TURLERI)
-    assert set(_rev("f1a000000001").YENI_TURLER) | {"TESLIMAT"} == set(SERVIS_TURLERI)
-    assert set(_rev("fcsatis00001").YENI_TURLER) == set(SERVIS_TURLERI)
+    sonra = {"TASIMA", "TESLIMAT", "FREKANS_AYARLAMA"}
+    assert set(migration._SERVIS_TURLERI) | sonra == set(SERVIS_TURLERI)
+    assert set(_rev("f1a000000001").YENI_TURLER) | {"TESLIMAT", "FREKANS_AYARLAMA"} == set(
+        SERVIS_TURLERI
+    )
+    assert set(_rev("fcsatis00001").YENI_TURLER) | {"FREKANS_AYARLAMA"} == set(SERVIS_TURLERI)
+    fcv = _rev("fcv000000001")
+    assert {*fcv.ESKI_TURLER, fcv.YENI_TUR} == set(SERVIS_TURLERI)
 
 
 def test_zincir_mesai_revizyonu_atlandi() -> None:

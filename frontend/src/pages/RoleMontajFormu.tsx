@@ -72,7 +72,7 @@ export default function RoleMontajFormu({
     enabled: soId != null,
   });
   const veri = sorgu.data;
-  const yazabilir = yetkili("servis.yaz") && !kapali;
+  const yazabilir = (yetkili("servis.yaz") || yetkili("servis.saha_yaz")) && !kapali;
   const izlenen = Form.useWatch([], form) as Record<string, unknown> | undefined;
   const degerler = izlenen ?? {};
 

@@ -47,6 +47,7 @@ from app.models import (
     RentalEvent,
     RentalItem,
 )
+from app.permissions import kiralama_havuzu
 from app.services.statemachine import KIRALAMA, IzinsizGecis
 from app.services.teknik_servis.kiralik_envanter import (
     DURUM_ETIKETLERI,
@@ -525,7 +526,7 @@ async def tahsis_et(
                     raise girdi("Seçilen kiralık cihaz bulunamadı")
                 if cihaz.product_id != kalem.product_id:
                     raise girdi(f"'{cihaz.serial_no}' bu kalemin ürünü değil")
-                if cihaz.birim != kiralama.birim:
+                if cihaz.birim not in kiralama_havuzu(kiralama.birim):
                     raise girdi(f"'{cihaz.serial_no}' başka birimin envanterinde")
                 if cihaz.durum != "HAZIR":
                     raise KiralamaHatasi(
@@ -1035,7 +1036,7 @@ async def degisim(
         raise girdi("Yeni kiralık cihaz bulunamadı")
     if yeni_cihaz.product_id != eski.product_id:
         raise girdi(f"'{yeni_cihaz.serial_no}' değiştirilen cihazla aynı ürün değil")
-    if yeni_cihaz.birim != kiralama.birim:
+    if yeni_cihaz.birim not in kiralama_havuzu(kiralama.birim):
         raise girdi(f"'{yeni_cihaz.serial_no}' başka birimin envanterinde")
     if yeni_cihaz.durum != "HAZIR":
         raise KiralamaHatasi(

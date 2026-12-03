@@ -37,6 +37,7 @@ const VARSAYILAN_IS_TURLERI = [
   { value: "DEMONTAJ", label: "Demontaj" },
   { value: "TASIMA", label: "Taşıma" },
   { value: "TESLIMAT", label: "Teslimat" },
+  { value: "FREKANS_AYARLAMA", label: "Frekans Ayarlama" },
 ];
 import { kapsamEtiketi, kapsamKataloguSorgusu, useAuth } from "../auth/AuthContext";
 import IzinIstisnalari from "../components/IzinIstisnalari";

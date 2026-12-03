@@ -91,7 +91,7 @@ _MOBILITE_ROLLERI = (
 
 def test_mevcut_roller_aynen_kalir_ve_servis_rolleri_eklenir():
     assert set(ROLES) == set(_MOBILITE_ROLLERI) | set(SERVIS_ROLLERI) | set(GENEL_ROLLER)
-    assert len(SERVIS_ROLLERI) == 9
+    assert len(SERVIS_ROLLERI) == 11
     assert set(GENEL_ROLLER) == {"SATIS_DESTEK", "FINANS_YONETICI"}
     assert not set(GENEL_ROLLER) & set(SERVIS_ROLLERI)
 
@@ -149,6 +149,9 @@ def test_servis_rollerinin_kapsamlari():
         "SERVIS_SEF": SCOPE_OWN_UNITS,
         "SERVIS_OPERASYON": SCOPE_OWN_UNITS,
         "SERVIS_TEKNISYEN": SCOPE_OWN_JOBS,
+        # 2026-12-03 sahip kararları.
+        "SAHA_TEKNISYEN": SCOPE_OWN_JOBS,
+        "SAHA_OPERASYON_LIDERI": SCOPE_OWN_UNITS,
         "ATOLYE": SCOPE_OWN_UNITS,
         "SERVIS_DEPO": SCOPE_OWN_UNITS,
         "KIRALAMA_DEPO": SCOPE_OWN_UNITS,
@@ -260,6 +263,8 @@ def test_musteri_karti_yalniz_yetkili_rollerde_g10_2():
         "FINANS_YONETICI",
         # KARARLAR 2026-11-04 §6.5: operasyon hızlı kart açar (doğrulanmamış doğar).
         "SERVIS_OPERASYON",
+        # 2026-12-03: Saha ve Operasyon Takım Lideri = şef + operasyon.
+        "SAHA_OPERASYON_LIDERI",
     }
     for rol in (
         "SERVIS_TEKNISYEN",

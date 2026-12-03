@@ -60,6 +60,7 @@ def test_tur_kurallari_her_turu_ve_kategoriyi_kapsar() -> None:
         "ARIZA",
         "PLANSIZ_BAKIM",
         "DESTEK",
+        "FREKANS_AYARLAMA",
     }
 
 

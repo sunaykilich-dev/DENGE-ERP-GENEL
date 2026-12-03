@@ -51,7 +51,7 @@ from app.models.teknik_servis import (
     SERVIS_SONUCLARI,
     TALEP_KANALLARI,
 )
-from app.permissions import SCOPE_OWN_JOBS
+from app.permissions import SCOPE_OWN_JOBS, SERVIS_YAZMA_IZINLERI
 from app.services import settings as ayar_svc
 from app.services.normalize import normalize_seri, tr_normkey
 from app.services.statemachine import SERVIS_IS_EMRI, IzinsizGecis
@@ -137,6 +137,11 @@ TUR_KURALLARI: dict[str, TurKurali] = {
     "TASIMA": TurKurali("PROJE"),
     # KARARLAR 2026-11-09 S4.1: satıştan açılan teslimat işi (KURULUM kuralı).
     "TESLIMAT": TurKurali("PROJE"),
+    # 2026-12-02 sahip kararı: telsiz/röle frekans ayarı — yalnız Telekom
+    # birimlerinde açılır; Destek gibi günlük servis (SLA ölçülür, cihaz isteğe bağlı).
+    "FREKANS_AYARLAMA": TurKurali(
+        "GUNLUK_SERVIS", sla_olculur=True, birim_kisiti=frozenset({"HABERLESME", "POC"})
+    ),
 }
 
 # Kaynak (uç/modül) → sürebileceği hedef durumlar. Makine "hangi geçiş var"ı,
@@ -235,6 +240,7 @@ TUR_ADLARI: dict[str, str] = {
     "DEMONTAJ": "Demontaj",
     "TASIMA": "Taşıma",
     "TESLIMAT": "Teslimat",
+    "FREKANS_AYARLAMA": "Frekans Ayarlama",
 }
 KATEGORI_ADLARI: dict[str, str] = {
     "GUNLUK_SERVIS": "Günlük Servis",
@@ -735,6 +741,14 @@ async def kapanis_zinciri_dogrula(db: AsyncSession, so: ServiceOrder, user: User
         raise IsEmriYetkiHatasi(f"Son onay ve kapatma teknik servis müdüründedir ({SON_ONAY_IZNI})")
 
 
+def _izinli(user: User, izin: str) -> bool:
+    """Ekran düğmesi yetkisi: `servis.yaz` isteyen genel/bekleme uçları saha
+    teknisyeninin `servis.saha_yaz`'ını da kabul eder (uçlardaki `SahaYazici`)."""
+    if izin == "servis.yaz":
+        return any(user.has(k) for k in SERVIS_YAZMA_IZINLERI)
+    return user.has(izin)
+
+
 def sonraki_durumlar(so: ServiceOrder) -> list[str]:
     """Arayüze sunulacak geçerli hedefler (makine + uç kısıtı süzgeci).
 
@@ -762,7 +776,7 @@ def gecis_secenekleri(so: ServiceOrder, user: User) -> list[dict[str, Any]]:
         if so.status == "YOLA_CIKILDI" and hedef == "PLANLANDI":
             uc, izin = "yola_cikis_geri_al", "servis.planla"
         sonuc.append(
-            {"hedef": hedef, "ad": DURUM_ADLARI[hedef], "uc": uc, "yetkili": user.has(izin)}
+            {"hedef": hedef, "ad": DURUM_ADLARI[hedef], "uc": uc, "yetkili": _izinli(user, izin)}
         )
     return sonuc
 

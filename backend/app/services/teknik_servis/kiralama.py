@@ -58,7 +58,7 @@ from app.models.servis_kiralama import (
     KIRALAMA_DURUMLARI,
     KIRALAMA_SERVIS_TURLERI,
 )
-from app.permissions import BIRIMLER
+from app.permissions import BIRIMLER, kiralama_havuzu
 from app.services import audit
 from app.services.accounts import kapsam_disinda_mi, kapsam_musteri
 from app.services.normalize import normalize_seri
@@ -237,7 +237,7 @@ async def _urun_kalemi_dogrula(db: AsyncSession, birim: str, k: KalemGirdisi) ->
         raise girdi("Kalem adedi sıfırdan büyük olmalı")
     urun = urun_dogrula(await db.get(Product, k.product_id))
     profil = await aktif_katalog(db, urun.id)
-    if profil.birim != birim:
+    if profil.birim not in kiralama_havuzu(birim):
         raise girdi(
             f"'{urun.code}' {BIRIMLER.get(profil.birim, profil.birim)} biriminin kiralama "
             f"kataloğunda; {BIRIMLER.get(birim, birim)} kiralamasına eklenemez"

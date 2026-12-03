@@ -44,6 +44,7 @@ from app.models import (
     RentalInventoryMovement,
     Warehouse,
 )
+from app.permissions import kiralama_havuzu
 from app.services import audit
 from app.services.normalize import normalize_seri
 from app.services.statemachine import KIRALIK_SAYIM, IzinsizGecis
@@ -87,7 +88,7 @@ UYGULANABILIR = ("SAYILMADI", "EKSIK", "FAZLA")
 
 
 def _depo_kosulu(stmt: Select, user: User) -> Select:
-    return kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True)
+    return kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
 
 
 def sayim_sorgusu(user: User) -> Select:
@@ -229,9 +230,13 @@ async def satirlari_yaz(
         profil = await katalog_profili(db, urun.id)
         if profil is None:
             raise girdi(f"'{urun.code}' kiralama kataloğunda değil")
-        if katalog_birim_yasak_mi(user, profil.birim):
+        if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
             raise KiralamaHatasi(f"'{urun.code}' başka bir birimin kiralama kataloğunda", "YASAK")
-        if depo is not None and depo.birim is not None and depo.birim != profil.birim:
+        if (
+            depo is not None
+            and depo.birim is not None
+            and depo.birim not in kiralama_havuzu(profil.birim)
+        ):
             raise girdi(f"'{urun.code}' bu deponun biriminde değil")
         not_ = (s.notes or "").strip() or None
         if not_ is not None and len(not_) > NOT_UZUNLUGU:
@@ -374,7 +379,9 @@ async def fark(db: AsyncSession, user: User, sayim: RentalCount) -> dict[str, An
         s.product_id: s for s in satir_listesi if s.asset_id is None and s.serial_key is None
     }
     gorunur = select(RentalCatalogItem.product_id)
-    gorunur = kapsam_birim(gorunur, user, RentalCatalogItem.birim, birimsiz_gorunur=False)
+    gorunur = kapsam_birim(
+        gorunur, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True
+    )
     gorunur_urunler = set((await db.scalars(gorunur)).all())
 
     sonuc: list[dict[str, Any]] = []
