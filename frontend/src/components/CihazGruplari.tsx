@@ -42,12 +42,15 @@ export interface CihazGrubu {
   cihazlar?: { notlar?: string }[];
 }
 
-/** Bakım formu türü tahmini (sunucu `sablon_tahmin` ile aynı ipuçları). */
-function sablonTahmin(marka?: string, model?: string): string {
+const XRAY_IPUCLARI = ["X-RAY", "XRAY", "X RAY", "RAPISCAN", "HEIMANN", "SMITHS", "NUCTECH", "ASTROPHYSICS"];
+/** X-Ray tünel ölçülü model numaraları (POWERGUARD 100100 PLUS, 5030, 6040 …). */
+const XRAY_MODEL_OLCULERI = ["5030", "6040", "6550", "8065", "10080", "100100", "150180"];
+
+/** Bakım formu türü tahmini (sunucu `sablon_tahmin` ile aynı kural). */
+export function sablonTahmin(marka?: string | null, model?: string | null): string {
   const m = `${marka ?? ""} ${model ?? ""}`.toLocaleUpperCase("tr");
-  return ["X-RAY", "XRAY", "X RAY", "RAPISCAN", "HEIMANN", "SMITHS", "NUCTECH", "ASTROPHYSICS"].some((i) =>
-    m.includes(i),
-  )
+  const rakamlar = m.match(/\d+/g) ?? [];
+  return XRAY_IPUCLARI.some((i) => m.includes(i)) || rakamlar.some((r) => XRAY_MODEL_OLCULERI.includes(r))
     ? "XRAY"
     : "KAPI_DEDEKTORU";
 }
@@ -77,8 +80,12 @@ export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bak
 
   return (
     <Form.Item
-      label="Seri numarası sonra girilecek cihazlar"
-      extra="Marka ve modeli seçip adedi yazın; aşağıda her cihaz için ayrı kart açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
+      label={bakimFormlu ? "Bakımı yapılacak cihazlar" : "Seri numarası sonra girilecek cihazlar"}
+      extra={
+        bakimFormlu
+          ? "Marka ve modeli seçip adedi yazın; HER CİHAZ İÇİN AYRI İŞ EMRİ açılır ve her birinde Servis Bakım Formu doldurulur. X-Ray'de seri kapanışta zorunlu, kapı dedektöründe değil."
+          : "Marka ve modeli seçip adedi yazın; aşağıda her cihaz için ayrı kart açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
+      }
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={8}>
         {anahtarlar.map((k) => {
@@ -173,6 +180,22 @@ export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bak
     }
   }
   return sonuc;
+}
+
+/** Toplu bakım ucu için gruplar (her cihaz ayrı iş emri olur; not sırası = cihaz sırası). */
+export function topluBakimGruplari(gruplar?: Record<string, CihazGrubu>) {
+  return Object.values(gruplar ?? {})
+    .filter((g) => g?.marka?.trim() && g?.model?.trim() && (g.adet ?? 0) > 0)
+    .map((g) => {
+      const adet = Math.min(g.adet ?? 0, AZAMI_ADET);
+      return {
+        marka: g.marka!.trim(),
+        model: g.model!.trim(),
+        adet,
+        bakim_sablonu: g.sablon ?? sablonTahmin(g.marka, g.model),
+        notlar: Array.from({ length: adet }, (_, i) => g.cihazlar?.[i]?.notlar?.trim() || null),
+      };
+    });
 }
 
 /** Serisi girilmemiş cihazlara toplu seri girişi (barkod okuyucuyla satır satır). */

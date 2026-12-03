@@ -56,11 +56,12 @@ SABLONLAR: dict[str, tuple[Madde, ...]] = {
         _m("X05", "5- Uyarı Işıkları Kontrolü", baslik=True),
         _m("X06", "6- Acil Stop Buton Testi", baslik=True),
         _m("X07", "7- Besleme Sistemi Testi", baslik=True),
-        _m("X07A", "Voltaj Değerleri (AC)"),
-        _m("X07B", "Topraklama-Nötr Ölçümü"),
-        _m("X07C", "Dedektör Besleme Kartı (DC15/DC12/DC5)"),
-        _m("X07D", "Jeneratör Beslemesi (60V/48V/52V)"),
-        _m("X07E", "Şebeke Voltaj Kontrolü"),
+        # Voltaj/besleme değerleri zorunlu ölçüm (2026-12-03 sahip kararı).
+        _m("X07A", "Voltaj Değerleri (AC)", olcum=True),
+        _m("X07B", "Topraklama-Nötr Ölçümü", olcum=True),
+        _m("X07C", "Dedektör Besleme Kartı (DC15/DC12/DC5)", olcum=True),
+        _m("X07D", "Jeneratör Beslemesi (60V/48V/52V)", olcum=True),
+        _m("X07E", "Şebeke Voltaj Kontrolü", olcum=True),
         _m("X07F", "Jeneratör kV/mA", olcum=True),
         _m("X07G", "Azami Penetrasyon (mm)", olcum=True),
         _m("X07H", "Azami Çözünürlük (AWG)", olcum=True),
@@ -114,12 +115,19 @@ XRAY_IPUCLARI = (
     "NUCTECH",
     "ASTROPHYSICS",
 )
+# X-Ray tünel ölçüsünü gösteren model numaraları (2026-12-03 sahip: "100100,
+# 5030, 6040 X-Ray formu"); ör. POWERGUARD 100100 PLUS, SC-5030A, 6040.
+XRAY_MODEL_OLCULERI = ("5030", "6040", "6550", "8065", "10080", "100100", "150180")
 
 
 def sablon_tahmin(marka: str | None, model: str | None) -> str:
-    """Marka/modelden form türü (değiştirilebilir): X-Ray markaları → XRAY."""
+    """Marka/modelden form türü (değiştirilebilir): X-Ray markası ya da tünel
+    ölçülü model numarası (5030, 6040, 100100 …) → XRAY; diğerleri kapı dedektörü."""
     metin = f"{marka or ''} {model or ''}".upper()
-    return "XRAY" if any(i in metin for i in XRAY_IPUCLARI) else "KAPI_DEDEKTORU"
+    rakamlar = "".join(c if c.isdigit() else " " for c in metin).split()
+    if any(i in metin for i in XRAY_IPUCLARI) or any(r in XRAY_MODEL_OLCULERI for r in rakamlar):
+        return "XRAY"
+    return "KAPI_DEDEKTORU"
 
 
 def sablon_dogrula(sablon: str | None) -> str | None:
@@ -130,8 +138,80 @@ def sablon_dogrula(sablon: str | None) -> str | None:
     return sablon
 
 
-def bos_form(sablon: str) -> dict[str, Any]:
-    return {"sablon": sablon, "maddeler": {}}
+# --- Cihaz türü kataloğu (Güvenlik bakım açılışı, 2026-12-03) -------------------
+# Türler Denge fiyat listesinin bölümleri; X-Ray ve kapı dedektörü madde formu
+# alır, diğerlerinde form YOK (yalnız cihaz notu — sahip kararı).
+CIHAZ_TURLERI = {
+    "XRAY": "X-Ray",
+    "KAPI_DEDEKTORU": "Kapı dedektörü",
+    "EL_DEDEKTORU": "El dedektörü",
+    "ARAC_ALTI": "Araç altı kontrol",
+    "BOMBA_DEDEKTORU": "Bomba dedektörü",
+    "DIGER": "Diğer",
+}
+FORMLU_TURLER = ("XRAY", "KAPI_DEDEKTORU")
+# Fiyat listesi 2025 (Güvenlik) modelleri: (tür, marka, model).
+CIHAZ_KATALOGU: tuple[tuple[str, str, str], ...] = (
+    *(
+        ("XRAY", "POWERGUARD", m)
+        for m in (
+            "5030 A PLUS", "5030 C PLUS", "6040 PLUS", "6550 PLUS", "8065 PLUS", "10080 PLUS",
+            "100100 PLUS", "150150 PLUS", "AT5030 A", "SC5030 A", "SC 5030 C",
+            "SC6040 A (80 KV)", "SC6040", "SC6550 A (80 KV)", "SC6550", "SC8065", "SC10080",
+            "SC100100",
+        )
+    ),
+    *(
+        ("XRAY", "DAHUA", m)
+        for m in ("PG&DH 5030 AC", "PG&DH 5030 A", "PG&DH 5030 C", "PG&DH 6040",
+                  "PG&DH 6550 A", "PG&DH 6550", "PG&DH 8065", "PG&DH 100100")
+    ),
+    *(
+        ("KAPI_DEDEKTORU", "DAHUA", m)
+        for m in ("PG&DH D106", "PG&DH D109", "PG&DH D118", "PG&DH D733")
+    ),
+    *(
+        ("KAPI_DEDEKTORU", "POWERGUARD", m)
+        for m in ("PG-2000 KING", "PG-3000 KING", "PG-4000 KING", "PG-9001", "PG 1800 WP")
+    ),
+    ("EL_DEDEKTORU", "GARRETT", "SUPER SCANNER"),
+    ("EL_DEDEKTORU", "POWERGUARD", "PD-900"),
+    ("EL_DEDEKTORU", "DAHUA", "DH&PG - H001"),
+    ("EL_DEDEKTORU", "DAHUA", "DH&PG - H002"),
+    ("ARAC_ALTI", "POWERGUARD", "ATS-1000"),
+    ("ARAC_ALTI", "POWERGUARD", "ATS-2000"),
+    ("BOMBA_DEDEKTORU", "POWERGUARD", "HD-300"),
+    ("BOMBA_DEDEKTORU", "POWERGUARD", "E2008 PLUS"),
+)  # fmt: skip
+
+
+def katalog() -> dict[str, Any]:
+    return {
+        "turler": [
+            {"kod": k, "ad": a, "formlu": k in FORMLU_TURLER} for k, a in CIHAZ_TURLERI.items()
+        ],
+        "modeller": [{"tur": t, "marka": m, "model": mo} for t, m, mo in CIHAZ_KATALOGU],
+    }
+
+
+def cihaz_turu(form: dict[str, Any] | None) -> str | None:
+    if not form:
+        return None
+    return form.get("cihaz_turu") or form.get("sablon")
+
+
+def seri_sarti_var_mi(form: dict[str, Any] | None) -> bool:
+    """Kapanışta seri şartı (2026-12-03): Güvenlik bakımında yalnız X-Ray'de
+    ("kapı dedektörlerinin hepsinin seri numarası yok"); bakım formu olmayan
+    (başka işteki) serisiz cihazda şart sürer."""
+    if not form:
+        return True
+    return cihaz_turu(form) == "XRAY"
+
+
+def bos_form(sablon: str | None, tur: str | None = None) -> dict[str, Any]:
+    """Cihazın form kaydı; formsuz türde `sablon` None (yalnız tür ve not)."""
+    return {"sablon": sablon, "cihaz_turu": tur or sablon, "maddeler": {}}
 
 
 def tamam_mi(form: dict[str, Any] | None) -> bool:
@@ -143,7 +223,8 @@ def tamam_mi(form: dict[str, Any] | None) -> bool:
         cevap = maddeler.get(m.kod) or {}
         if cevap.get("sonuc") not in SONUCLAR:
             return False
-        if m.olcum and cevap.get("sonuc") == "UYGUN" and not (cevap.get("deger") or "").strip():
+        # Ölçüm maddesi yapıldıysa (uygun ya da değil) değer zorunlu.
+        if m.olcum and cevap.get("sonuc") != "YAPILMADI" and not (cevap.get("deger") or "").strip():
             return False
     return True
 
@@ -210,6 +291,7 @@ async def kaydet(
 
     sablon_dogrula(sablon)
     form = _temiz_form(sablon, maddeler, not_)
+    form["cihaz_turu"] = sablon
     form["dolduran_id"] = user.id
     form["doldurma_at"] = clock.now().isoformat()
     hedefler = [satir]

@@ -913,50 +913,6 @@ def _girdi(payload: IsAcIn) -> is_emirleri.ServisIsiGirdisi:
     )
 
 
-async def _bakimi_lidere_tayin(
-    db: Any, so: ServiceOrder, user: User, clock: Any
-) -> list[dict[str, Any]]:
-    """Bakım işi birimin takım liderine tayin edilir (2026-12-03).
-
-    Takım lideri = "Saha ve Operasyon Takım Lideri" rolü + işin birimi
-    (`takim_lideri`). Birden çok lider varsa açanın yöneticisi olan, yoksa
-    tayin bekler. Açılış formunda ekip verilmediyse çalışır; `servis.planla`
-    istemez (kişiyi kural seçer). Tayin olmazsa iş yine açılır, uyarı döner.
-    """
-    from app.services.teknik_servis.takim_lideri import LIDER_ROL_ADI, takim_liderleri
-
-    liderler = await takim_liderleri(db, so.birim)
-    lider = next((x for x in liderler if x.id == user.yonetici_id), None)
-    if lider is None and len(liderler) == 1:
-        lider = liderler[0]
-    if lider is None:
-        mesaj = (
-            f"Bu birimde '{LIDER_ROL_ADI}' rolünde kullanıcı yok; iş tayin bekliyor"
-            if not liderler
-            else "Birimde birden çok takım lideri var; iş tayin bekliyor"
-        )
-        return [{"kod": "LIDER_TAYIN", "mesaj": mesaj}]
-    rol = "SEF" if lider.saha_rolu == "SEF" else "TEKNISYEN"
-    try:
-        async with db.begin_nested():
-            with atama.uyari_toplayici() as tayin_uyarilari:
-                await atama.ata(
-                    db,
-                    so,
-                    [atama.AtamaSatiri(lider.id, rol, rol == "TEKNISYEN")],
-                    user=user,
-                    clock=clock,
-                )
-    except _HATALAR as exc:
-        return [
-            {
-                "kod": "LIDER_TAYIN",
-                "mesaj": f"Takım liderine ({lider.full_name}) tayin edilemedi: {exc}",
-            }
-        ]
-    return [{"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari]
-
-
 GECIS_GEREKCE_ALT = 10
 
 
@@ -1023,7 +979,9 @@ async def _talep_bilgisi_dogrula(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Zorunlu alan eksik: " + ", ".join(eksik))
 
 
-async def _acilis_on_kontrol(db, payload: IsAcIn, user: User) -> list[dict[str, Any]]:
+async def _acilis_on_kontrol(
+    db, payload: IsAcIn, user: User, *, talep_zorunlu: bool = True
+) -> list[dict[str, Any]]:
     """Ekran açılışının ortak kuralları (TS-020/029). Uyarı listesini döner.
 
     Kapsam: hedef birim kullanıcının birimlerinde olmalı (TUMU her birime
@@ -1065,7 +1023,7 @@ async def _acilis_on_kontrol(db, payload: IsAcIn, user: User) -> list[dict[str, 
         payload.contact_id,
         payload.iletisim_ad,
         payload.iletisim_telefon,
-        gecis=payload.gecis_kaydi,
+        gecis=payload.gecis_kaydi or not talep_zorunlu,
     )
     if (
         payload.iliski_turu is not None
@@ -1538,8 +1496,6 @@ async def olustur(
                     clock=clock,
                 )
             uyarilar.extend({"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari)
-        elif payload.tur == "PLANSIZ_BAKIM":
-            uyarilar.extend(await _bakimi_lidere_tayin(db, so, user, clock))
         if any(u["kod"] == "MUKERRER_GECILDI" for u in uyarilar):
             await gecmis.olay_yaz(
                 db,
@@ -1574,6 +1530,128 @@ async def olustur(
     cikti = await _detay(db, so, user, clock)
     cikti["uyarilar"] = uyarilar
     return cikti
+
+
+@router.get("/isler/toplu-bakim/katalog", response_model=None)
+async def toplu_bakim_katalogu(user: IsAcici) -> dict[str, Any]:
+    """Güvenlik bakım açılışı: cihaz türleri ve fiyat listesindeki modeller."""
+    return servis_bakim_formu.katalog()
+
+
+@router.get("/isler/toplu-bakim/tayin-adaylari", response_model=None)
+async def toplu_bakim_tayin_adaylari(
+    db: DbDep, user: IsAcici, birim: str = Query(default="GUVENLIK", max_length=20)
+) -> list[dict[str, Any]]:
+    """Toplu bakım açılışında tayin edilebilecekler: önce birimin Saha ve
+    Operasyon Takım Liderleri, sonra saha personeli (2026-12-03). Planlama
+    yetkisi istemez (açan kişi yalnız bu listeden tayin eder)."""
+    from app.services.teknik_servis import personel as personel_svc
+    from app.services.teknik_servis.takim_lideri import takim_liderleri
+
+    if kapsam.birim_disinda_mi(user, birim, birimsiz_gorunur=False):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Birim bulunamadı")
+    liderler = await takim_liderleri(db, birim)
+    lider_idler = {x.id for x in liderler}
+    sonuc = [
+        {"id": x.id, "ad": x.full_name, "saha_rolu": x.saha_rolu or "SEF", "takim_lideri": True}
+        for x in liderler
+    ]
+    for k in await personel_svc.atanabilir_personel(
+        db, user, birim, personel_svc.ATANABILIR_SAHA_ROLLERI
+    ):
+        if k.id not in lider_idler:
+            sonuc.append({"id": k.id, "ad": k.ad, "saha_rolu": k.saha_rolu, "takim_lideri": False})
+    return sonuc
+
+
+class TopluBakimGrubuIn(BaseModel):
+    """Aynı marka/modelden `adet` cihaz; her cihaz AYRI bakım iş emri olur."""
+
+    marka: str = Field(min_length=1, max_length=60)
+    model: str = Field(min_length=1, max_length=80)
+    adet: int = Field(ge=1, le=200)
+    # Cihaz türü (Güvenlik kataloğu): X-Ray ve kapı dedektörü madde formu alır,
+    # diğerleri formsuz (yalnız not). Verilmezse marka/modelden tahmin.
+    cihaz_turu: (
+        Literal["XRAY", "KAPI_DEDEKTORU", "EL_DEDEKTORU", "ARAC_ALTI", "BOMBA_DEDEKTORU", "DIGER"]
+        | None
+    ) = None
+    bakim_sablonu: Literal["KAPI_DEDEKTORU", "XRAY"] | None = None
+    # Cihaz başına not (sıra = cihaz sırası; eksik olan boş geçer).
+    notlar: list[str | None] = Field(default_factory=list, max_length=200)
+
+
+class TopluBakimIn(IsAcIn):
+    gruplar: list[TopluBakimGrubuIn] = Field(min_length=1, max_length=20)
+    # Planlı bakım müşteri talebi değildir: kanal "Diğer", talep eden isteğe bağlı.
+    talep_kanali: str | None = Field(default="DIGER", max_length=20)
+    tur: str = Field(default="PLANSIZ_BAKIM", max_length=20)
+    birim: str = Field(default="GUVENLIK", max_length=20)
+
+
+TOPLU_BAKIM_UST_SINIR = 200
+
+
+@router.post("/isler/toplu-bakim", status_code=status.HTTP_201_CREATED, response_model=None)
+async def toplu_bakim(
+    payload: TopluBakimIn, request: Request, db: DbDep, clock: ClockDep, user: IsAcici
+) -> dict[str, Any]:
+    """Güvenlik toplu bakım (2026-12-03 sahip kararı): aynı cari altında marka/
+    model + adet → HER CİHAZ İÇİN AYRI Bakım iş emri (kendi form sıra nosu ve
+    Servis Bakım Formu ile). Seri sonra; işler toplu seçilip tayin edilir.
+    Hepsi tek işlemde: biri açılamazsa hiçbiri açılmaz."""
+    import dataclasses
+
+    if payload.birim != "GUVENLIK" or payload.tur != "PLANSIZ_BAKIM":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Toplu bakım yalnız Güvenlik Sistemleri Bakım işinde açılır",
+        )
+    toplam = sum(g.adet for g in payload.gruplar)
+    if toplam > TOPLU_BAKIM_UST_SINIR:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"Tek seferde en çok {TOPLU_BAKIM_UST_SINIR} cihaz"
+        )
+    # 2026-12-03 sahip kararı: bakımı açan kişi (servis planlaması yapmaz) işi
+    # açarken Saha ve Operasyon Takım Liderine ya da personele tayin eder —
+    # `servis.planla` İSTENMEZ; tayin kuralları (birim, saha rolü) `atama.ata`'da.
+    await _acilis_on_kontrol(db, payload, user, talep_zorunlu=False)
+    temel = dataclasses.replace(_girdi(payload), seriler=[], seri_okumalari=[], cihaz_gruplari=[])
+    temel.okutma_denetimi = False
+    isler = []
+    try:
+        for g in payload.gruplar:
+            for i in range(g.adet):
+                not_ = g.notlar[i] if i < len(g.notlar) else None
+                cihaz = {
+                    "marka": g.marka,
+                    "model": g.model,
+                    "bakim_sablonu": g.bakim_sablonu,
+                    "cihaz_turu": g.cihaz_turu,
+                }
+                if not_ and not_.strip():
+                    cihaz["notlar"] = not_.strip()
+                girdi = dataclasses.replace(
+                    temel,
+                    konu=f"{payload.konu} — {g.marka} {g.model} ({i + 1}/{g.adet})"[:200],
+                    serisiz_cihazlar=[cihaz],
+                )
+                so = await is_emirleri.olustur(db, girdi, user=user, clock=clock)
+                if payload.atamalar:
+                    await atama.ata(
+                        db,
+                        so,
+                        [atama.AtamaSatiri(a.user_id, a.rol, a.is_lead) for a in payload.atamalar],
+                        user=user,
+                        clock=clock,
+                    )
+                await _acilis_denetimi(db, so, user, request, "olustur")
+                isler.append({"id": so.id, "so_no": so.so_no, "form_no": so.form_no})
+    except _HATALAR as exc:
+        await db.rollback()
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"adet": len(isler), "isler": isler}
 
 
 @router.post("/isler/uzaktan-cozuldu", status_code=status.HTTP_201_CREATED, response_model=None)

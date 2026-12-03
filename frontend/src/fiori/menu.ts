@@ -133,6 +133,7 @@ export const MENU_AGACI: MenuOgesi[] = [
       tur("ARIZA", "Arıza"),
       tur("KURULUM", "Kurulum"),
       tur("PLANSIZ_BAKIM", "Bakım"),
+      { ...sayfa("/bakim-acilisi"), birimler: ["GUVENLIK"] },
       tur("KESIF", "Keşif", ["HABERLESME"]),
       tur("TOPLAMA", "Toplama", ["BARIYER"]),
       tur("TASIMA", "Taşıma", ["BARIYER"]),

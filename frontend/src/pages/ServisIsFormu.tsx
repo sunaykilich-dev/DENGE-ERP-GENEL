@@ -75,7 +75,12 @@ import MusteriLokasyonSecici, {
 } from "../components/MusteriLokasyonSecici";
 import { aksesuarTemizle } from "../components/AksesuarSecici";
 import { birimAksesuarlari, CihazBilgisiAlanlari } from "../components/CihazBilgileri";
-import { type CihazGrubu, CihazGruplariAlani, serisizCihazlarGovdesi } from "../components/CihazGruplari";
+import {
+  type CihazGrubu,
+  CihazGruplariAlani,
+  serisizCihazlarGovdesi,
+  topluBakimGruplari,
+} from "../components/CihazGruplari";
 import SeriOkutucu, { seriAnahtari } from "../components/SeriOkutucu";
 import { ELLE_GEREKCELERI, type ElleGerekce, type SeriOkumasi } from "../components/barkod/elleGerekce";
 import type { OkumaKaynagi } from "../components/barkod/okuyucuAlgilama";
@@ -116,6 +121,8 @@ interface FormDegeri {
   tayin_sorumlu?: number;
   /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
   cihaz_gruplari?: Record<string, CihazGrubu>;
+  /** 2026-12-03: Güvenlik toplu bakımda tayin (takım lideri ya da personel). */
+  bakim_tayin?: number[];
 }
 
 const GECIS_GEREKCE_ALT = 10;
@@ -219,9 +226,14 @@ export default function ServisIsFormu({
   const musteri = Form.useWatch("musteri", form);
   const kategoriDegeri = Form.useWatch("kategori", form);
   const turDegeri = Form.useWatch("tur", form);
-  const tayinKisileri: number[] | undefined = Form.useWatch("tayin_kisiler", form);
   // 2026-12-03: Güvenlik Bakım işinde her cihaza Servis Bakım Formu açılır.
-  const bakimFormlu = birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM";
+  const bakimFormlu = !duzenleme && birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM";
+  // Toplu bakımda tayin: takım liderleri önce, sonra personel (planlama yetkisi istemez).
+  const bakimAdaylari = useQuery({
+    queryKey: ["toplu-bakim-adaylari", birim],
+    queryFn: () => teknikServisApi.topluBakimAdaylari(birim),
+    enabled: bakimFormlu && !!birim,
+  });
   const gecis = !!Form.useWatch("gecis_kaydi", form) && gecisYetkili;
   const nitelikVar = nitelikSorulur(birim, turDegeri);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
@@ -488,7 +500,35 @@ export default function ServisIsFormu({
     });
   }
 
+  async function topluBakimKaydet(v: FormDegeri) {
+    // Güvenlik toplu bakım: her cihaz için ayrı iş emri (2026-12-03).
+    const { serisiz_cihazlar: _s, seriler: _r, cihaz_bilgileri: _c, atamalar: _a, ...temel } = govdeKur(v);
+    const adaylar = bakimAdaylari.data ?? [];
+    const secilen = v.bakim_tayin ?? [];
+    const ilkTeknisyen = secilen.find((id) => adaylar.find((k) => k.id === id)?.saha_rolu !== "SEF");
+    try {
+      const r = await teknikServisApi.topluBakim({
+        ...temel,
+        gruplar: topluBakimGruplari(v.cihaz_gruplari),
+        atamalar: secilen.map((id) => ({
+          user_id: id,
+          rol: adaylar.find((k) => k.id === id)?.saha_rolu === "SEF" ? "SEF" : "TEKNISYEN",
+          is_lead: id === ilkTeknisyen,
+        })),
+      });
+      message.success(`${r.adet} bakım iş emri açıldı${secilen.length ? " ve tayin edildi" : ""}`);
+      onVazgec();
+      navigate(`/servis-isleri?birim=GUVENLIK&tur=PLANSIZ_BAKIM&siralama=yeni&q=${encodeURIComponent(v.konu.trim())}`);
+    } catch (e) {
+      message.error((e as Error).message);
+    }
+  }
+
   async function yeniKaydet(v: FormDegeri, mukerrerGec = false) {
+    if (bakimFormlu && topluBakimGruplari(v.cihaz_gruplari).length) {
+      await topluBakimKaydet(v);
+      return;
+    }
     const govde = { ...govdeKur(v), mukerrer_gec: mukerrerGec };
     try {
       const sonuc =
@@ -585,7 +625,7 @@ export default function ServisIsFormu({
     if (kapali || v.gerekce || degisen.kategori) degisen.gerekce = v.gerekce?.trim() || undefined;
     const ayrik = seriAyir(v);
     const yeniSeriler = ayrik.tum;
-    const eskiSeriler = mevcut.seriler.map((s) => s.seri_no);
+    const eskiSeriler = mevcut.seriler.flatMap((s) => (s.seri_no ? [s.seri_no] : []));
     const seriDegisti = JSON.stringify(yeniSeriler) !== JSON.stringify(eskiSeriler);
     try {
       let sonuc: IsDetayi = mevcut;
@@ -761,6 +801,7 @@ export default function ServisIsFormu({
         <Input.TextArea rows={3} maxLength={4000} />
       </Form.Item>
       <Form.Item
+        hidden={bakimFormlu}
         name="seriler"
         label={tekCihaz ? "Cihaz seri numarası" : "Cihazlar (seri numaraları)"}
         required={okutmaZorunlu && !duzenleme}
@@ -889,12 +930,22 @@ export default function ServisIsFormu({
           </Space>
         </Form.Item>
       )}
-      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} bakimFormlu={bakimFormlu} />}
-      {!duzenleme && turDegeri === "PLANSIZ_BAKIM" && !(tayinYetkili && tayinKisileri?.length) && (
-        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
-          Bakım işi, tayin seçilmezse birimin Saha ve Operasyon Takım Liderine tayin edilir. Ay sonuna 10 gün kala
-          &quot;Tarihi yaklaşan bakım&quot; uyarısı çıkar.
-        </Typography.Paragraph>
+      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu && (
+        <CihazGruplariAlani birim={birim} bakimFormlu={false} />
+      )}
+      {bakimFormlu && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="Güvenlik bakımları Bakım Açılışı ekranından açılır"
+          description={
+            <span>
+              Cari seçip cihaz türü, marka/model ve adet girin; her cihaz için ayrı iş emri açılır.{" "}
+              <a onClick={() => navigate("/bakim-acilisi")}>Bakım Açılışı ekranına git</a>
+            </span>
+          }
+        />
       )}
       <MukerrerUyarisi m={mukerrer} />
 
@@ -1000,7 +1051,7 @@ export default function ServisIsFormu({
         </>
       )}
 
-      {tayinYetkili && !uzaktan && (
+      {tayinYetkili && !uzaktan && !bakimFormlu && (
         <>
           <Divider style={{ margin: "8px 0 12px" }} />
           <Row gutter={12}>

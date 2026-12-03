@@ -178,6 +178,17 @@ export const UYGULAMALAR: Uygulama[] = [
     grup: "servis",
   },
   {
+    // 2026-12-03: Güvenlik toplu bakım — cari + cihaz türü/marka/model/adet →
+    // cihaz başına ayrı bakım iş emri.
+    id: "/bakim-acilisi",
+    baslik: "Bakım Açılışı",
+    altBaslik: "Güvenlik: cari altında cihaz başına bakım iş emri",
+    ikon: ToolOutlined,
+    yol: "/bakim-acilisi",
+    izin: "servis.yaz",
+    grup: "servis",
+  },
+  {
     // 2026-11-25: kapatılan işler onay bölümünden ayrıldı (birim sekmeli).
     id: "/kapanan-isler",
     baslik: "Kapanan İşler",

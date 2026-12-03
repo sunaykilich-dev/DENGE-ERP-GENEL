@@ -752,6 +752,30 @@ export const teknikServisApi = {
   roleMontajKaydet: (id: number, degerler: Record<string, unknown>, version: number | null) =>
     api.put<RoleMontajDurumu>(`${isYolu(id)}/role-montaj`, { degerler, version }),
   ac: (g: IsGirdisi) => api.post<IsDetayi>(`${TS}/isler`, g),
+  /** Güvenlik toplu bakım: her cihaz için AYRI iş emri (2026-12-03). */
+  topluBakim: (
+    g: IsGirdisi & {
+      gruplar: {
+        marka: string;
+        model: string;
+        adet: number;
+        cihaz_turu?: string;
+        bakim_sablonu?: string;
+        notlar: (string | null)[];
+      }[];
+    },
+  ) => api.post<{ adet: number; isler: { id: number; so_no: string; form_no: string | null }[] }>(`${TS}/isler/toplu-bakim`, g),
+  /** Bakım açılışı: cihaz türleri ve fiyat listesindeki modeller. */
+  topluBakimKatalogu: () =>
+    api.get<{
+      turler: { kod: string; ad: string; formlu: boolean }[];
+      modeller: { tur: string; marka: string; model: string }[];
+    }>(`${TS}/isler/toplu-bakim/katalog`),
+  /** Toplu bakımda tayin edilebilecekler: takım liderleri önce (planlama yetkisi istemez). */
+  topluBakimAdaylari: (birim: string) =>
+    api.get<{ id: number; ad: string; saha_rolu: string; takim_lideri: boolean }[]>(
+      `${TS}/isler/toplu-bakim/tayin-adaylari?birim=${encodeURIComponent(birim)}`,
+    ),
   uzaktanCozuldu: (g: UzaktanGirdisi) => api.post<IsDetayi>(`${TS}/isler/uzaktan-cozuldu`, g),
   /** Kütükten toplu "Servis işi aç": seçili her ekipman için bir iş (E03-11). */
   ekipmandanAc: (g: {

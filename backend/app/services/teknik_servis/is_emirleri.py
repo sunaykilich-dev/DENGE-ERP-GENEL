@@ -336,12 +336,18 @@ class CihazGrubu:
 FORMLU_BIRIMLER = ("GUVENLIK",)
 
 
-def _form_sablonu(so: ServiceOrder, satir: ServiceOrderSerial, sablon: str | None) -> dict | None:
+def _form_sablonu(
+    so: ServiceOrder, satir: ServiceOrderSerial, sablon: str | None, tur: str | None = None
+) -> dict | None:
     """Güvenlik Bakım işindeki cihaza Servis Bakım Formu (şablon seçilmediyse tahmin)."""
     if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
         return None
     from app.services.teknik_servis import servis_bakim_formu as sbf
 
+    if tur is not None:
+        if tur not in sbf.CIHAZ_TURLERI:
+            raise ServisGirdiHatasi(f"Bilinmeyen cihaz türü: {tur}")
+        return sbf.bos_form(tur if tur in sbf.FORMLU_TURLER else None, tur)
     sec = sbf.sablon_dogrula(sablon) or sbf.sablon_tahmin(satir.marka, satir.model)
     return sbf.bos_form(sec)
 
@@ -351,7 +357,8 @@ async def _formlari_ata(db: AsyncSession, so: ServiceOrder) -> None:
     if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
         return
     for satir in await aktif_seriler(db, so):
-        if satir.bakim_formu is None:
+        # Serisiz satır açılışta türüyle gelir (formsuz tür bilinçli None değil, kayıt taşır).
+        if satir.bakim_formu is None and satir.seri_no is not None:
             satir.bakim_formu = _form_sablonu(so, satir, None)
     await db.flush()
 
@@ -616,7 +623,9 @@ async def olustur(
                 created_by=user.id if user is not None else None,
             )
             cihaz_notlari.uygula(satir, c, so.birim)
-            satir.bakim_formu = _form_sablonu(so, satir, c.get("bakim_sablonu"))
+            satir.bakim_formu = _form_sablonu(
+                so, satir, c.get("bakim_sablonu"), c.get("cihaz_turu")
+            )
             db.add(satir)
     await db.flush()
     await _formlari_ata(db, so)

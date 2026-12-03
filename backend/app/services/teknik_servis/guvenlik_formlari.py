@@ -238,7 +238,8 @@ async def bakim_baglam(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dict
                 "sira": i,
                 "marka_model": " ".join(x for x in (s.marka, s.model) if x) or "—",
                 "seri": s.seri_no or "—",
-                "sablon": sbf.SABLON_ADLARI.get(sablon, "Bakım formu atanmadı") if sablon else None,
+                "sablon": sbf.SABLON_ADLARI.get(sbf.cihaz_turu(kayit) or "")
+                or sbf.CIHAZ_TURLERI.get(sbf.cihaz_turu(kayit) or ""),
                 "not": kayit.get("not"),
                 "maddeler": [
                     {
