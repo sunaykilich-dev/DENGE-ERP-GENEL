@@ -1,11 +1,12 @@
 /**
  * Cihazın Servis Bakım Formu (Güvenlik; Denge PR.07-FR.08, 2026-12-03).
  *
- * Maddeler kâğıt formdakiyle aynı (sunucu `servis_bakim_formu`). "Tümünü uygun
- * işaretle" bütün maddeleri tek tıkla doldurur; "aynı modeldeki diğer
+ * Maddeler kâğıt formdakiyle aynı (sunucu `servis_bakim_formu`); her madde
+ * kâğıttaki gibi tik kutusu (işaretli = uygun), "Uygun değil" ayrı kutu.
+ * "Tümünü işaretle" bütün maddeleri, başlık tiki alt maddelerini işaretler; "aynı modeldeki diğer
  * cihazlara da uygula" 20 cihazı tek seferde doldurur (seri her cihazda ayrı).
  */
-import { App, Button, Checkbox, Input, Modal, Radio, Select, Space, Typography } from "antd";
+import { App, Checkbox, Input, Modal, Select, Space, Typography } from "antd";
 import { useMemo, useState } from "react";
 
 import { type BakimFormuSozlugu, type IsSerisi, teknikServisApi } from "../api/teknikServis";
@@ -37,13 +38,35 @@ export default function BakimFormuPenceresi({
   const [bekliyor, setBekliyor] = useState(false);
   const maddeler = useMemo(() => sozluk.sablonlar.find((s) => s.kod === sablon)?.maddeler ?? [], [sozluk, sablon]);
   const eksik = maddeler.filter(
-    (m) => !cevaplar[m.kod]?.sonuc || (m.olcum && cevaplar[m.kod]?.sonuc === "UYGUN" && !cevaplar[m.kod]?.deger?.trim()),
+    (m) =>
+      !cevaplar[m.kod]?.sonuc ||
+      (m.olcum && cevaplar[m.kod]?.sonuc !== "YAPILMADI" && !cevaplar[m.kod]?.deger?.trim()),
   ).length;
+  const isaretli = maddeler.filter((m) => cevaplar[m.kod]?.sonuc === "UYGUN").length;
+  const bosMadde = maddeler.filter((m) => !cevaplar[m.kod]?.sonuc).length;
+  const eksikDeger = eksik - bosMadde;
 
   const yaz = (kod: string, p: { sonuc?: string; deger?: string }) =>
     setCevaplar((c) => ({ ...c, [kod]: { ...c[kod], ...p } }));
-  const tumunuUygun = () =>
-    setCevaplar((c) => Object.fromEntries(maddeler.map((m) => [m.kod, { ...c[m.kod], sonuc: "UYGUN" }])));
+  // Kâğıt formdaki gibi tik: işaretli = uygun. Başlığın tiki alt maddelerini de
+  // işaretler/kaldırır; üstteki kutu bütün maddeleri (2026-12-03 sahip isteği).
+  const altlari = (kod: string): string[] => {
+    const i = maddeler.findIndex((m) => m.kod === kod);
+    if (i < 0 || !maddeler[i].baslik) return [kod];
+    const sonuc = [kod];
+    for (const m of maddeler.slice(i + 1)) {
+      if (m.baslik) break;
+      sonuc.push(m.kod);
+    }
+    return sonuc;
+  };
+  const tikle = (kodlar: string[], isaret: boolean) =>
+    setCevaplar((c) => {
+      const yeni = { ...c };
+      for (const k of kodlar) yeni[k] = { ...c[k], sonuc: isaret ? "UYGUN" : undefined };
+      return yeni;
+    });
+  const tumu = maddeler.length > 0 && isaretli === maddeler.length;
 
   const kaydet = async () => {
     setBekliyor(true);
@@ -98,11 +121,19 @@ export default function BakimFormuPenceresi({
             value={seri}
             onChange={(e) => setSeri(e.target.value)}
           />
-          <Button type="primary" ghost onClick={tumunuUygun}>
-            Tümünü uygun işaretle
-          </Button>
+          <Checkbox
+            checked={tumu}
+            indeterminate={isaretli > 0 && !tumu}
+            onChange={(e) => tikle(maddeler.map((m) => m.kod), e.target.checked)}
+          >
+            <strong>Tümünü işaretle</strong>
+          </Checkbox>
           <Typography.Text type={eksik ? "warning" : "success"}>
-            {eksik ? `${eksik} madde boş` : "Bütün maddeler dolu"}
+            {eksik
+              ? [bosMadde && `${bosMadde} madde işaretlenmedi`, eksikDeger && `${eksikDeger} ölçüm değeri eksik`]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "Bütün maddeler dolu"}
           </Typography.Text>
         </Space>
         <div style={{ maxHeight: 420, overflowY: "auto", border: "1px solid var(--ant-color-border-secondary, #eee)", borderRadius: 6 }}>
@@ -119,9 +150,15 @@ export default function BakimFormuPenceresi({
                 borderBottom: "1px solid var(--ant-color-border-secondary, #f0f0f0)",
               }}
             >
-              <Typography.Text strong={m.baslik} style={{ flex: "1 1 260px" }}>
-                {m.etiket}
-              </Typography.Text>
+              <Checkbox
+                style={{ flex: "1 1 260px" }}
+                checked={cevaplar[m.kod]?.sonuc === "UYGUN"}
+                onChange={(e) => tikle(m.baslik ? altlari(m.kod) : [m.kod], e.target.checked)}
+              >
+                <Typography.Text strong={m.baslik} type={cevaplar[m.kod]?.sonuc === "UYGUNSUZ" ? "danger" : undefined}>
+                  {m.etiket}
+                </Typography.Text>
+              </Checkbox>
               {m.olcum && (
                 <Input
                   size="small"
@@ -132,13 +169,14 @@ export default function BakimFormuPenceresi({
                   onChange={(e) => yaz(m.kod, { deger: e.target.value })}
                 />
               )}
-              <Radio.Group
-                size="small"
-                optionType="button"
-                value={cevaplar[m.kod]?.sonuc}
-                onChange={(e) => yaz(m.kod, { sonuc: e.target.value })}
-                options={sozluk.sonuclar.map((s) => ({ value: s.kod, label: s.ad }))}
-              />
+              <Checkbox
+                checked={cevaplar[m.kod]?.sonuc === "UYGUNSUZ"}
+                onChange={(e) => yaz(m.kod, { sonuc: e.target.checked ? "UYGUNSUZ" : undefined })}
+              >
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  Uygun değil
+                </Typography.Text>
+              </Checkbox>
             </div>
           ))}
         </div>
