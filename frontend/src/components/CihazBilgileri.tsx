@@ -11,7 +11,7 @@
  * detayında cihaz listesi + düzenleme penceresi.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { App, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 
 import {
@@ -21,6 +21,7 @@ import {
   type IsSerisi,
 } from "../api/teknikServis";
 import { AksesuarSecici, aksesuarTemizle } from "./AksesuarSecici";
+import { SeriGirisPenceresi } from "./CihazGruplari";
 import { MarkaModelAlanlari } from "./MarkaModelSecici";
 
 type KodAd = { kod: string; ad: string };
@@ -44,6 +45,16 @@ const MUSTERIYE = (
     Onarım fişinde
   </Tag>
 );
+
+/** Birimin aksesuar kutucukları (2026-12-03: Güvenlik işinde telsiz aksesuarı yok). */
+export function birimAksesuarlari(
+  veri: { aksesuar_turleri?: KodAd[]; birim_aksesuarlari?: Record<string, string[]> } | undefined,
+  birim?: string,
+): KodAd[] {
+  const hepsi = veri?.aksesuar_turleri ?? [];
+  const izinli = birim ? veri?.birim_aksesuarlari?.[birim] : undefined;
+  return izinli ? hepsi.filter((t) => izinli.includes(t.kod)) : hepsi;
+}
 
 /** Bir cihazın dört alanı; `onek` form içindeki yol (ör. ["cihaz_bilgileri", "SN1"]). */
 export function CihazBilgisiAlanlari({
@@ -111,22 +122,28 @@ export function CihazlarBolumu({
   duzenlenebilir,
   onKaydedildi,
   birim,
+  tur,
 }: {
   isId: number;
   birim?: string;
+  /** PB ve atölye işinde seri buradan değişmez (ekipman / atölye kabulü). */
+  tur?: string;
   seriler: IsSerisi[];
   duzenlenebilir: boolean;
   onKaydedildi: () => void;
 }) {
   const { message } = App.useApp();
   const [secili, setSecili] = useState<IsSerisi | null>(null);
-  const [form] = Form.useForm<{ c: CihazBilgisi }>();
+  const [seriGirisi, setSeriGirisi] = useState(false);
+  const [form] = Form.useForm<{ c: CihazBilgisi & { seri_no?: string } }>();
+  const seriDuzenlenir = tur !== "PB" && tur !== "ATOLYE";
+  const seriBekleyen = seriler.filter((s) => !s.seri_no);
   const formVerileri = useQuery({
     queryKey: ["servis-form-verileri"],
     queryFn: teknikServisApi.formVerileri,
     staleTime: 5 * 60_000,
   });
-  const turler = formVerileri.data?.aksesuar_turleri ?? [];
+  const turler = birimAksesuarlari(formVerileri.data, birim);
 
   useEffect(() => {
     if (secili) {
@@ -140,13 +157,14 @@ export function CihazlarBolumu({
           aksesuarlar: (secili.aksesuarlar ?? []).map((a) => ({ ...a })),
           marka: secili.marka ?? undefined,
           model: secili.model ?? undefined,
+          seri_no: secili.seri_no ?? undefined,
         },
       });
     }
   }, [secili, form]);
 
   const kaydet = useMutation({
-    mutationFn: (g: CihazBilgisi) => teknikServisApi.cihazNotuKaydet(isId, secili!.id, g),
+    mutationFn: (g: CihazBilgisi & { seri_no?: string }) => teknikServisApi.cihazNotuKaydet(isId, secili!.id, g),
     onSuccess: () => {
       message.success("Cihaz bilgisi kaydedildi");
       setSecili(null);
@@ -159,6 +177,21 @@ export function CihazlarBolumu({
   return (
     <>
       <Space orientation="vertical" style={{ width: "100%" }} size={8}>
+        {seriBekleyen.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${seriBekleyen.length} cihazın seri numarası girilmedi; seriler girilmeden iş tamamlanamaz.`}
+            action={
+              duzenlenebilir &&
+              seriDuzenlenir && (
+                <Button size="small" type="primary" onClick={() => setSeriGirisi(true)}>
+                  Serileri gir
+                </Button>
+              )
+            }
+          />
+        )}
         {seriler.map((s, i) => (
           <Card
             key={s.id}
@@ -166,7 +199,11 @@ export function CihazlarBolumu({
             title={
               <Space size={6}>
                 <span>Cihaz {i + 1}</span>
-                <Typography.Text className="mono">{s.seri_no}</Typography.Text>
+                {s.seri_no ? (
+                  <Typography.Text className="mono">{s.seri_no}</Typography.Text>
+                ) : (
+                  <Tag color="orange">Seri girilmedi</Tag>
+                )}
                 {s.cihaz_durumu_adi && <Tag>{s.cihaz_durumu_adi}</Tag>}
               </Space>
             }
@@ -197,7 +234,7 @@ export function CihazlarBolumu({
         ))}
       </Space>
       <Modal
-        title={secili ? `Cihaz bilgisi — ${secili.seri_no}` : ""}
+        title={secili ? `Cihaz bilgisi — ${secili.seri_no ?? "seri girilmedi"}` : ""}
         open={!!secili}
         onCancel={() => setSecili(null)}
         onOk={() => form.submit()}
@@ -222,12 +259,39 @@ export function CihazlarBolumu({
               aksesuarlar: aksesuarTemizle(c.aksesuarlar ?? []),
               marka: c.marka ?? null,
               model: c.model ?? null,
+              // Seri yalnız değiştiyse gönderilir (2026-12-03: sonradan girilir/düzeltilir).
+              ...(seriDuzenlenir && c.seri_no?.trim() && c.seri_no.trim() !== (secili?.seri_no ?? "")
+                ? { seri_no: c.seri_no.trim() }
+                : {}),
             });
           }}
         >
+          <Form.Item
+            name={["c", "seri_no"]}
+            label="Seri no"
+            extra={
+              seriDuzenlenir
+                ? "Gerçek seri gelince buradan girin ya da düzeltin; cihazın diğer bilgileri korunur."
+                : "Bu işte seri ekipman kaydından / atölye kabulünden gelir."
+            }
+            rules={secili?.seri_no ? [{ required: true, whitespace: true, message: "Seri boş bırakılamaz" }] : []}
+          >
+            <Input maxLength={200} disabled={!seriDuzenlenir} placeholder="Seri numarası (barkod okutulabilir)" />
+          </Form.Item>
           <CihazBilgisiAlanlari onek={["c"]} aksesuarTurleri={turler} birim={birim} />
         </Form>
       </Modal>
+      {seriGirisi && (
+        <SeriGirisPenceresi
+          isId={isId}
+          cihazlar={seriBekleyen}
+          onKapat={() => setSeriGirisi(false)}
+          onBitti={() => {
+            setSeriGirisi(false);
+            onKaydedildi();
+          }}
+        />
+      )}
     </>
   );
 }

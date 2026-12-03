@@ -190,8 +190,11 @@ async def test_cihaz_basina_aksesuar(client, db, birimli_kullanici_ac, lokasyon_
     await birimli_kullanici_ac("op_aks", "SERVIS_OPERASYON", ["GUVENLIK"])
     lok = await lokasyon_ac()
     await giris(client, "op_aks")
-    turler = (await client.get(f"{IS}/form-verileri")).json()["aksesuar_turleri"]
-    assert {"kod": "SARJ_UNITESI", "ad": "Şarj yuvası"} in turler
+    veri = (await client.get(f"{IS}/form-verileri")).json()
+    assert {"kod": "SARJ_UNITESI", "ad": "Şarj yuvası"} in veri["aksesuar_turleri"]
+    # 2026-12-03: Güvenlik işinde telsiz aksesuarları yok.
+    assert "SIM" not in veri["birim_aksesuarlari"]["GUVENLIK"]
+    assert "KABLO" in veri["birim_aksesuarlari"]["GUVENLIK"]
     r = await client.post(
         IS,
         json=_govde(
@@ -222,9 +225,12 @@ async def test_cihaz_basina_aksesuar(client, db, birimli_kullanici_ac, lokasyon_
     assert r.status_code in (400, 422)
     r = await client.patch(url, json={"aksesuarlar": [{"kind": "DIGER", "qty": 1}]})
     assert r.status_code in (400, 422)
+    # Güvenlik işinde telsiz aksesuarı (SIM) 400; izinli tür yazılır.
     r = await client.patch(url, json={"aksesuarlar": [{"kind": "SIM", "qty": 1}]})
+    assert r.status_code == 400, r.text
+    r = await client.patch(url, json={"aksesuarlar": [{"kind": "KABLO", "qty": 1}]})
     assert r.status_code == 200, r.text
-    assert r.json()["aksesuarlar"] == [{"kind": "SIM", "qty": 1, "description": None}]
+    assert r.json()["aksesuarlar"] == [{"kind": "KABLO", "qty": 1, "description": None}]
 
     # Onarım fişine okunur metin olarak basılır.
     from app.clock import RealClock
@@ -235,7 +241,7 @@ async def test_cihaz_basina_aksesuar(client, db, birimli_kullanici_ac, lokasyon_
     b = await servis_fisleri.baglam(db, is_, "onarim", fiyatli=False, clock=RealClock())
     fis = {c["seri_no"]: c for c in b["s"]["cihazlar"]}
     assert fis["AK-1"]["aksesuarlar"] == "Batarya × 2, Bel çantası × 1"
-    assert fis["AK-2"]["aksesuarlar"] == "SIM kart × 1"
+    assert fis["AK-2"]["aksesuarlar"] == "Kablo × 1"
 
     r = await client.patch(url, json={"aksesuarlar": []})
     assert r.status_code == 200 and r.json()["aksesuarlar"] is None

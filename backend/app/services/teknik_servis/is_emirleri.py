@@ -120,7 +120,9 @@ TUR_KURALLARI: dict[str, TurKurali] = {
     # kararıyla KALKTI: bir işe birden fazla cihaz eklenir (cihaz başına bilgi
     # `service_order_serials`'da). PB yine 1 cihaz = 1 iş.
     "ARIZA": TurKurali("GUNLUK_SERVIS", sla_olculur=True),
-    "PLANSIZ_BAKIM": TurKurali("GUNLUK_SERVIS", sla_olculur=True),
+    # 2026-12-03: Bakımın süresi açıldığı ayın sonudur (SLA değil); uyarı ay
+    # sonuna 10 gün kala (`panel.bakim_ayi_yaklasan`). Arıza SLA'sı ayrıca ele alınacak.
+    "PLANSIZ_BAKIM": TurKurali("GUNLUK_SERVIS"),
     "DESTEK": TurKurali("GUNLUK_SERVIS", sla_olculur=True),
     "PB": TurKurali(
         "PLANLI_BAKIM", seri_zorunlu=True, yalniz_sistem=True, tek_seri=True, azami_seri=1
@@ -284,7 +286,8 @@ DUZELTILEBILIR = (
 )
 MUSTERI_ALANLARI = frozenset({"customer_id", "address_id", "contact_id"})
 KISISEL_ALANLAR = frozenset({"iletisim_ad", "iletisim_telefon"})
-SERI_UST_SINIR = 50
+# 2026-12-03: toplu bakım (ör. 20 + 30 cihaz) için 50'den 200'e çıktı.
+SERI_UST_SINIR = 200
 
 
 def tur_kategorisi(tur: str) -> str:
@@ -299,16 +302,47 @@ def kapali_mi(so: ServiceOrder) -> bool:
     return so.status in DURUM_GRUPLARI["KAPALI"]
 
 
-def seri_sayisi_dogrula(tur: str, seriler: list[str]) -> None:
+def seri_sayisi_dogrula(tur: str, seriler: list[str], serisiz: int = 0) -> None:
     """Tür kuralının seri üst sınırı (M1.6). Eski çok cihazlı kayıtlar
     OKUNUR kalır; yalnız yeni yazım (açılış, seri değişikliği, tür geçişi)
-    sınırı aşamaz → 400."""
+    sınırı aşamaz → 400. `serisiz`: serisi henüz girilmemiş cihaz satırları."""
     azami = TUR_KURALLARI[tur].azami_seri
-    if azami is not None and len(seriler) > azami:
+    toplam = len(seriler) + serisiz
+    if toplam > SERI_UST_SINIR:
+        raise ServisGirdiHatasi(f"Bir işe en çok {SERI_UST_SINIR} cihaz girilebilir")
+    if azami is not None and toplam > azami:
         raise ServisGirdiHatasi(
             f"'{TUR_ADLARI[tur]}' işinde en çok {azami} cihaz (seri numarası) olur; "
             "her cihaz için ayrı iş açın"
         )
+
+
+@dataclass
+class CihazGrubu:
+    """Toplu açılış (2026-12-03): aynı marka/modelden `adet` cihaz, seri sonra."""
+
+    marka: str | None
+    model: str | None
+    adet: int
+
+
+def cihaz_gruplari_dogrula(tur: str, gruplar: list[CihazGrubu]) -> int:
+    """Grupların toplam cihaz sayısı. Seri zorunlu türde (PB, atölye) grup yok."""
+    if not gruplar:
+        return 0
+    kural = TUR_KURALLARI[tur]
+    if kural.seri_zorunlu or kural.tek_seri:
+        raise ServisGirdiHatasi(
+            f"'{TUR_ADLARI[tur]}' işinde cihaz seri numarasıyla açılır; serisiz cihaz eklenemez"
+        )
+    toplam = 0
+    for g in gruplar:
+        if g.adet < 1:
+            raise ServisGirdiHatasi("Cihaz adedi en az 1 olmalı")
+        if not _bos(g.marka) or not _bos(g.model):
+            raise ServisGirdiHatasi("Toplu cihaz için marka ve model seçilmeli")
+        toplam += g.adet
+    return toplam
 
 
 @dataclass
@@ -361,6 +395,8 @@ class ServisIsiGirdisi:
     # Bağlı yeni işte önceki işten kopyalanan serilerin `seri_norm`'ları:
     # kaynak önceki işteki kayıttır, yeniden okutma istenmez.
     devralinan_seriler: frozenset[str] = frozenset()
+    # 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet).
+    cihaz_gruplari: list[CihazGrubu] = field(default_factory=list)
 
 
 def _bos(deger: str | None) -> str | None:
@@ -449,7 +485,8 @@ async def olustur(
 
     okumalar = seri_okutma.okuma_haritasi(girdi.seri_okumalari)
     seriler = seri_listesi([*girdi.seriler, *(o.seri_no for o in girdi.seri_okumalari)])
-    if girdi.okutma_denetimi:
+    serisiz = cihaz_gruplari_dogrula(girdi.tur, girdi.cihaz_gruplari)
+    if girdi.okutma_denetimi and (seriler or not serisiz):
         await seri_okutma.acilis_dogrula(
             db,
             girdi.tur,
@@ -462,7 +499,7 @@ async def olustur(
         raise ServisGirdiHatasi(f"'{TUR_ADLARI[girdi.tur]}' işinde seri numarası zorunlu")
     if kural.tek_seri and len(seriler) != 1:
         raise ServisGirdiHatasi(f"'{TUR_ADLARI[girdi.tur]}' işinde tam bir seri olur")
-    seri_sayisi_dogrula(girdi.tur, seriler)
+    seri_sayisi_dogrula(girdi.tur, seriler, serisiz)
     _bildirim_dogrula(
         girdi.reported_at, clock, geriye_sinir=user is not None and not girdi.gecis_kaydi
     )
@@ -514,6 +551,18 @@ async def olustur(
         )
         seri_okutma.satira_yaz(satir, okumalar.get(normalize_seri(seri)))
         db.add(satir)
+    for grup in girdi.cihaz_gruplari:
+        for _ in range(grup.adet):
+            db.add(
+                ServiceOrderSerial(
+                    service_order_id=so.id,
+                    seri_no=None,
+                    seri_norm=None,
+                    marka=_bos(grup.marka),
+                    model=_bos(grup.model),
+                    created_by=user.id if user is not None else None,
+                )
+            )
     await db.flush()
     await gecmis.olay_yaz(
         db,
@@ -530,6 +579,7 @@ async def olustur(
             "oncelik": so.oncelik,
             "talep_kanali": so.talep_kanali,
             "seri_sayisi": len(seriler),
+            "serisiz_cihaz": serisiz,
             "elle_seri": sum(1 for o in okumalar.values() if o.okuma_kaynagi == "ELLE"),
         },
     )
@@ -913,18 +963,21 @@ async def serileri_yaz(
     gerekce = _bos(gerekce)
     harita = seri_okutma.okuma_haritasi(okumalar)
     yeni_liste = seri_listesi([*seriler, *(o.seri_no for o in okumalar or ())])
-    mevcut = await aktif_seriler(db, so)
+    aktif = await aktif_seriler(db, so)
+    # Serisi girilmemiş cihaz satırları bu eşitlemenin dışında kalır (2026-12-03).
+    mevcut = [s for s in aktif if s.seri_norm is not None]
+    serisiz = len(aktif) - len(mevcut)
     mevcut_norm = {s.seri_norm: s for s in mevcut}
     yeni_norm = {normalize_seri(s): s for s in yeni_liste}
     cikan = [s for n, s in mevcut_norm.items() if n not in yeni_norm]
     eklenen = [s for n, s in yeni_norm.items() if n not in mevcut_norm]
     if not cikan and not eklenen:
-        return mevcut
+        return aktif
     if kural.tek_seri:
         raise IsEmriHatasi("Planlı bakım işinde seri değiştirilemez (1 cihaz = 1 iş)")
     if kural.seri_zorunlu and not yeni_liste:
         raise ServisGirdiHatasi(f"'{TUR_ADLARI[so.tur]}' işinde seri numarası zorunlu")
-    seri_sayisi_dogrula(so.tur, yeni_liste)
+    seri_sayisi_dogrula(so.tur, yeni_liste, serisiz)
     kapali = kapali_mi(so)
     if kapali:
         if not user.has("servis.kapat"):

@@ -697,7 +697,9 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
             postgresql_where=text("is_active"),
         ),
         CheckConstraint("is_active OR removed_at IS NOT NULL", name="ck_sos_pasif"),
-        CheckConstraint("length(trim(seri_no)) > 0", name="ck_sos_seri_bos"),
+        # 2026-12-03 (fcw000000001): seri NULL = cihaz satırı açık, seri bekleniyor.
+        CheckConstraint("seri_no IS NULL OR length(trim(seri_no)) > 0", name="ck_sos_seri_bos"),
+        CheckConstraint("(seri_no IS NULL) = (seri_norm IS NULL)", name="ck_sos_seri_birlikte"),
         *_okuma_kisitlari("", "sos"),
         CheckConstraint(_in("cihaz_durumu", CIHAZ_DURUMLARI, bos=True), name="ck_sos_cihaz_durumu"),
         Index("ix_sos_seri_norm", "seri_norm"),
@@ -707,8 +709,10 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
     service_order_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("service_orders.id", ondelete="RESTRICT"), index=True
     )
-    seri_no: Mapped[str] = mapped_column(String(200))
-    seri_norm: Mapped[str] = mapped_column(String(200))
+    # NULL: serisi henüz girilmemiş cihaz (toplu bakım açılışı, 2026-12-03);
+    # iş, seri girilmemiş cihaz varken tamamlanamaz/kapatılamaz.
+    seri_no: Mapped[str | None] = mapped_column(String(200))
+    seri_norm: Mapped[str | None] = mapped_column(String(200))
     # Yalnız MOBILITE/ARAC_TAKIP'te ve kütükte bulunursa dolu; devices'a YAZILMAZ.
     device_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("devices.id", ondelete="SET NULL")
@@ -1280,6 +1284,9 @@ class ServiceMailOutbox(Base, PkMixin, TimestampMixin):
 @event.listens_for(ServiceOrderSerial, "before_insert")
 @event.listens_for(ServiceOrderSerial, "before_update")
 def _seri_anahtari(_mapper, _connection, target: ServiceOrderSerial) -> None:
+    if target.seri_no is None:
+        target.seri_norm = None
+        return
     target.seri_no = target.seri_no.strip()
     target.seri_norm = _normalize.normalize_seri(target.seri_no)
 

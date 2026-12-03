@@ -36,6 +36,8 @@ export interface FormVerileri {
   olay_turleri: KodAd[];
   /** Cihaz kartındaki aksesuar kutucukları (atölyeyle aynı liste; 2026-11-25). */
   aksesuar_turleri?: KodAd[];
+  /** 2026-12-03: birim → izinli aksesuar türleri (Güvenlik'te telsiz aksesuarı yok). */
+  birim_aksesuarlari?: Record<string, string[]>;
   /** 2026-11-23: cihazlı işte açılış/kapanış seri okutması (ayar `servis_seri_okutma_zorunlu`). */
   seri_okutma?: { zorunlu: boolean; cihazli_turler: string[]; elle_gerekceleri: KodAd[] };
 }
@@ -43,8 +45,10 @@ export interface FormVerileri {
 /** İşteki bir serinin kaydı; `okuma_kaynagi` null = eski kayıt (kaynak bilinmiyor). */
 export interface IsSerisi {
   id: number;
-  seri_no: string;
-  seri_norm: string;
+  /** null: serisi henüz girilmemiş cihaz (toplu bakım, 2026-12-03). */
+  seri_no: string | null;
+  seri_norm: string | null;
+  seri_bekliyor?: boolean;
   okuma_kaynagi?: "OKUTMA" | "ELLE" | null;
   elle_gerekce?: string | null;
   elle_aciklama?: string | null;
@@ -348,6 +352,8 @@ export interface IsGirdisi {
   atamalar?: AtamaSatiri[];
   /** Cihaz başına bilgi (seriye göre eşlenir). */
   cihaz_bilgileri?: (CihazBilgisi & { seri_no: string })[];
+  /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
+  cihaz_gruplari?: { marka: string; model: string; adet: number }[];
 }
 
 /** Haberleşme saha işinin niteliği (sunucu `role_montaj.NITELIK_ADLARI` ile aynı). */
@@ -773,7 +779,7 @@ export const teknikServisApi = {
   gecmis: (id: number) => api.get<Olay[]>(`${isYolu(id)}/gecmis`),
   notEkle: (id: number, metin: string) => api.post<Olay>(`${isYolu(id)}/notlar`, { metin }),
   /** Cihazın notu/şikâyeti/durumu/onarım bilgisi (2026-11-24). */
-  cihazNotuKaydet: (id: number, seriId: number, g: CihazBilgisi) =>
+  cihazNotuKaydet: (id: number, seriId: number, g: CihazBilgisi & { seri_no?: string }) =>
     api.patch<IsSerisi>(`${isYolu(id)}/cihazlar/${seriId}`, g),
   ekip: (id: number) => api.get<EkipUyesi[]>(`${isYolu(id)}/ekip`),
   ata: (id: number, atamalar: AtamaSatiri[]) =>

@@ -180,6 +180,20 @@ class CihazNotuIn(CihazBilgisiAlanlari):
     seri_no: str = Field(min_length=1, max_length=200)
 
 
+class CihazDuzenleIn(CihazBilgisiAlanlari):
+    """Cihaz bilgisi düzenleme; `seri_no` verilirse seri girilir/düzeltilir (2026-12-03)."""
+
+    seri_no: str | None = Field(default=None, max_length=200)
+
+
+class CihazGrubuIn(BaseModel):
+    """Toplu açılış: aynı marka/modelden `adet` cihaz; seriler kapanışta girilir."""
+
+    marka: str = Field(min_length=1, max_length=60)
+    model: str = Field(min_length=1, max_length=80)
+    adet: int = Field(ge=1, le=200)
+
+
 class AtamaSatiriIn(BaseModel):
     user_id: int
     rol: Literal["SEF", "TEKNISYEN"] = "TEKNISYEN"
@@ -203,9 +217,11 @@ class IsAcIn(BaseModel):
     proje: str | None = Field(default=None, max_length=120)
     sistem: str | None = Field(default=None, max_length=120)
     aciklama: str | None = Field(default=None, max_length=4000)
-    seriler: list[str] = Field(default_factory=list, max_length=50)
+    seriler: list[str] = Field(default_factory=list, max_length=200)
     iliskili_is_id: int | None = None
     iliski_turu: str | None = Field(default=None, max_length=20)
+    # 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet).
+    cihaz_gruplari: list[CihazGrubuIn] = Field(default_factory=list, max_length=20)
     # Açık işte aynı seri varsa 409; kullanıcı uyarıyı görüp geçerse true.
     mukerrer_gec: bool = False
     # Geçiş/içe aktarma kaydı (rol testi B5; `servis.gecis_kaydi`): asıl
@@ -215,13 +231,13 @@ class IsAcIn(BaseModel):
     gecis_kaydi: bool = False
     gecis_gerekcesi: str | None = Field(default=None, max_length=500)
     # Serilerin nasıl girildiği (cihazlı işte ayar açıkken her seri için zorunlu).
-    seri_okumalari: list[SeriOkumaIn] = Field(default_factory=list, max_length=50)
+    seri_okumalari: list[SeriOkumaIn] = Field(default_factory=list, max_length=200)
     # Açılışta tayin (2026-11-24 sahip kararı): `servis.planla` olan kişi işi
     # açarken ekibi de verir; kurallar `PUT /isler/{id}/atama` ile AYNI
     # (`atama.ata`), tek işlemde — tayin reddedilirse iş de açılmaz.
     atamalar: list[AtamaSatiriIn] = Field(default_factory=list, max_length=30)
     # Cihaz başına bilgi (seriye göre eşlenir; seri `seriler`'de olmalı).
-    cihaz_bilgileri: list[CihazNotuIn] = Field(default_factory=list, max_length=50)
+    cihaz_bilgileri: list[CihazNotuIn] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def _okunanlari_kat(self) -> IsAcIn:
@@ -675,7 +691,7 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                 "customer_name_raw": s.customer_name_raw,
                 "lokasyon": lokasyonlar.get(s.address_id) if s.address_id else None,
                 "konu": s.konu,
-                "seriler": [x.seri_no for x in s.seriler if x.is_active],
+                "seriler": [x.seri_no for x in s.seriler if x.is_active and x.seri_no],
                 "talep_kanali": s.talep_kanali,
                 "reported_at": s.reported_at,
                 "created_at": s.created_at,
@@ -858,7 +874,44 @@ def _girdi(payload: IsAcIn) -> is_emirleri.ServisIsiGirdisi:
         nitelik_zorunlu=True,
         seri_okumalari=_okumalar(payload.seri_okumalari),
         okutma_denetimi=True,
+        cihaz_gruplari=[
+            is_emirleri.CihazGrubu(marka=g.marka, model=g.model, adet=g.adet)
+            for g in payload.cihaz_gruplari
+        ],
     )
+
+
+async def _bakimi_lidere_tayin(
+    db: Any, so: ServiceOrder, user: User, clock: Any
+) -> list[dict[str, Any]]:
+    """Bakım işi açan kişinin yöneticisine (takım lideri) tayin edilir (2026-12-03).
+
+    Açılış formunda ekip verilmediyse çalışır; `servis.planla` istemez (kural
+    sistemindir, kişi seçmez). Lider tayine uygun değilse (birim, saha rolü,
+    pasif) iş açılır, tayin bekler ve uyarı döner — açılış engellenmez.
+    """
+    lider = await db.get(User, user.yonetici_id)
+    if lider is None or not lider.is_active:
+        return [{"kod": "LIDER_TAYIN", "mesaj": "Takım lideriniz tanımlı değil; iş tayin bekliyor"}]
+    rol = "SEF" if lider.saha_rolu == "SEF" else "TEKNISYEN"
+    try:
+        async with db.begin_nested():
+            with atama.uyari_toplayici() as tayin_uyarilari:
+                await atama.ata(
+                    db,
+                    so,
+                    [atama.AtamaSatiri(lider.id, rol, rol == "TEKNISYEN")],
+                    user=user,
+                    clock=clock,
+                )
+    except _HATALAR as exc:
+        return [
+            {
+                "kod": "LIDER_TAYIN",
+                "mesaj": f"Takım liderine ({lider.full_name}) tayin edilemedi: {exc}",
+            }
+        ]
+    return [{"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari]
 
 
 GECIS_GEREKCE_ALT = 10
@@ -1084,6 +1137,8 @@ async def form_verileri(db: DbDep, user: SozlukOkuyucu) -> dict[str, Any]:
         "aksesuar_turleri": [
             {"kod": k, "ad": atolye_svc.AKSESUAR_ADLARI[k]} for k in AKSESUAR_TURLERI
         ],
+        # 2026-12-03: Güvenlik işinde telsiz aksesuarları yok (birim → izinli türler).
+        "birim_aksesuarlari": {b: list(t) for b, t in cihaz_notlari.BIRIM_AKSESUARLARI.items()},
         "iliski_turleri": [
             {"kod": k, "ad": is_emirleri.ILISKI_ADLARI[k]} for k in is_emirleri.EKRAN_ILISKI_TURLERI
         ],
@@ -1419,6 +1474,7 @@ async def olustur(
             cihaz_notlari.acilista_yaz(
                 list(await is_emirleri.aktif_seriler(db, so)),
                 [b.model_dump() for b in payload.cihaz_bilgileri],
+                so.birim,
             )
             await db.flush()
         if payload.atamalar:
@@ -1431,6 +1487,8 @@ async def olustur(
                     clock=clock,
                 )
             uyarilar.extend({"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari)
+        elif payload.tur == "PLANSIZ_BAKIM" and user.yonetici_id:
+            uyarilar.extend(await _bakimi_lidere_tayin(db, so, user, clock))
         if any(u["kod"] == "MUKERRER_GECILDI" for u in uyarilar):
             await gecmis.olay_yaz(
                 db,
@@ -2058,7 +2116,7 @@ async def bagli_yeni_is(
             status.HTTP_409_CONFLICT, "Müşterisi eşleşmemiş (göç) işe bağlı iş açılamaz"
         )
     varsayilan = is_emirleri.bagli_is_girdisi(
-        onceki, [s.seri_no for s in await is_emirleri.aktif_seriler(db, onceki)]
+        onceki, [s.seri_no for s in await is_emirleri.aktif_seriler(db, onceki) if s.seri_no]
     )
     degerler = payload.model_dump(exclude_unset=True, by_alias=False)
     degerler.pop("mukerrer_gec", None)
@@ -2711,13 +2769,15 @@ async def _ekip_cikti(db, so: ServiceOrder) -> list[dict[str, Any]]:
 async def cihaz_bilgisi_duzenle(
     so_id: int,
     seri_id: int,
-    payload: CihazBilgisiAlanlari,
+    payload: CihazDuzenleIn,
     db: DbDep,
     clock: ClockDep,
     user: Yazici,
 ) -> dict[str, Any]:
     """Cihazın notu, müşteri şikâyeti, durumu ve onarım bilgisi (2026-11-24).
-    Yalnız gönderilen alanlar yazılır; kapatılmış/iptal işte 409."""
+    Yalnız gönderilen alanlar yazılır; kapatılmış/iptal işte 409.
+    `seri_no` (2026-12-03): serisi girilmemiş cihaza seri girer ya da yanlış
+    seriyi düzeltir; satır ve bilgileri korunur."""
     so = await _kapsamli_is(db, so_id, user)
     satir = await db.get(ServiceOrderSerial, seri_id)
     if satir is None or satir.service_order_id != so.id or not satir.is_active:
@@ -2727,9 +2787,12 @@ async def cihaz_bilgisi_duzenle(
     if so.status in ("KAPATILDI", "IPTAL"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Kapalı işte cihaz bilgisi değişmez")
     try:
-        await cihaz_notlari.duzenle(
-            db, so, satir, payload.model_dump(exclude_unset=True), user=user, clock=clock
-        )
+        alanlar = payload.model_dump(exclude_unset=True)
+        if "seri_no" in alanlar:
+            await cihaz_notlari.seri_gir(
+                db, so, satir, alanlar.pop("seri_no"), user=user, clock=clock
+            )
+        await cihaz_notlari.duzenle(db, so, satir, alanlar, user=user, clock=clock)
     except _HATALAR as exc:
         await db.rollback()
         raise _hata(exc) from exc

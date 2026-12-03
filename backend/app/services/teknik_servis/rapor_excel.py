@@ -175,6 +175,7 @@ async def liste_satirlari(
                 .where(
                     ServiceOrderSerial.service_order_id.in_(parca),
                     ServiceOrderSerial.is_active.is_(True),
+                    ServiceOrderSerial.seri_no.is_not(None),
                 )
                 .order_by(ServiceOrderSerial.id)
             )
