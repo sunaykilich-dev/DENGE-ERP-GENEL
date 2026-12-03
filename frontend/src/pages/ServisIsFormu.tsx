@@ -890,7 +890,7 @@ export default function ServisIsFormu({
       {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} />}
       {!duzenleme && turDegeri === "PLANSIZ_BAKIM" && !(tayinYetkili && tayinKisileri?.length) && (
         <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
-          Bakım işi, tayin seçilmezse takım liderinize (Personel ekranındaki yöneticiniz) tayin edilir. Ay sonuna 10 gün kala
+          Bakım işi, tayin seçilmezse birimin Saha ve Operasyon Takım Liderine tayin edilir. Ay sonuna 10 gün kala
           &quot;Tarihi yaklaşan bakım&quot; uyarısı çıkar.
         </Typography.Paragraph>
       )}

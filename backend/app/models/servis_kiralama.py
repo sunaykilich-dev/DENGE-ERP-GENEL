@@ -269,9 +269,9 @@ class Rental(
     iptal_gerekcesi: Mapped[str | None] = mapped_column(String(500))
     kapanis_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str | None] = mapped_column(Text)
-    # Haberleşme kapanış onayı (2026-12-03, fcx000000001): onaya gönderende
-    # gönderenin yöneticisi (`users.yonetici_id`, takım lideri) atanır; onu
-    # teknik servis yöneticisi (`kiralama.kapanis_onay`) izler. Ret ikisini sıfırlar.
+    # Haberleşme kapanış onayı (2026-12-03, fcx000000001): önce birimin takım
+    # lideri ("Saha ve Operasyon Takım Lideri" rolü) onaylar ve buraya yazılır;
+    # onu teknik servis yöneticisi (`kiralama.kapanis_onay`) izler. Ret sıfırlar.
     kapanis_lider_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )

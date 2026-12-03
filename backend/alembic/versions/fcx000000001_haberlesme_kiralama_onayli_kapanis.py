@@ -2,9 +2,9 @@
 
 Kullanıcı isteği: Haberleşme kiralaması altı aşamayla yürüsün (Yeni kayıt →
 Hazırlanıyor → Teslim edildi → İade alındı → Kontrol edildi → Kapandı); her
-kapanış önce Haberleşme takım liderinin (onaya gönderenin yöneticisi,
-`users.yonetici_id` — yeni rol AÇILMAZ), sonra teknik servis yöneticisinin
-onayına gitsin.
+kapanış önce Haberleşme takım liderinin (mevcut "Saha ve Operasyon Takım
+Lideri" rolü; rol değiştirilmez), sonra teknik servis yöneticisinin onayına
+gitsin.
 
 YALNIZ EKLEME + kısıt genişletme:
 - `rentals.status`: KONTROL_EDILDI, ONAY_BEKLIYOR (`ck_rental_durum` yeniden).

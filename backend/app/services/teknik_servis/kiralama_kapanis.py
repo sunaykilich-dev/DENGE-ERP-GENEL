@@ -15,13 +15,14 @@ UYGUN'u HAZIR (yeniden kiralanabilir), EKSIK/ARIZALI'yı HAZIR_DEGIL yapar.
 kontrol edilmemiş toplu adet varsa geçilemez (409).
 
 **Kapanış onayı (her kapanış onaylı):** "İşi tamamla" kaydı ONAY_BEKLIYOR
-yapar ve gönderenin yöneticisini (`users.yonetici_id`, Haberleşme takım
-lideri) onaycı olarak atar — yeni rol açılmaz. Yönetici tanımlı değilse
-gönderilemez (409). Sıra: önce takım lideri, sonra teknik servis yöneticisi
-(`kiralama.kapanis_onay`); ikinci onay kaydı kapatır. Takım liderinin kendisi
-de `kiralama.kapanis_onay` taşıyorsa (ör. lider = TS yöneticisi) tek onayı
-kapatır; aynı kişiden iki ayrı onay beklenmez. Ret gerekçe ister, kaydı
-Kontrol edildi'ye döndürür ve onayları sıfırlar. Her adım geçmişe olay yazar.
+yapar. Sıra: önce kiralamanın biriminin takım lideri — mevcut "Saha ve
+Operasyon Takım Lideri" rolü (`takim_lideri`; rol izinleri değiştirilmez) —
+sonra teknik servis yöneticisi (`kiralama.kapanis_onay`); ikinci onay kaydı
+kapatır. Birimde takım lideri yoksa gönderilemez (409). Onaylayan lider
+`kapanis_lider_id`'ye yazılır; yönetici onayı aynı kişiden olamaz. Liderin
+kendisi `kiralama.kapanis_onay` taşıyorsa tek onayı kapatır. Ret gerekçe
+ister, kaydı Kontrol edildi'ye döndürür, lider onayını sıfırlar. Her adım
+geçmişe olay yazar.
 """
 
 from __future__ import annotations
@@ -42,6 +43,12 @@ from app.services.teknik_servis.kiralama_tahsis import (
     olay_yaz,
 )
 from app.services.teknik_servis.kiralik_envanter import KiralamaHatasi, girdi
+from app.services.teknik_servis.takim_lideri import (
+    LIDER_ROL_ADI,
+    LIDER_ROLU,
+    takim_lideri_mi,
+    takim_liderleri,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -193,20 +200,18 @@ async def kontrol_tamamla(
 async def onaya_gonder(
     db: AsyncSession, kiralama: Rental, *, user: User, clock: Clock, ip: str | None = None
 ) -> Rental:
-    """İşi tamamla: Kontrol edildi → Onay bekliyor; onaycı = gönderenin yöneticisi."""
+    """İşi tamamla: Kontrol edildi → Onay bekliyor; ilk onay birimin takım liderinde."""
     _haberlesme(kiralama)
     gecis_dogrula(kiralama.status, "ONAY_BEKLIYOR")
     tahsis_listesi = await tahsis_svc.tahsisler(db, kiralama.id)
     disarida = sum(tahsis_svc.disarida(t) for t in tahsis_listesi if t.durum == "AKTIF")
     if disarida > 0:
         raise KiralamaHatasi(f"Müşteride {disarida} adet cihaz var; iş tamamlanamaz")
-    lider = await db.get(User, user.yonetici_id) if user.yonetici_id else None
-    if lider is None or not lider.is_active:
+    if not await takim_liderleri(db, kiralama.birim):
         raise KiralamaHatasi(
-            "Onaya gönderilemedi: yöneticiniz (takım lideri) tanımlı değil ya da pasif. "
-            "Personel ekranında yöneticinizi seçtirin."
+            f"Onaya gönderilemedi: bu birimde '{LIDER_ROL_ADI}' rolünde aktif kullanıcı yok"
         )
-    kiralama.kapanis_lider_id = lider.id
+    kiralama.kapanis_lider_id = None
     kiralama.kapanis_lider_onay_at = None
     onceki = durum_ata(kiralama, "ONAY_BEKLIYOR", user)
     await db.flush()
@@ -218,14 +223,13 @@ async def onaya_gonder(
         clock=clock,
         onceki_durum=onceki,
         yeni_durum="ONAY_BEKLIYOR",
-        yeni={"lider_id": lider.id},
     )
     await audit.log(
         db,
         ENTITY,
         "kiralama.onaya_gonder",
         entity_id=kiralama.id,
-        new_value={"status": "ONAY_BEKLIYOR", "lider_id": lider.id},
+        new_value={"status": "ONAY_BEKLIYOR"},
         user_id=user.id,
         ip=ip,
     )
@@ -276,12 +280,11 @@ async def onayla(
     """Sıradaki onayı verir: önce takım lideri, sonra TS yöneticisi (kapatır)."""
     _onay_bekliyor(kiralama)
     if kiralama.kapanis_lider_onay_at is None:
-        if user.id != kiralama.kapanis_lider_id:
-            lider = (
-                await db.get(User, kiralama.kapanis_lider_id) if kiralama.kapanis_lider_id else None
+        if not takim_lideri_mi(user, kiralama.birim):
+            raise KiralamaHatasi(
+                f"Bu kayıt önce takım lideri ({LIDER_ROL_ADI}) onayını bekliyor", "YASAK"
             )
-            ad = lider.full_name if lider else "atanan takım lideri"
-            raise KiralamaHatasi(f"Bu kayıt önce takım lideri onayını bekliyor ({ad})", "YASAK")
+        kiralama.kapanis_lider_id = user.id
         kiralama.kapanis_lider_onay_at = clock.now()
         kiralama.updated_by = user.id
         await db.flush()
@@ -313,6 +316,8 @@ async def onayla(
         raise KiralamaHatasi(
             "Takım lideri onayladı; kapanışı teknik servis yöneticisi onaylar", "YASAK"
         )
+    if user.id == kiralama.kapanis_lider_id:
+        raise KiralamaHatasi("Takım lideri onayını veren kişi ikinci onayı veremez", "YASAK")
     await _kapat(db, kiralama, user=user, clock=clock, ip=ip)
     return kiralama
 
@@ -332,7 +337,7 @@ async def reddet(
     if not gerekce:
         raise girdi("Ret gerekçesi zorunlu")
     lider_sirasi = kiralama.kapanis_lider_onay_at is None
-    yetkili = user.id == kiralama.kapanis_lider_id if lider_sirasi else user.has(KAPANIS_ONAY_IZNI)
+    yetkili = takim_lideri_mi(user, kiralama.birim) if lider_sirasi else user.has(KAPANIS_ONAY_IZNI)
     if not yetkili:
         raise KiralamaHatasi("Bu kaydı yalnız sıradaki onaycı reddedebilir", "YASAK")
     onceki = durum_ata(kiralama, "KONTROL_EDILDI", user)
@@ -364,11 +369,17 @@ async def reddet(
 
 def bekleyen_onay_kosulu(stmt: Select, user: User) -> Select:
     """Kullanıcının onayını bekleyen kiralamalar (lider sırası ya da yönetici sırası)."""
-    lider = (Rental.kapanis_lider_onay_at.is_(None)) & (Rental.kapanis_lider_id == user.id)
+    from sqlalchemy import false
+
+    lider = (
+        Rental.kapanis_lider_onay_at.is_(None) & Rental.birim.in_(user.birim_kodlari)
+        if user.role is not None and user.role.code == LIDER_ROLU
+        else false()
+    )
     if user.has(KAPANIS_ONAY_IZNI):
-        return stmt.where(
-            Rental.status == "ONAY_BEKLIYOR",
-            lider | Rental.kapanis_lider_onay_at.is_not(None),
+        lider = lider | (
+            Rental.kapanis_lider_onay_at.is_not(None)
+            & (Rental.kapanis_lider_id.is_distinct_from(user.id))
         )
     return stmt.where(Rental.status == "ONAY_BEKLIYOR", lider)
 

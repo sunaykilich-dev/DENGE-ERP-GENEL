@@ -22,7 +22,7 @@ from kiralama_ortak import (
 )
 from sqlalchemy import func, select
 
-from app.models import StockMovement, User, Warehouse
+from app.models import StockMovement, Warehouse
 
 pytestmark = pytest.mark.integration
 
@@ -31,13 +31,13 @@ HAB = ["HABERLESME"]
 
 @pytest.fixture
 async def kisiler(client, birimli_kullanici_ac, db):
-    """Operatör (yaz/aşama), takım lideri (şef), TS yöneticisi; operatörün yöneticisi lider."""
+    """Operatör (yaz/aşama), TS yöneticisi; takım lideri testte açılır
+    ("Saha ve Operasyon Takım Lideri" rolü, 2026-12-03 sahip kararı)."""
     await birimli_kullanici_ac("hab_depo", "SERVIS_YONETICI", HAB)
-    lider = await birimli_kullanici_ac("hab_lider", "SERVIS_SEF", HAB)
     op = await birimli_kullanici_ac("hab_op", "SERVIS_OPERASYON", HAB)
     await birimli_kullanici_ac("hab_mudur", "SERVIS_YONETICI", HAB)
-    istemciler = {ad: await istemci(ad) for ad in ("hab_depo", "hab_lider", "hab_op", "hab_mudur")}
-    yield {"lider": lider, "op": op, **istemciler}
+    istemciler = {ad: await istemci(ad) for ad in ("hab_depo", "hab_op", "hab_mudur")}
+    yield {"op": op, "ac": birimli_kullanici_ac, **istemciler}
     for i in istemciler.values():
         await i.aclose()
 
@@ -110,12 +110,7 @@ async def _kontrol_et(ist, h) -> dict:
 
 
 async def test_alti_asama_ve_iki_onayli_kapanis(kisiler, db) -> None:
-    depo_ist, op, lider, mudur = (
-        kisiler["hab_depo"],
-        kisiler["hab_op"],
-        kisiler["hab_lider"],
-        kisiler["hab_mudur"],
-    )
+    depo_ist, op, mudur = kisiler["hab_depo"], kisiler["hab_op"], kisiler["hab_mudur"]
     h = await _iade_alinmis(db, depo_ist, "HK")
     k = h["k"]
     yol = f"{URL}/{k['id']}"
@@ -131,21 +126,23 @@ async def test_alti_asama_ve_iki_onayli_kapanis(kisiler, db) -> None:
     assert await cihaz_durumlari(db, h["seri"]) == {"HAZIR": 2}  # yeniden kiralanabilir
     assert (await depo_ist.get(f"{yol}/kontrol-bekleyen")).json() == []
 
-    # Yöneticisi tanımsız operatör onaya gönderemez.
+    # Birimde takım lideri rolünde kimse yokken onaya gönderilemez.
     r = await op.post(f"{yol}/onaya-gonder")
-    assert r.status_code == 409 and "yönetici" in r.json()["detail"]
-    kisi = await db.get(User, kisiler["op"].id)
-    kisi.yonetici_id = kisiler["lider"].id
-    await db.commit()
+    assert r.status_code == 409 and "Takım Lideri" in r.json()["detail"]
+    lider_kayit = await kisiler["ac"]("hab_lider", "SAHA_OPERASYON_LIDERI", HAB)
+    await kisiler["ac"]("guv_lider", "SAHA_OPERASYON_LIDERI", ["GUVENLIK"])
+    lider = await istemci("hab_lider")
+    baska_lider = await istemci("guv_lider")
 
     r = await op.post(f"{yol}/onaya-gonder")
     assert r.status_code == 200, r.text
     k = r.json()
-    assert k["status"] == "ONAY_BEKLIYOR"
-    assert k["kapanis_lider_id"] == kisiler["lider"].id and k["onay_sirasi"] == "LIDER"
+    assert k["status"] == "ONAY_BEKLIYOR" and k["onay_sirasi"] == "LIDER"
+    assert k["kapanis_lider_id"] is None
 
-    # Sıra liderde: yönetici önce onaylayamaz; liste "onayım" lidere düşer.
+    # Sıra liderde: yönetici ve başka birimin lideri onaylayamaz; "onayım" lidere düşer.
     assert (await mudur.post(f"{yol}/kapanis-onay")).status_code == 403
+    assert (await baska_lider.post(f"{yol}/kapanis-onay")).status_code in (403, 404)
     assert [x["id"] for x in (await lider.get(URL, params={"onayim": 1})).json()] == [k["id"]]
     assert (await mudur.get(URL, params={"onayim": 1})).json() == []
     assert (await lider.get(yol)).json()["onaylayabilir"] is True
@@ -162,7 +159,7 @@ async def test_alti_asama_ve_iki_onayli_kapanis(kisiler, db) -> None:
     assert r.status_code == 200, r.text
     k = r.json()
     assert k["status"] == "ONAY_BEKLIYOR" and k["onay_sirasi"] == "YONETICI"
-    assert k["kapanis_lider_onay_at"] is not None
+    assert k["kapanis_lider_onay_at"] is not None and k["kapanis_lider_id"] == lider_kayit.id
     assert (await lider.post(f"{yol}/kapanis-onay")).status_code == 403
     assert (await op.post(f"{yol}/kapanis-onay")).status_code == 403
     assert [x["id"] for x in (await mudur.get(URL, params={"onayim": 1})).json()] == [k["id"]]
@@ -180,18 +177,22 @@ async def test_alti_asama_ve_iki_onayli_kapanis(kisiler, db) -> None:
     ]:
         assert beklenen in olaylar
     assert [t for t, _ in olaylar].count("ONAY_ISTEK") == 2
+    await lider.aclose()
+    await baska_lider.aclose()
 
 
-async def test_lider_ayni_zamanda_yonetici_ise_tek_onay_kapatir(kisiler, db) -> None:
+async def test_birimin_herhangi_bir_takim_lideri_onaylar(kisiler, db) -> None:
     depo_ist, op, mudur = kisiler["hab_depo"], kisiler["hab_op"], kisiler["hab_mudur"]
+    await kisiler["ac"]("hab_lider1", "SAHA_OPERASYON_LIDERI", HAB)
+    await kisiler["ac"]("hab_lider2", "SAHA_OPERASYON_LIDERI", HAB)
     h = await _iade_alinmis(db, depo_ist, "HT")
     await _kontrol_et(depo_ist, h)
-    mudur_kayit = await db.scalar(select(User).where(User.username == "hab_mudur"))
-    kisi = await db.get(User, kisiler["op"].id)
-    kisi.yonetici_id = mudur_kayit.id
-    await db.commit()
     yol = f"{URL}/{h['k']['id']}"
     assert (await op.post(f"{yol}/onaya-gonder")).status_code == 200
+    ikinci = await istemci("hab_lider2")
+    assert (await ikinci.get(yol)).json()["onaylayabilir"] is True
+    assert (await ikinci.post(f"{yol}/kapanis-onay")).status_code == 200
+    await ikinci.aclose()
     r = await mudur.post(f"{yol}/kapanis-onay")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "KAPANDI"

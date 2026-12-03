@@ -43,11 +43,11 @@ def _bakim(hesap_id: int, **kw) -> dict:
 
 @pytest.fixture
 async def kisiler(birimli_kullanici_ac, db):
-    lider = await birimli_kullanici_ac("blider", "SERVIS_SEF", ["GUVENLIK"], saha_rolu="SEF")
+    """Birimin takım lideri = "Saha ve Operasyon Takım Lideri" rolü (2026-12-03)."""
+    lider = await birimli_kullanici_ac(
+        "blider", "SAHA_OPERASYON_LIDERI", ["GUVENLIK"], saha_rolu="SEF"
+    )
     op = await birimli_kullanici_ac("bop", "SERVIS_OPERASYON", ["GUVENLIK"])
-    kayit = await db.get(User, op.id)
-    kayit.yonetici_id = lider.id
-    await db.commit()
     return {"lider": lider, "op": op}
 
 
@@ -62,7 +62,7 @@ async def test_toplu_serisiz_cihaz_seri_girisi_ve_kapanis(client, db, kisiler, l
     assert sum(1 for s in so["seriler"] if s["marka"] == "POWERGUARD") == 20
     assert sum(1 for s in so["seriler"] if s["model"] == "HI-PE") == 30
 
-    # Bakım, açanın takım liderine tayin edildi.
+    # Bakım, birimin takım liderine tayin edildi.
     ekip = (await client.get(f"{IS}/{so['id']}/ekip")).json()
     assert [e["user_id"] for e in ekip] == [kisiler["lider"].id]
 
@@ -123,7 +123,7 @@ async def test_seri_zorunlu_turde_grup_ve_lidersiz_acilis(
         IS, json=_bakim(lok.account_id, cihaz_gruplari=[{"marka": "A", "model": "B", "adet": 0}])
     )
     assert r.status_code == 422
-    # Yöneticisi olmayan açar: iş açılır, tayin bekler.
+    # Birimde takım lideri yok: iş açılır, tayin bekler.
     r = await client.post(
         IS, json=_bakim(lok.account_id, cihaz_gruplari=[{"marka": "A", "model": "B", "adet": 2}])
     )

@@ -819,9 +819,9 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
     if k.status == "ONAY_BEKLIYOR":
         onay_sirasi = "LIDER" if k.kapanis_lider_onay_at is None else "YONETICI"
         onaylayabilir = (
-            user.id == k.kapanis_lider_id
+            kapanis_svc.takim_lideri_mi(user, k.birim)
             if onay_sirasi == "LIDER"
-            else user.has(kapanis_svc.KAPANIS_ONAY_IZNI)
+            else user.has(kapanis_svc.KAPANIS_ONAY_IZNI) and user.id != k.kapanis_lider_id
         )
     kontrol_bekleyen = 0
     if k.status == "DEPOYA_ALINDI" and kapanis_svc.onayli_kapanis_mi(k):

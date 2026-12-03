@@ -887,15 +887,26 @@ def _girdi(payload: IsAcIn) -> is_emirleri.ServisIsiGirdisi:
 async def _bakimi_lidere_tayin(
     db: Any, so: ServiceOrder, user: User, clock: Any
 ) -> list[dict[str, Any]]:
-    """Bakım işi açan kişinin yöneticisine (takım lideri) tayin edilir (2026-12-03).
+    """Bakım işi birimin takım liderine tayin edilir (2026-12-03).
 
-    Açılış formunda ekip verilmediyse çalışır; `servis.planla` istemez (kural
-    sistemindir, kişi seçmez). Lider tayine uygun değilse (birim, saha rolü,
-    pasif) iş açılır, tayin bekler ve uyarı döner — açılış engellenmez.
+    Takım lideri = "Saha ve Operasyon Takım Lideri" rolü + işin birimi
+    (`takim_lideri`). Birden çok lider varsa açanın yöneticisi olan, yoksa
+    tayin bekler. Açılış formunda ekip verilmediyse çalışır; `servis.planla`
+    istemez (kişiyi kural seçer). Tayin olmazsa iş yine açılır, uyarı döner.
     """
-    lider = await db.get(User, user.yonetici_id)
-    if lider is None or not lider.is_active:
-        return [{"kod": "LIDER_TAYIN", "mesaj": "Takım lideriniz tanımlı değil; iş tayin bekliyor"}]
+    from app.services.teknik_servis.takim_lideri import LIDER_ROL_ADI, takim_liderleri
+
+    liderler = await takim_liderleri(db, so.birim)
+    lider = next((x for x in liderler if x.id == user.yonetici_id), None)
+    if lider is None and len(liderler) == 1:
+        lider = liderler[0]
+    if lider is None:
+        mesaj = (
+            f"Bu birimde '{LIDER_ROL_ADI}' rolünde kullanıcı yok; iş tayin bekliyor"
+            if not liderler
+            else "Birimde birden çok takım lideri var; iş tayin bekliyor"
+        )
+        return [{"kod": "LIDER_TAYIN", "mesaj": mesaj}]
     rol = "SEF" if lider.saha_rolu == "SEF" else "TEKNISYEN"
     try:
         async with db.begin_nested():
@@ -1494,7 +1505,7 @@ async def olustur(
                     clock=clock,
                 )
             uyarilar.extend({"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari)
-        elif payload.tur == "PLANSIZ_BAKIM" and user.yonetici_id:
+        elif payload.tur == "PLANSIZ_BAKIM":
             uyarilar.extend(await _bakimi_lidere_tayin(db, so, user, clock))
         if any(u["kod"] == "MUKERRER_GECILDI" for u in uyarilar):
             await gecmis.olay_yaz(

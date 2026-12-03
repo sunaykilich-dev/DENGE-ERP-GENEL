@@ -920,7 +920,7 @@ function KiralamaCekmecesi({
           onClick={() =>
             modal.confirm({
               title: "İş tamamlansın mı?",
-              content: "Kayıt önce takım liderinizin, sonra teknik servis yöneticisinin onayına gider.",
+              content: "Kayıt önce birimin Saha ve Operasyon Takım Liderinin, sonra teknik servis yöneticisinin onayına gider.",
               okText: "Onaya gönder",
               cancelText: "Vazgeç",
               onOk: () => basit.mutateAsync(() => kiralamaApi.onayaGonder(k.id)),
@@ -988,7 +988,7 @@ function KiralamaCekmecesi({
               showIcon
               message={
                 k.onay_sirasi === "LIDER"
-                  ? `Takım lideri onayı bekleniyor: ${k.kapanis_lider_adi ?? "—"}`
+                  ? "Saha ve Operasyon Takım Lideri onayı bekleniyor"
                   : `Takım lideri onayladı (${k.kapanis_lider_adi ?? "—"}, ${zaman(k.kapanis_lider_onay_at)}); teknik servis yöneticisi onayı bekleniyor`
               }
             />
