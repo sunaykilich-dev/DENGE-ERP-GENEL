@@ -508,6 +508,8 @@ class ServiceOrder(
     # 2026-12-03 (fcz000000001): Teknik Servis / Servis Bakım Formu sıra no
     # (6 hane, `servis_form_no_seq`); açılışta verilir, fişe basılır.
     form_no: Mapped[str | None] = mapped_column(String(10))
+    # Güvenlik Teknik Servis Formu alanları (`guvenlik_formlari`; fcz000000001).
+    teknik_servis_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     birim: Mapped[str] = mapped_column(String(20))
     tur: Mapped[str] = mapped_column(String(20))
     kategori: Mapped[str] = mapped_column(String(20))

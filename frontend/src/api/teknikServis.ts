@@ -44,6 +44,8 @@ export interface FormVerileri {
   aksesuar_turleri?: KodAd[];
   /** 2026-12-03: Güvenlik Servis Bakım Formu şablonları. */
   bakim_formu?: BakimFormuSozlugu;
+  /** 2026-12-03: Güvenlik Teknik Servis Formu kutuları. */
+  teknik_servis_formu?: { servis_turleri: KodAd[]; sonuclar: KodAd[] };
   /** 2026-12-03: birim → izinli aksesuar türleri (Güvenlik'te telsiz aksesuarı yok). */
   birim_aksesuarlari?: Record<string, string[]>;
   /** 2026-11-23: cihazlı işte açılış/kapanış seri okutması (ayar `servis_seri_okutma_zorunlu`). */
@@ -76,6 +78,15 @@ export interface IsSerisi {
   /** 2026-11-30: listeden ya da "Diğer" ile elle yazılan marka/model. */
   marka?: string | null;
   model?: string | null;
+}
+
+export interface TeknikServisFormu {
+  servis_turleri: string[];
+  baslangic_saati?: string | null;
+  bitis_saati?: string | null;
+  yapilan_islem?: string | null;
+  sonuc?: string | null;
+  not?: string | null;
 }
 
 export interface BakimFormuKaydi {
@@ -228,6 +239,8 @@ export interface Gecis {
 
 export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
   address_id: number | null;
+  /** 2026-12-03: Güvenlik Teknik Servis / Servis Bakım Formu sıra no. */
+  form_no?: string | null;
   customer_id: number | null;
   contact_id: number | null;
   irtibat: { id: number; full_name: string; unvan: string | null; telefon: string | null } | null;
@@ -830,6 +843,12 @@ export const teknikServisApi = {
   ziyaretOnayi: (is_idler: number[], g: OnayGirdisi) =>
     api.post<Onay[]>(`${TS}/isler/ziyaret-onayi`, { ...g, is_idler }),
   servisFormuYolu: (id: number) => `${isYolu(id)}/servis-formu.pdf`,
+  /** Güvenlik: Teknik Servis Formu / Servis Bakım Formu (kâğıt düzeni, 2026-12-03). */
+  guvenlikFormuYolu: (id: number) => `${isYolu(id)}/guvenlik-formu.pdf`,
+  teknikServisFormu: (id: number) =>
+    api.get<TeknikServisFormu & { form_no: string | null; kayitli: boolean }>(`${isYolu(id)}/teknik-servis-formu`),
+  teknikServisFormuKaydet: (id: number, g: TeknikServisFormu) =>
+    api.put<TeknikServisFormu>(`${isYolu(id)}/teknik-servis-formu`, g),
   /** Bakım fişi (PB / plansız bakım) ve onarım fişi (arıza / atölye) — S6. */
   bakimFisiYolu: (id: number, fiyatli = false) =>
     `${isYolu(id)}/bakim-fisi.pdf${fiyatli ? "?fiyatli=true" : ""}`,

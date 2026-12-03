@@ -78,6 +78,7 @@ from app.services.teknik_servis import (
     cihaz_bilgisi,
     cihaz_notlari,
     gecmis,
+    guvenlik_formlari,
     is_emirleri,
     kapsam,
     role_montaj,
@@ -1182,6 +1183,8 @@ async def form_verileri(db: DbDep, user: SozlukOkuyucu) -> dict[str, Any]:
         # Cihaz başına aksesuar kutucukları (atölye kabulüyle aynı liste).
         # 2026-12-03: Güvenlik Servis Bakım Formu şablonları (cihaz başına).
         "bakim_formu": servis_bakim_formu.sozluk(),
+        # 2026-12-03: Güvenlik Teknik Servis Formu kutuları.
+        "teknik_servis_formu": guvenlik_formlari.sozluk(),
         "aksesuar_turleri": [
             {"kod": k, "ad": atolye_svc.AKSESUAR_ADLARI[k]} for k in AKSESUAR_TURLERI
         ],
@@ -3019,6 +3022,64 @@ async def _servis_fisi(so_id: int, tur: str, db, clock, user: User, fiyatli: boo
         content=icerik,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{so.so_no}-{tur}-fisi.pdf"'},
+    )
+
+
+# --- Güvenlik formları (2026-12-03): Teknik Servis Formu / Servis Bakım Formu ---------
+
+
+class TeknikServisFormuIn(BaseModel):
+    servis_turleri: list[str] = Field(default_factory=list, max_length=11)
+    baslangic_saati: str | None = Field(default=None, max_length=5)
+    bitis_saati: str | None = Field(default=None, max_length=5)
+    yapilan_islem: str | None = Field(default=None, max_length=4000)
+    sonuc: str | None = Field(default=None, max_length=20)
+    not_: str | None = Field(default=None, max_length=2000, alias="not")
+
+    model_config = {"populate_by_name": True}
+
+
+@router.get("/isler/{so_id}/teknik-servis-formu", response_model=None)
+async def teknik_servis_formu(so_id: int, db: DbDep, user: Okuyucu) -> dict[str, Any]:
+    """Güvenlik işinin Teknik Servis Formu alanları (boşlar işten önerilir)."""
+    so = await _kapsamli_is(db, so_id, user)
+    return await guvenlik_formlari.teknik_form(db, so)
+
+
+@router.put("/isler/{so_id}/teknik-servis-formu", response_model=None)
+async def teknik_servis_formu_kaydet(
+    so_id: int, payload: TeknikServisFormuIn, db: DbDep, clock: ClockDep, user: SahaYazici
+) -> dict[str, Any]:
+    """Teknik Servis Formu alanlarını yazar (Güvenlik; kapatılmış işte 409)."""
+    so = await _kapsamli_is(db, so_id, user)
+    try:
+        sonuc = await guvenlik_formlari.teknik_form_kaydet(
+            db, so, payload.model_dump(by_alias=True), user=user, clock=clock
+        )
+    except _HATALAR as exc:
+        await db.rollback()
+        raise _hata(exc) from exc
+    await db.commit()
+    return sonuc
+
+
+@router.get("/isler/{so_id}/guvenlik-formu.pdf")
+async def guvenlik_formu(so_id: int, db: DbDep, clock: ClockDep, user: Okuyucu) -> Response:
+    """Güvenlik işinin kâğıt düzenindeki formu: Bakım işinde Servis Bakım Formu,
+    diğer işlerde Teknik Servis Formu (sıra no `form_no`). FİYATSIZ."""
+    so = await _kapsamli_is(db, so_id, user)
+    tur = "bakim" if guvenlik_formlari.bakim_mi(so) else "teknik"
+    try:
+        icerik = await guvenlik_formlari.pdf(db, so, tur, clock)
+    except PdfUretilemedi as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
+    ad = "servis-bakim-formu" if tur == "bakim" else "teknik-servis-formu"
+    return Response(
+        content=icerik,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{so.form_no or so.so_no}-{ad}.pdf"'},
     )
 
 
