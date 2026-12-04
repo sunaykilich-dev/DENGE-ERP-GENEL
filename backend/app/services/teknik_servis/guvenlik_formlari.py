@@ -201,12 +201,16 @@ async def teknik_baglam(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dic
     ortak = await _ortak(db, so, clock)
     form = await teknik_form(db, so)
     seriler = await is_emirleri.aktif_seriler(db, so)
+    # 2026-12-04 sahip kararı: formda işaret kutusu yok; servis türü ve sonuç
+    # işten yazı olarak basılır (kayıtlı form değeri varsa o, yoksa işin türü).
+    turler = [SERVIS_TURLERI[t] for t in form["servis_turleri"] if t in SERVIS_TURLERI]
     return {
         **ortak,
         "baslik": "TEKNİK SERVİS FORMU",
         "form": form,
-        "servis_turleri": [(k, a, k in form["servis_turleri"]) for k, a in SERVIS_TURLERI.items()],
-        "sonuclar": [(k, a, k == form["sonuc"]) for k, a in SONUCLAR.items()],
+        "servis_turu": ", ".join(turler) or is_emirleri.TUR_ADLARI.get(so.tur, so.tur),
+        "sonuc": SONUCLAR.get(form["sonuc"] or "", None)
+        or is_emirleri.DURUM_ADLARI.get(so.status, so.status),
         "urunler": [
             {
                 "marka_model": " ".join(x for x in (s.marka, s.model) if x) or "—",

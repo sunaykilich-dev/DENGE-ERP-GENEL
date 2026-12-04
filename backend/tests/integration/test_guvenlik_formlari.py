@@ -32,6 +32,7 @@ async def _pdf_ve_html(client, db, so_id: int, beklenen_ad: str, *metinler: str)
         html = html_uret("teknik_servis_formu.html", **await gf.teknik_baglam(db, so, RealClock()))
     for m in metinler:
         assert m in html, m
+    assert "İŞ AKIŞI" in html and "Açılış" in html  # 2026-12-04 iş akışı
     assert "KİRALAMA" not in html and "NAKLİYE" not in html  # 2026-12-04
     assert "SIRA NO" not in html  # numara = iş emri no
 

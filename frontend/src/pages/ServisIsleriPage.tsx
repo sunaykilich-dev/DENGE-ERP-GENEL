@@ -849,7 +849,6 @@ export function IsDetayCekmecesi({
             <GuvenlikFormuDugmeleri
               isId={d.id}
               tur={d.tur}
-              duzenlenebilir={(yetkili("servis.yaz") || yetkili("servis.saha_yaz")) && d.status !== "KAPATILDI"}
               etiket={ekran.sm}
             />
           )}

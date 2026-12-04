@@ -1,0 +1,22 @@
+{# İş akışı (2026-12-04): açılış, tayin, durum değişiklikleri, kim ve adım süresi. #}
+{% if s.akis %}
+<div class="bolum">İŞ AKIŞI</div>
+<table class="akis" style="width:100%; border-collapse:collapse; font-size:8pt">
+  <thead><tr>
+    <th style="border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left; width:26mm">TARİH / SAAT</th>
+    <th style="border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left; width:32mm">KİŞİ</th>
+    <th style="border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left">ADIM</th>
+    <th style="border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left; width:20mm">AÇILIŞTAN</th>
+    <th style="border:0.2mm solid #999; padding:0.8mm 1.5mm; text-align:left; width:20mm">SONRAKİ ADIMA</th>
+  </tr></thead>
+  <tbody>
+  {% for a in s.akis %}<tr>
+    <td style="border:0.2mm solid #999; padding:0.8mm 1.5mm">{{ a.zaman }}</td>
+    <td style="border:0.2mm solid #999; padding:0.8mm 1.5mm">{{ a.kisi }}</td>
+    <td style="border:0.2mm solid #999; padding:0.8mm 1.5mm"><strong>{{ a.adim }}</strong>{% if a.ozet and a.ozet != a.adim %} — {{ a.ozet }}{% endif %}</td>
+    <td style="border:0.2mm solid #999; padding:0.8mm 1.5mm">{{ a.acilistan or "—" }}</td>
+    <td style="border:0.2mm solid #999; padding:0.8mm 1.5mm">{{ a.sure or "—" }}</td>
+  </tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}

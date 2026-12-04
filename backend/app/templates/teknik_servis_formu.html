@@ -1,8 +1,8 @@
 {#
   Güvenlik Sistemleri — TEKNİK SERVİS FORMU (Denge PR.07-FR.08; 2026-12-03).
   Kâğıt formun düzeni: başlık + sıra no, firma bilgileri, bildirilen arıza,
-  servis türü kutuları, ürün bilgileri, kullanılan yedek parçalar, yapılan
-  işlem, sonuç kutuları, not, iki taraf yetkilisi ve imza, alt not.
+  servis türü (yazı), ürün bilgileri, kullanılan yedek parçalar, yapılan
+  işlem, sonuç (yazı; işaret kutusu yok, 2026-12-04), not, iki taraf yetkilisi ve imza, alt not.
   Bağlam: `services/teknik_servis/guvenlik_formlari.teknik_baglam`. FİYATSIZ.
 #}
 <!doctype html>
@@ -12,9 +12,6 @@
 <title>{{ baslik }} {{ form_no }}</title>
 <style>
 {% include "_belge_fontlari.html" %}
-  .kutular { display: flex; flex-wrap: wrap; gap: 1.5mm 5mm; margin: 1mm 0 2mm; }
-  .kutu { white-space: nowrap; }
-  .kutu .k { display: inline-block; width: 3.2mm; height: 3.2mm; border: 0.3mm solid #333; margin-right: 1.2mm; text-align: center; line-height: 3.2mm; font-size: 8pt; vertical-align: -0.6mm; }
   table.liste { width: 100%; border-collapse: collapse; }
   table.liste th, table.liste td { border: 0.2mm solid #999; padding: 1mm 2mm; text-align: left; vertical-align: top; }
   .iki { display: flex; gap: 6mm; margin-top: 6mm; }
@@ -48,14 +45,9 @@
     </td></tr>
     <tr><th>VERGİ DAİRESİ / NO</th><td>{{ vergi_dairesi or "—" }} / {{ vergi_no or "—" }}</td></tr>
     <tr><th>FİRMA YETKİLİSİ / TEL</th><td>{{ s.irtibat or "—" }} / {{ telefon or "—" }}</td></tr>
+    <tr><th>SERVİS TÜRÜ</th><td>{{ servis_turu }}</td></tr>
     <tr><th>BİLDİRİLEN ARIZA</th><td>{{ s.konu }}{% if s.aciklama %}<br>{{ s.aciklama }}{% endif %}</td></tr>
   </table>
-
-  <div class="kutular">
-    {% for kod, ad, secili in servis_turleri %}
-      <span class="kutu"><span class="k">{% if secili %}✓{% endif %}</span>{{ ad }}</span>
-    {% endfor %}
-  </div>
 
   <div class="bolum">ÜRÜN BİLGİLERİ</div>
   <table class="liste">
@@ -79,13 +71,10 @@
   <div style="white-space:pre-wrap; border:0.2mm solid #999; padding:2mm; min-height:16mm">{{ form.yapilan_islem or "" }}</div>
 
   <div class="bolum">SONUÇ</div>
-  <div class="kutular">
-    {% for kod, ad, secili in sonuclar %}
-      <span class="kutu"><span class="k">{% if secili %}✓{% endif %}</span>{{ ad }}</span>
-    {% endfor %}
-  </div>
+  <div style="border:0.2mm solid #999; padding:2mm; margin-bottom:2mm">{{ sonuc }}</div>
   {% if form.not %}<div><strong>NOT:</strong> <span style="white-space:pre-wrap">{{ form.not }}</span></div>{% endif %}
 
+  {% include "_is_akisi.html" %}
   {% set onay = s.onay %}
   <div class="iki">
     <div>

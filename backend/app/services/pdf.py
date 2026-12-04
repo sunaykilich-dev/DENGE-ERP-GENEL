@@ -65,11 +65,51 @@ async def pdf_uret_async(sablon: str, **baglam: Any) -> bytes:
     return await asyncio.to_thread(pdf_uret, sablon, **baglam)
 
 
+# Chrome önce: Edge headless bu makinede PDF yazmadan 0 dönüyor (2026-12-04 denendi).
+_TARAYICILAR = (
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+)
+
+
+def _yerel_tarayici_pdf(html: str) -> bytes | None:  # pragma: no cover - yalnız yerel
+    """YALNIZ geliştirme (ENV=dev) yedeği (2026-12-04): Pango/Cairo olmayan
+    Windows geliştirme makinesinde PDF'i kurulu Edge/Chrome ile basar. Canlı
+    (ENV=prod, Docker) her zaman WeasyPrint kullanır; bu yol hiç çalışmaz."""
+    import subprocess  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+
+    from app.config import get_config  # noqa: PLC0415
+
+    if not get_config().is_dev:
+        return None
+    tarayici = next((t for t in _TARAYICILAR if Path(t).exists()), None)
+    if tarayici is None:
+        return None
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        kaynak, hedef = Path(d) / "belge.html", Path(d) / "belge.pdf"
+        kaynak.write_text(html, encoding="utf-8")
+        subprocess.run(  # noqa: S603 - sabit yol, kullanıcı girdisi yok
+            [
+                tarayici, "--headless=new", "--disable-gpu", "--no-sandbox",
+                "--no-pdf-header-footer",
+                f"--user-data-dir={Path(d) / 'profil'}", f"--print-to-pdf={hedef}",
+                kaynak.as_uri(),
+            ],
+            check=False, timeout=60, capture_output=True,
+        )  # fmt: skip
+        return hedef.read_bytes() if hedef.exists() else None
+
+
 def pdf_uret(sablon: str, **baglam: Any) -> bytes:
     html = html_uret(sablon, **baglam)
     try:
         from weasyprint import HTML  # noqa: PLC0415 — çağrı anında yüklenir
     except OSError as exc:  # pragma: no cover - ortam bağımlı
+        yedek = _yerel_tarayici_pdf(html)
+        if yedek is not None:
+            return yedek
         raise PdfUretilemedi(
             "PDF üretimi için Pango/Cairo kitaplıkları gerekli. Bu makinede yoklar; "
             "PDF'ler Docker imajında üretilir (docker compose run --rm api ...)."

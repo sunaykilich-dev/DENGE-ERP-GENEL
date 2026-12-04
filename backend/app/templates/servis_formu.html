@@ -147,6 +147,7 @@
       <tr><th>Parçalar</th><td>{% if s.parcalar %}{% for p in s.parcalar %}{{ p.ad }} × {{ p.miktar }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Kayıt yok{% endif %}</td></tr>
     </table>
 
+  {% include "_is_akisi.html" %}
     {% if s.kontrol_listesi %}
     <div class="bolum">Bakım kontrol listesi</div>
     {% if s.kontrol_listesi.var %}

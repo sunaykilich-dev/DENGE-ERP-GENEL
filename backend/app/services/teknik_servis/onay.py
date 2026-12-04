@@ -552,7 +552,72 @@ async def _is_bolumu(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
         "parcalar": [],
         "kontrol_listesi": await _kontrol_listesi(db, so),
         "onay": await _onay_bolumu(db, onay),
+        "akis": await _is_akisi(db, so),
     }
+
+
+# İş akışı (2026-12-04 sahip isteği): formda işin hangi tarihte açıldığı, kimin
+# tayin edip işleme aldığı, durum değişiklikleri ve her adımın süresi görünür.
+AKIS_TURLERI = ("OLUSTUR", "DURUM", "ATAMA", "BEKLEME", "BEKLEME_BITTI", "SONUC", "ONAY", "KALITE")
+AKIS_SINIRI = 40
+
+
+def _aralik_metni(saniye: float) -> str:
+    dakika = max(int(saniye // 60), 0)
+    gun, kalan = divmod(dakika, 24 * 60)
+    metin = _sure_metni(kalan) if kalan else ("0 dk" if not gun else "")
+    return f"{gun} gün {metin}".strip() if gun else metin
+
+
+async def _is_akisi(db: AsyncSession, so: ServiceOrder) -> list[dict[str, Any]]:
+    """Olay geçmişinden akış satırları: zaman, kişi, adım ve bir SONRAKİ adıma
+    kadar geçen süre (son adımda boş). Kişisel veri olay özetine zaten yazılmaz."""
+    olaylar = await gecmis.gecmis_listesi(db, so, turler=AKIS_TURLERI)
+    olaylar = olaylar[-AKIS_SINIRI:]
+    kimlikler: set[int] = {o.user_id for o in olaylar if o.user_id is not None}
+    for o in olaylar:
+        if o.olay_turu == "ATAMA" and o.veri:
+            for anahtar in ("eklenen", "cikan"):
+                kimlikler |= {k for k in o.veri.get(anahtar) or [] if isinstance(k, int)}
+            if isinstance(o.veri.get("sorumlu"), int):
+                kimlikler.add(o.veri["sorumlu"])
+    adlar = await _kullanici_adlari(db, sorted(kimlikler))
+    ilk = olaylar[0].olusma_zamani if olaylar else None
+    satirlar = []
+    for i, o in enumerate(olaylar):
+        sonraki = olaylar[i + 1].olusma_zamani if i + 1 < len(olaylar) else None
+        satirlar.append(
+            {
+                "zaman": _bicim(o.olusma_zamani),
+                "kisi": adlar.get(o.user_id, "Sistem") if o.user_id else "Sistem",
+                "adim": gecmis.OLAY_ADLARI.get(o.olay_turu, o.olay_turu),
+                "ozet": _tayin_metni(o.veri, adlar) if o.olay_turu == "ATAMA" else o.ozet,
+                "sure": _aralik_metni((sonraki - o.olusma_zamani).total_seconds())
+                if sonraki is not None
+                else None,
+                "acilistan": _aralik_metni((o.olusma_zamani - ilk).total_seconds())
+                if ilk is not None and i
+                else None,
+            }
+        )
+    return satirlar
+
+
+def _tayin_metni(veri: dict[str, Any] | None, adlar: dict[int, str]) -> str:
+    """Tayin olayını kişi adlarıyla yazar: kime tayin edildi / kim çıkarıldı."""
+    veri = veri or {}
+
+    def ad(k: Any) -> str:
+        return adlar.get(k, "?") if isinstance(k, int) else "?"
+
+    parcalar = []
+    if veri.get("eklenen"):
+        parcalar.append("Tayin edildi: " + ", ".join(ad(k) for k in veri["eklenen"]))
+    if veri.get("cikan"):
+        parcalar.append("Çıkarıldı: " + ", ".join(ad(k) for k in veri["cikan"]))
+    if isinstance(veri.get("sorumlu"), int):
+        parcalar.append("Sorumlu: " + ad(veri["sorumlu"]))
+    return "; ".join(parcalar) or "Ekip güncellendi"
 
 
 async def _onay_bolumu(db: AsyncSession, onay: ServiceApproval | None) -> dict[str, Any] | None:

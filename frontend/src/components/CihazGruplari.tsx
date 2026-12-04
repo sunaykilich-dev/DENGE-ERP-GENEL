@@ -125,7 +125,11 @@ export function CihazGruplariAlani({
   const [anahtarlar, setAnahtarlar] = useState<string[]>([]);
   const sayac = useRef(0);
   const degerler: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
-  const toplam = anahtarlar.reduce((t, k) => t + Math.min(degerler?.[k]?.adet ?? 0, AZAMI_ADET), 0);
+  const toplam = anahtarlar.reduce(
+    (t, k) =>
+      t + (degerler?.[k]?.marka?.trim() && degerler?.[k]?.model?.trim() ? Math.min(degerler[k].adet ?? 0, AZAMI_ADET) : 0),
+    0,
+  );
   const guvenlik = birim === "GUVENLIK";
   const katalog = useQuery({
     queryKey: ["toplu-bakim-katalog"],
@@ -150,10 +154,12 @@ export function CihazGruplariAlani({
     setAnahtarlar((a) => a.filter((x) => x !== k));
   };
   // Satırda seri varken (üstte okutma kutusu yok) ilk cihaz grubu hazır açılır.
+  // 2026-12-04: birim seçilince (her birimde) ilk cihaz grubu Bakım Açılışı'ndaki
+  // gibi hazır açılır; boş bırakılan grup zorunlu değildir, gönderilmez.
   useEffect(() => {
-    if (satirdaSeri && !anahtarlar.length) ekle();
+    if (birim && !anahtarlar.length) ekle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [satirdaSeri]);
+  }, [birim]);
 
   return (
     <Form.Item
@@ -170,6 +176,13 @@ export function CihazGruplariAlani({
         {anahtarlar.map((k) => {
           const g = degerler?.[k];
           const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
+          // Doldurulmaya başlanan grup zorunlu; dokunulmamış hazır grup değil.
+          const dolu = !!(
+            g?.cihaz_turu ||
+            g?.marka?.trim() ||
+            g?.model?.trim() ||
+            g?.cihazlar?.some((c) => c?.seri_no?.trim() || c?.notlar?.trim())
+          );
           const tur = turler.find((t) => t.kod === g?.cihaz_turu);
           const modeller = (katalog.data?.modeller ?? []).filter((m) => !g?.cihaz_turu || m.tur === g.cihaz_turu);
           const markalar = [...new Set(modeller.map((m) => m.marka))];
@@ -183,7 +196,7 @@ export function CihazGruplariAlani({
               {guvenlik ? (
                 <Row gutter={12}>
                   <Col xs={24} sm={6}>
-                    <Form.Item name={["cihaz_gruplari", k, "cihaz_turu"]} label="Cihaz türü" rules={[{ required: true, message: "Tür seçin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "cihaz_turu"]} label="Cihaz türü" rules={[{ required: dolu, message: "Tür seçin" }]}>
                       <Select
                         placeholder="Seçin"
                         loading={katalog.isLoading}
@@ -196,12 +209,12 @@ export function CihazGruplariAlani({
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={6}>
-                    <Form.Item name={["cihaz_gruplari", k, "marka"]} label="Marka" rules={[{ required: true, whitespace: true, message: "Marka girin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "marka"]} label="Marka" rules={[{ required: dolu, whitespace: true, message: "Marka girin" }]}>
                       <AutoComplete options={markalar.map((m) => ({ value: m }))} filterOption={ara} placeholder="Seçin ya da yazın" />
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={8}>
-                    <Form.Item name={["cihaz_gruplari", k, "model"]} label="Model" rules={[{ required: true, whitespace: true, message: "Model girin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "model"]} label="Model" rules={[{ required: dolu, whitespace: true, message: "Model girin" }]}>
                       <AutoComplete
                         options={modeller.filter((m) => !g?.marka || m.marka === g.marka).map((m) => ({ value: m.model }))}
                         filterOption={ara}
@@ -210,7 +223,7 @@ export function CihazGruplariAlani({
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={4}>
-                    <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: true, message: "Adet" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: dolu, message: "Adet" }]}>
                       <InputNumber min={1} max={AZAMI_ADET} precision={0} style={{ width: "100%" }} />
                     </Form.Item>
                   </Col>
@@ -218,10 +231,10 @@ export function CihazGruplariAlani({
               ) : (
                 <Row gutter={12}>
                   <Col xs={24} sm={20}>
-                    <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} />
+                    <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} zorunlu={dolu} />
                   </Col>
                   <Col xs={24} sm={4}>
-                    <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: true, message: "Adet" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: dolu, message: "Adet" }]}>
                       <InputNumber min={1} max={AZAMI_ADET} precision={0} style={{ width: "100%" }} />
                     </Form.Item>
                   </Col>
