@@ -401,7 +401,7 @@ export default function Kabuk() {
           {mobil ? <MenuOutlined /> : menu.daraltilmis ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
         </button>
         <Link to="/" className="dk-logo" title="Açılış sayfası" aria-label="Açılış sayfası">
-          <img src="/brand/favicon.png" alt="" />
+          <img src="/brand/denge-grup-isaret.svg" alt="" />
           {!mobil && <span className="dk-logo-metin">Denge ERP</span>}
         </Link>
         <SirketSecici mobil={mobil} />

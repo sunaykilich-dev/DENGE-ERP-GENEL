@@ -34,7 +34,11 @@ export default function LoginPage() {
     >
       <Card style={{ width: 380 }} styles={{ body: { padding: 28 } }}>
         <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <img src="/brand/denge-mobilite.png" alt="Denge Mobilite" style={{ height: 34 }} />
+          <img
+            src="/brand/denge-grup.svg"
+            alt="Denge Şirketler Grubu"
+            style={{ height: 96, maxWidth: "100%", display: "block", margin: "0 auto" }}
+          />
           <Typography.Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0 }}>
             Kurumsal Kaynak Planlama
           </Typography.Paragraph>
