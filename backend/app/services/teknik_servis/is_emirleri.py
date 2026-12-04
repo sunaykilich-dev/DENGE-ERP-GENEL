@@ -587,9 +587,8 @@ async def olustur(
         created_by=user.id if user is not None else None,
         updated_by=user.id if user is not None else None,
     )
-    # 2026-12-03: Güvenlik işi Teknik Servis / Servis Bakım Formu sıra no alır.
-    if girdi.birim in FORMLU_BIRIMLER:
-        so.form_no = await numara.form_no(db)
+    # 2026-12-04 sahip kararı: Güvenlik formlarında ayrı sıra no yok; formda
+    # iş emri numarası (so_no) yazar. `form_no` kolonu artık doldurulmaz.
     db.add(so)
     await db.flush()
     for seri in seriler:

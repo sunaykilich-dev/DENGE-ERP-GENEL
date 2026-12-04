@@ -840,7 +840,6 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
                 }
                 for x in aktif_seriler
             ],
-            "form_no": so.form_no,
             # Cihazlı işte açılış/kapanış okutması isteniyor mu (ekran alanı gösterir).
             "seri_okutma_zorunlu": okutma_acik
             and seri_okutma.kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS"),
@@ -1646,7 +1645,7 @@ async def toplu_bakim(
                         clock=clock,
                     )
                 await _acilis_denetimi(db, so, user, request, "olustur")
-                isler.append({"id": so.id, "so_no": so.so_no, "form_no": so.form_no})
+                isler.append({"id": so.id, "so_no": so.so_no})
     except _HATALAR as exc:
         await db.rollback()
         raise _hata(exc) from exc
@@ -3158,7 +3157,7 @@ async def teknik_servis_formu_kaydet(
 @router.get("/isler/{so_id}/guvenlik-formu.pdf")
 async def guvenlik_formu(so_id: int, db: DbDep, clock: ClockDep, user: Okuyucu) -> Response:
     """Güvenlik işinin kâğıt düzenindeki formu: Bakım işinde Servis Bakım Formu,
-    diğer işlerde Teknik Servis Formu (sıra no `form_no`). FİYATSIZ."""
+    diğer işlerde Teknik Servis Formu (numara: iş emri no). FİYATSIZ."""
     so = await _kapsamli_is(db, so_id, user)
     tur = "bakim" if guvenlik_formlari.bakim_mi(so) else "teknik"
     try:
@@ -3171,7 +3170,7 @@ async def guvenlik_formu(so_id: int, db: DbDep, clock: ClockDep, user: Okuyucu) 
     return Response(
         content=icerik,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{so.form_no or so.so_no}-{ad}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="{so.so_no}-{ad}.pdf"'},
     )
 
 

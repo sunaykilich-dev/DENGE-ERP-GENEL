@@ -240,7 +240,6 @@ export interface Gecis {
 export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
   address_id: number | null;
   /** 2026-12-03: Güvenlik Teknik Servis / Servis Bakım Formu sıra no. */
-  form_no?: string | null;
   customer_id: number | null;
   contact_id: number | null;
   irtibat: { id: number; full_name: string; unvan: string | null; telefon: string | null } | null;
@@ -764,7 +763,7 @@ export const teknikServisApi = {
         notlar: (string | null)[];
       }[];
     },
-  ) => api.post<{ adet: number; isler: { id: number; so_no: string; form_no: string | null }[] }>(`${TS}/isler/toplu-bakim`, g),
+  ) => api.post<{ adet: number; isler: { id: number; so_no: string }[] }>(`${TS}/isler/toplu-bakim`, g),
   /** Bakım açılışı: cihaz türleri ve fiyat listesindeki modeller. */
   topluBakimKatalogu: () =>
     api.get<{

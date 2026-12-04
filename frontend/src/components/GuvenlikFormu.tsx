@@ -3,14 +3,14 @@
  *
  * Güvenlik işinde onarım/bakım fişi ve genel servis formu yerine Denge kâğıt
  * formları: Bakım işinde "Servis Bakım Formu", diğer işlerde "Teknik Servis
- * Formu" (PR.07-FR.08, sıra no otomatik). "Formu doldur" kâğıttaki kutuları
+ * Formu" (PR.07-FR.08; numara = iş emri no). "Formu doldur" kâğıttaki kutuları
  * (servis türü, saatler, yapılan işlem, sonuç, not) sistemde doldurur; ürün,
  * parça, firma, ekip ve imza işten gelir. Bakımda cihaz maddeleri cihaz
  * kartındaki "Bakım formu"ndan girilir.
  */
 import { EditOutlined, FilePdfOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { App, Button, Checkbox, Col, Form, Input, Modal, Radio, Row, Space, Tag } from "antd";
+import { App, Button, Checkbox, Col, Form, Input, Modal, Radio, Row, Space } from "antd";
 import { useEffect, useState } from "react";
 
 import { teknikServisApi, type TeknikServisFormu } from "../api/teknikServis";
@@ -26,13 +26,11 @@ export function guvenlikFormAdi(tur?: string | null): string {
 export default function GuvenlikFormuDugmeleri({
   isId,
   tur,
-  formNo,
   duzenlenebilir,
   etiket = true,
 }: {
   isId: number;
   tur: string;
-  formNo?: string | null;
   duzenlenebilir: boolean;
   etiket?: boolean;
 }) {
@@ -40,7 +38,6 @@ export default function GuvenlikFormuDugmeleri({
   const ad = guvenlikFormAdi(tur);
   return (
     <>
-      {formNo && <Tag className="mono">Form {formNo}</Tag>}
       {duzenlenebilir && (
         <Button icon={<EditOutlined />} onClick={() => setAcik(true)}>
           {etiket ? "Formu doldur" : ""}
@@ -74,7 +71,7 @@ function FormPenceresi({ isId, ad, onKapat }: { isId: number; ad: string; onKapa
   return (
     <Modal
       open
-      title={`${ad}${veri.data?.form_no ? ` — Sıra no ${veri.data.form_no}` : ""}`}
+      title={`${ad}${veri.data?.form_no ? ` — İş emri no ${veri.data.form_no}` : ""}`}
       onCancel={onKapat}
       onOk={() => form.submit()}
       okText="Kaydet"

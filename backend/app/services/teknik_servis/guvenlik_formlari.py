@@ -2,7 +2,7 @@
 
 Sahip kararı: Güvenlik işinde onarım/bakım fişi ve genel servis formu yerine
 Denge'nin kâğıt formları (PR.07-FR.08) sistemde doldurulur ve aynı düzende
-basılır; sıra no otomatik (`service_orders.form_no`). Diğer birimlerin
+basılır; formdaki numara iş emri numarasıdır (`so_no`, 2026-12-04). Diğer birimlerin
 çıktıları değişmez.
 
 * **Teknik Servis Formu** (bakım dışı işler): servis türü kutuları, saatler,
@@ -34,16 +34,15 @@ if TYPE_CHECKING:
 FORMLU_BIRIM = "GUVENLIK"
 BAKIM_TURLERI = ("PLANSIZ_BAKIM", "PB")
 
+# 2026-12-04 sahip kararı: Güvenlik'te gereksiz olan KİRALAMA ve NAKLİYE kutuları kaldırıldı.
 SERVIS_TURLERI = {
     "GARANTI": "GARANTİ",
     "GARANTI_DISI": "GARANTİ DIŞI",
     "BAKIM": "BAKIM",
     "SOZLESMELI": "SÖZLEŞMELİ",
     "KESIF": "KEŞİF",
-    "KIRALAMA": "KİRALAMA",
     "KURULUM": "KURULUM",
     "MERKEZ_SERVIS": "MERKEZ SERVİS",
-    "NAKLIYE": "NAKLİYE",
     "YEDEK_PARCA": "YEDEK PARÇA",
     "DIGER": "DİĞER",
 }
@@ -59,8 +58,6 @@ _TUR_ONERISI = {
     "PB": "BAKIM",
     "KESIF": "KESIF",
     "KURULUM": "KURULUM",
-    "TASIMA": "NAKLIYE",
-    "TESLIMAT": "NAKLIYE",
     "ATOLYE": "MERKEZ_SERVIS",
 }
 _SONUC_ONERISI = {
@@ -129,8 +126,8 @@ async def teknik_form(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
     elif gecerli is not None:
         oneri_sonuc = _SONUC_ONERISI.get(gecerli.sonuc)
     return {
-        "form_no": so.form_no,
-        "servis_turleri": kayit.get("servis_turleri")
+        "form_no": so.so_no,
+        "servis_turleri": [t for t in kayit["servis_turleri"] if t in SERVIS_TURLERI]
         if "servis_turleri" in kayit
         else ([_TUR_ONERISI[so.tur]] if so.tur in _TUR_ONERISI else []),
         "baslangic_saati": kayit.get("baslangic_saati") or bas,
@@ -186,7 +183,7 @@ async def _ortak(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dict[str, 
     return {
         "firma": await onay._firma(db),
         "s": bolum,
-        "form_no": so.form_no or "—",
+        "form_no": so.so_no,
         "tarih": tarih.strftime("%d.%m.%Y"),
         "vergi_dairesi": hesap.tax_office if hesap else None,
         "vergi_no": hesap.tax_no if hesap else None,

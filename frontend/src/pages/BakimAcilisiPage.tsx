@@ -3,7 +3,7 @@
  *
  * Ayrı ekran: cari seçilir, sonra cihaz türü + marka/model + adet girilir;
  * o cari altında HER CİHAZ İÇİN AYRI Bakım iş emri açılır (her birinin kendi
- * form sıra nosu). X-Ray ve kapı dedektörü Servis Bakım Formu alır, diğer
+ * formunda iş emri numarası yazar). X-Ray ve kapı dedektörü Servis Bakım Formu alır, diğer
  * türler formsuzdur (cihaz notu). Seri kapanışta: X-Ray'de zorunlu, diğerlerinde
  * değil. Açarken takım liderine ya da personele tayin edilebilir.
  */

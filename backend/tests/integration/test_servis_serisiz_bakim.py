@@ -182,7 +182,7 @@ async def test_guvenlik_bakiminda_cihaz_basina_bakim_formu(
     )
     assert r.status_code == 201, r.text
     so = (await client.get(f"{IS}/{r.json()['id']}")).json()
-    assert so["form_no"] and len(so["form_no"]) == 6 and so["form_no"].isdigit()
+    assert "form_no" not in so  # 2026-12-04: ayrı form numarası yok (iş emri no)
     cihazlar = so["seriler"]
     assert [c["bakim_formu"]["sablon"] for c in cihazlar] == [
         "KAPI_DEDEKTORU",
@@ -251,7 +251,7 @@ async def birimli_haberlesme(client, db, lok) -> None:
     if r.status_code != 201:  # Haberleşme nitelik kuralları değişirse test bunu söylesin
         raise AssertionError(r.text)
     so = (await client.get(f"{IS}/{r.json()['id']}")).json()
-    assert so["form_no"] is None and so["seriler"][0]["bakim_formu"] is None
+    assert so["seriler"][0]["bakim_formu"] is None
 
 
 async def test_toplu_bakim_her_cihaza_ayri_is_ve_tayin(client, db, kisiler, lokasyon_ac) -> None:
@@ -277,7 +277,7 @@ async def test_toplu_bakim_her_cihaza_ayri_is_ve_tayin(client, db, kisiler, loka
     r = await client.post(f"{IS}/toplu-bakim", json=govde)
     assert r.status_code == 201, r.text
     isler = r.json()["isler"]
-    assert r.json()["adet"] == 5 and len({i["form_no"] for i in isler}) == 5
+    assert r.json()["adet"] == 5 and len({i["so_no"] for i in isler}) == 5
     detaylar = [(await client.get(f"{IS}/{i['id']}")).json() for i in isler]
     assert all(len(d["seriler"]) == 1 for d in detaylar)
     assert [d["seriler"][0]["bakim_formu"]["sablon"] for d in detaylar] == [

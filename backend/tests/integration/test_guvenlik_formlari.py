@@ -32,6 +32,8 @@ async def _pdf_ve_html(client, db, so_id: int, beklenen_ad: str, *metinler: str)
         html = html_uret("teknik_servis_formu.html", **await gf.teknik_baglam(db, so, RealClock()))
     for m in metinler:
         assert m in html, m
+    assert "KİRALAMA" not in html and "NAKLİYE" not in html  # 2026-12-04
+    assert "SIRA NO" not in html  # numara = iş emri no
 
 
 def _govde(hesap_id: int, **kw) -> dict:
@@ -58,12 +60,17 @@ async def test_teknik_servis_formu_doldurulur_ve_basilir(
     r = await client.post(IS, json=_govde(lok.account_id))
     assert r.status_code == 201, r.text
     so_id = r.json()["id"]
+    so_no = r.json()["so_no"]
     form = (await client.get(f"{IS}/{so_id}/teknik-servis-formu")).json()
-    assert form["form_no"] and len(form["form_no"]) == 6
+    # 2026-12-04: formda ayrı sıra no yok, iş emri numarası yazar.
+    assert form["form_no"] == so_no
     assert form["servis_turleri"] == [] and form["kayitli"] is False
 
     yol = f"{IS}/{so_id}/teknik-servis-formu"
     assert (await client.put(yol, json={"servis_turleri": ["UYDURMA"]})).status_code == 400
+    # Gereksiz kutular kaldırıldı (2026-12-04): KİRALAMA, NAKLİYE yok.
+    assert (await client.put(yol, json={"servis_turleri": ["KIRALAMA"]})).status_code == 400
+    assert (await client.put(yol, json={"servis_turleri": ["NAKLIYE"]})).status_code == 400
     assert (await client.put(yol, json={"baslangic_saati": "25:00"})).status_code == 400
     r = await client.put(
         yol,
@@ -81,7 +88,8 @@ async def test_teknik_servis_formu_doldurulur_ve_basilir(
 
     await _pdf_ve_html(
         client, db, so_id, "teknik-servis-formu",
-        "TEKNİK SERVİS FORMU", form["form_no"], "GARANTİ DIŞI", "Görüntü kartı değiştirildi",
+        "TEKNİK SERVİS FORMU", f'İŞ EMRİ NO: <span class="mono">{so_no}',
+        "GARANTİ DIŞI", "Görüntü kartı değiştirildi",
         "116672", "PR.07-FR.08/00",
     )  # fmt: skip
 
