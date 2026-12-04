@@ -53,6 +53,7 @@ from app.models.teknik_servis import (
 )
 from app.permissions import SCOPE_OWN_JOBS, SERVIS_YAZMA_IZINLERI
 from app.services import settings as ayar_svc
+from app.services import sirketler
 from app.services.normalize import normalize_seri, tr_normkey
 from app.services.statemachine import SERVIS_IS_EMRI, IzinsizGecis
 from app.services.teknik_servis import (
@@ -1620,6 +1621,81 @@ async def ayni_lokasyon_acik_isler(
         {"id": s.id, "so_no": s.so_no, "status": s.status, "konu": s.konu}
         for s in (await db.scalars(stmt)).all()
     ]
+
+
+ONCEKI_IS_SINIRI = 20
+SONUC_ADLARI = {
+    "COZULDU": "Çözüldü",
+    "COZULEMEDI": "Çözülemedi",
+    "TEKRAR_GIDILECEK": "Tekrar gidilecek",
+    "TEKLIF_SUNULACAK": "Teklif sunulacak",
+}
+
+
+async def onceki_isler(db: AsyncSession, user: User, so: ServiceOrder) -> list[dict[str, Any]]:
+    """Aynı cari + lokasyondaki ÖNCEKİ işler (2026-12-04 sahip isteği).
+
+    İş detayına giren herkese (saha personeli, şef) hatırlatma: kişinin kendi iş
+    kapsamı uygulanmaz, yalnız etkin şirketin birimleriyle sınırlanır (şirket
+    ayrımı sürer). Her satırın `erisim`i, kişinin o işi açıp açamayacağıdır;
+    açamadığı işin numarası link olmadan gösterilir. Lokasyonsuz işte cari geneli.
+    Maliyet/fiyat ve kişi bilgisi dönmez.
+    """
+    if so.customer_id is None:
+        return []
+    stmt = select(ServiceOrder).where(
+        ServiceOrder.is_deleted.is_(False),
+        ServiceOrder.customer_id == so.customer_id,
+        ServiceOrder.id != so.id,
+    )
+    if so.address_id is not None:
+        stmt = stmt.where(ServiceOrder.address_id == so.address_id)
+    sirket = sirketler.etkin_birimler(user)
+    if sirket is not None:
+        stmt = stmt.where(ServiceOrder.birim.in_(sorted(sirket)))
+    tarih = func.coalesce(ServiceOrder.reported_at, ServiceOrder.created_at)
+    stmt = stmt.order_by(tarih.desc(), ServiceOrder.id.desc()).limit(ONCEKI_IS_SINIRI)
+    isler = list((await db.scalars(stmt)).all())
+    if not isler:
+        return []
+    kimlikler = [s.id for s in isler]
+    secim = select(ServiceOrder.id).where(ServiceOrder.id.in_(kimlikler))
+    erisilen = set((await db.scalars(kapsam.kapsam_isler(secim, user, ServiceOrder.id))).all())
+    sonuclar: dict[int, ServiceResult] = {}
+    for r in (
+        await db.scalars(
+            select(ServiceResult)
+            .where(
+                ServiceResult.service_order_id.in_(kimlikler),
+                ServiceResult.gecersiz_at.is_(None),
+            )
+            .order_by(ServiceResult.id)
+        )
+    ).all():
+        sonuclar[r.service_order_id] = r  # en son geçerli sonuç
+    cikti = []
+    for s in isler:
+        r = sonuclar.get(s.id)
+        an = s.reported_at or s.created_at
+        islem = (r.yapilan_islem or "").strip() if r else ""
+        cikti.append(
+            {
+                "id": s.id,
+                "so_no": s.so_no,
+                "birim": s.birim,
+                "tur": s.tur,
+                "tur_adi": TUR_ADLARI.get(s.tur, s.tur),
+                "status": s.status,
+                "durum_adi": DURUM_ADLARI.get(s.status, s.status),
+                "konu": s.konu,
+                "tarih": an.isoformat() if an else None,
+                "sonuc": r.sonuc if r else None,
+                "sonuc_adi": SONUC_ADLARI.get(r.sonuc, r.sonuc) if r else None,
+                "yapilan_islem": (islem[:300] + "…") if len(islem) > 300 else (islem or None),
+                "erisim": s.id in erisilen,
+            }
+        )
+    return cikti
 
 
 # --- Liste sorgusu (TS-026) ----------------------------------------------------------

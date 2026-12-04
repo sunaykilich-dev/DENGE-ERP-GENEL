@@ -838,6 +838,25 @@ export const teknikServisApi = {
     api.get<{ beklemeler: BeklemeSatiri[]; toplam_dk: number }>(`${isYolu(id)}/beklemeler`),
   sonuc: (id: number, g: SonucGirdisi) => api.post<IsDetayi>(`${isYolu(id)}/sonuc`, g),
   gecmis: (id: number) => api.get<Olay[]>(`${isYolu(id)}/gecmis`),
+  /** Aynı cari + lokasyondaki önceki işler (2026-12-04). */
+  oncekiIsler: (id: number) =>
+    api.get<
+      {
+        id: number;
+        so_no: string;
+        birim: string;
+        tur: string;
+        tur_adi: string;
+        status: string;
+        durum_adi: string;
+        konu: string;
+        tarih: string | null;
+        sonuc: string | null;
+        sonuc_adi: string | null;
+        yapilan_islem: string | null;
+        erisim: boolean;
+      }[]
+    >(`${isYolu(id)}/onceki-isler`),
   notEkle: (id: number, metin: string) => api.post<Olay>(`${isYolu(id)}/notlar`, { metin }),
   /** Cihazın notu/şikâyeti/durumu/onarım bilgisi (2026-11-24). */
   cihazNotuKaydet: (id: number, seriId: number, g: CihazBilgisi & { seri_no?: string }) =>

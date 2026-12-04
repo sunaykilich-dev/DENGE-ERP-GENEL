@@ -122,6 +122,7 @@ import ServisFisiDugmesi, { fisTuru } from "../components/ServisFisiDugmesi";
 import GuvenlikFormuDugmeleri, { guvenlikFormAdi, guvenlikFormluMu } from "../components/GuvenlikFormu";
 import { ServisGozlemleri } from "../components/GozlemFormu";
 import KayitGorevleri from "../components/KayitGorevleri";
+import OncekiIsler from "../components/OncekiIsler";
 import { PlanGecmisiSekmesi, ZamanSekmesi } from "../components/ServisIsSekmeleri";
 import ImzaAlani, { tuvalPng } from "../components/ImzaAlani";
 import ServisParcalari from "../components/ServisParcalari";
@@ -1172,6 +1173,7 @@ export function IsDetayCekmecesi({
                           : <Typography.Text type="warning">{TAYIN.tayinEdilmemis}</Typography.Text>}
                       </Descriptions.Item>
                     </Descriptions>
+                    <OncekiIsler isId={d.id} />
                     {d.seriler.length > 0 && (
                       <CihazlarBolumu
                         isId={d.id}
