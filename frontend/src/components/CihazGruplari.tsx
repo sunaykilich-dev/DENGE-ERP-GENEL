@@ -8,7 +8,7 @@
  *   marka/model alanları tam yol kullanır, liste içinde bozuluyordu).
  * - `SeriGirisPenceresi`: serisi girilmemiş cihazlara toplu seri girişi.
  */
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { BarcodeOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import {
   App,
@@ -26,9 +26,11 @@ import {
   Space,
   Typography,
 } from "antd";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { teknikServisApi, type IsSerisi } from "../api/teknikServis";
+import { KameraDugmesi } from "./barkod/KameraOkuyucu";
+import { useOkuyucuAlgilama, type OkumaKaynagi } from "./barkod/okuyucuAlgilama";
 import { MarkaModelAlanlari } from "./MarkaModelSecici";
 
 export const BAKIM_SABLONLARI = [
@@ -42,7 +44,7 @@ export interface CihazGrubu {
   model?: string;
   adet?: number;
   sablon?: string;
-  cihazlar?: { notlar?: string }[];
+  cihazlar?: { notlar?: string; seri_no?: string; seri_kaynak?: OkumaKaynagi }[];
 }
 
 const XRAY_IPUCLARI = ["X-RAY", "XRAY", "X RAY", "RAPISCAN", "HEIMANN", "SMITHS", "NUCTECH", "ASTROPHYSICS"];
@@ -64,7 +66,61 @@ const AZAMI_ADET = 200;
  * tek satırda cihaz türü + marka + model + adet; Güvenlik'te tür ve marka/model
  * bakım kataloğundan gelir, diğer birimlerde marka/model listesinden).
  * `bakimFormlu`: Güvenlik Bakım işi (form türü sorulur). */
-export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bakimFormlu: boolean }) {
+/** Cihaz satırındaki seri kutusu (2026-12-04): el okuyucu/kamera = OKUTMA,
+ * elle yazılan = ELLE; kaynak `seri_kaynak` alanına yazılır. Enter sonraki
+ * satırın seri kutusuna geçer. */
+function SatirSeriKutusu({
+  value,
+  onChange,
+  onKaynak,
+}: {
+  value?: string;
+  onChange?: (v?: string) => void;
+  onKaynak: (k: OkumaKaynagi) => void;
+}) {
+  const { olaylar, kaynak } = useOkuyucuAlgilama();
+  return (
+    <Space.Compact style={{ width: "100%" }}>
+      <Input
+        data-satir-seri
+        prefix={<BarcodeOutlined />}
+        maxLength={200}
+        placeholder="Seri (okutun ya da yazın; boşsa kapanışta)"
+        value={value}
+        {...olaylar}
+        onChange={(e) => {
+          onChange?.(e.target.value || undefined);
+          onKaynak("ELLE");
+        }}
+        onPressEnter={(e) => {
+          e.preventDefault();
+          onKaynak(kaynak(e.currentTarget.value, e.timeStamp));
+          const tum = [...document.querySelectorAll<HTMLInputElement>("input[data-satir-seri]")];
+          tum[tum.indexOf(e.currentTarget) + 1]?.focus();
+        }}
+        allowClear
+        autoComplete="off"
+      />
+      <KameraDugmesi
+        onOkundu={(m) => {
+          onChange?.(m.trim());
+          onKaynak("OKUTMA");
+        }}
+      />
+    </Space.Compact>
+  );
+}
+
+export function CihazGruplariAlani({
+  birim,
+  bakimFormlu,
+  satirdaSeri = false,
+}: {
+  birim?: string;
+  bakimFormlu: boolean;
+  /** Güvenlik normal iş: seri üstteki okutma kutusu yerine cihaz satırında. */
+  satirdaSeri?: boolean;
+}) {
   const form = Form.useFormInstance();
   const [anahtarlar, setAnahtarlar] = useState<string[]>([]);
   const sayac = useRef(0);
@@ -93,14 +149,21 @@ export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bak
     form.setFieldValue("cihaz_gruplari", tum);
     setAnahtarlar((a) => a.filter((x) => x !== k));
   };
+  // Satırda seri varken (üstte okutma kutusu yok) ilk cihaz grubu hazır açılır.
+  useEffect(() => {
+    if (satirdaSeri && !anahtarlar.length) ekle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [satirdaSeri]);
 
   return (
     <Form.Item
-      label={bakimFormlu ? "Bakımı yapılacak cihazlar" : "Seri numarası sonra girilecek cihazlar"}
+      label={bakimFormlu ? "Bakımı yapılacak cihazlar" : satirdaSeri ? "Cihazlar" : "Seri numarası sonra girilecek cihazlar"}
       extra={
         bakimFormlu
           ? "Marka ve modeli seçip adedi yazın; HER CİHAZ İÇİN AYRI İŞ EMRİ açılır ve her birinde Servis Bakım Formu doldurulur. X-Ray'de seri kapanışta zorunlu, kapı dedektöründe değil."
-          : "Cihaz türü, marka, model ve adedi girin; seçili cari altında o kadar cihaz kartı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
+          : satirdaSeri
+            ? "Cihaz türü, marka, model ve adedi girin; her cihazın satırında seriyi okutun ya da yazın. Seri boş bırakılırsa kapanışta girilir — seri girilmeden iş kapatılamaz."
+            : "Cihaz türü, marka, model ve adedi girin; seçili cari altında o kadar cihaz kartı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
       }
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={8}>
@@ -187,10 +250,19 @@ export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bak
                     <Col xs={24} sm={6}>
                       <Typography.Text>
                         Cihaz {i + 1}
-                        <Typography.Text type="secondary"> · seri kapanışta</Typography.Text>
+                        {!satirdaSeri && <Typography.Text type="secondary"> · seri kapanışta</Typography.Text>}
                       </Typography.Text>
                     </Col>
-                    <Col xs={24} sm={18}>
+                    {satirdaSeri && (
+                      <Col xs={24} sm={9}>
+                        <Form.Item name={["cihaz_gruplari", k, "cihazlar", i, "seri_no"]} style={{ marginBottom: 0 }}>
+                          <SatirSeriKutusu
+                            onKaynak={(kaynak) => form.setFieldValue(["cihaz_gruplari", k, "cihazlar", i, "seri_kaynak"], kaynak)}
+                          />
+                        </Form.Item>
+                      </Col>
+                    )}
+                    <Col xs={24} sm={satirdaSeri ? 9 : 18}>
                       <Form.Item name={["cihaz_gruplari", k, "cihazlar", i, "notlar"]} style={{ marginBottom: 0 }}>
                         <Input maxLength={4000} placeholder="Cihaz notu (yer, kat, kapı vb. — isteğe bağlı)" />
                       </Form.Item>
@@ -204,7 +276,9 @@ export function CihazGruplariAlani({ birim, bakimFormlu }: { birim?: string; bak
           Marka/model ile cihaz ekle
         </Button>
         {toplam > 0 && (
-          <Typography.Text type="secondary">Bu cari altında toplam {toplam} cihaz açılacak; serileri kapanışta girilecek.</Typography.Text>
+          <Typography.Text type="secondary">
+            Bu cari altında toplam {toplam} cihaz açılacak{satirdaSeri ? "" : "; serileri kapanışta girilecek"}.
+          </Typography.Text>
         )}
       </Space>
     </Form.Item>
@@ -218,7 +292,35 @@ export interface SerisizCihaz {
   notlar?: string;
 }
 
-/** Formdaki grupları cihaz cihaz gövdeye çevirir (marka, model ve adedi dolu olanlar). */
+export interface SeriliCihaz {
+  seri_no: string;
+  kaynak: OkumaKaynagi;
+  marka: string;
+  model: string;
+  notlar?: string;
+}
+
+/** Satırda serisi girilmiş cihazlar (Güvenlik normal iş, 2026-12-04). */
+export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCihaz[] {
+  const sonuc: SeriliCihaz[] = [];
+  for (const g of Object.values(gruplar ?? {})) {
+    const marka = g?.marka?.trim();
+    const model = g?.model?.trim();
+    const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
+    if (!marka || !model) continue;
+    for (let i = 0; i < adet; i++) {
+      const c = g.cihazlar?.[i];
+      const seri = c?.seri_no?.trim();
+      if (!seri) continue;
+      const notlar = c?.notlar?.trim();
+      sonuc.push({ seri_no: seri, kaynak: c?.seri_kaynak ?? "ELLE", marka, model, ...(notlar ? { notlar } : {}) });
+    }
+  }
+  return sonuc;
+}
+
+/** Formdaki grupları cihaz cihaz gövdeye çevirir (marka, model ve adedi dolu,
+ * satırda serisi girilmemiş olanlar). */
 export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bakimFormlu = false): SerisizCihaz[] {
   const sonuc: SerisizCihaz[] = [];
   for (const g of Object.values(gruplar ?? {})) {
@@ -227,6 +329,7 @@ export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bak
     const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
     if (!marka || !model || adet < 1) continue;
     for (let i = 0; i < adet; i++) {
+      if (g.cihazlar?.[i]?.seri_no?.trim()) continue;
       const notlar = g.cihazlar?.[i]?.notlar?.trim();
       sonuc.push({
         marka,

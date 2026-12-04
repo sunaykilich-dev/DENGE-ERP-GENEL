@@ -78,6 +78,7 @@ import { birimAksesuarlari, CihazBilgisiAlanlari } from "../components/CihazBilg
 import {
   type CihazGrubu,
   CihazGruplariAlani,
+  seriliCihazlar,
   serisizCihazlarGovdesi,
   topluBakimGruplari,
 } from "../components/CihazGruplari";
@@ -238,6 +239,10 @@ export default function ServisIsFormu({
   const nitelikVar = nitelikSorulur(birim, turDegeri);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
   const tekCihaz = turDegeri === "PB";
+  // 2026-12-04 sahip isteği: Güvenlik normal işte seri üstteki okutma kutusunda
+  // değil, cihaz satırında (Cihaz 1, 2 …) girilir.
+  const satirdaSeri = !duzenleme && birim === "GUVENLIK" && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu;
+  const cihazGruplari: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
   const elleGerekce = Form.useWatch("elle_gerekce", form);
   const tayinKisiler = Form.useWatch("tayin_kisiler", form);
   const tayinAdaylari = useQuery({
@@ -257,7 +262,9 @@ export default function ServisIsFormu({
   );
   const kaynakBul = (s: string): OkumaKaynagi | null =>
     mevcutAnahtarlar.has(seriAnahtari(s)) ? null : (kaynaklar[seriAnahtari(s)] ?? "ELLE");
-  const elleSeriVar = (seriler ?? []).some((s) => kaynakBul(s) === "ELLE");
+  const elleSeriVar =
+    (seriler ?? []).some((s) => kaynakBul(s) === "ELLE") ||
+    (satirdaSeri && seriliCihazlar(cihazGruplari).some((c) => c.kaynak === "ELLE"));
   const seriEtiketleri = Object.fromEntries([
     ...(mevcut?.seriler ?? []).map((s) => [seriAnahtari(s.seri_no), s.okuma_etiketi ?? "eski kayıt"]),
     ...(seriler ?? [])
@@ -441,6 +448,23 @@ export default function ServisIsFormu({
 
   function govdeKur(v: FormDegeri): IsGirdisi {
     const { duz, okumalar } = seriAyir(v);
+    // Satırda girilen seriler (Güvenlik): kaynağı satırdan; marka/model/not cihaz bilgisine.
+    const satir = satirdaSeri ? seriliCihazlar(v.cihaz_gruplari) : [];
+    for (const c of satir) {
+      if (c.kaynak === "OKUTMA") okumalar.push({ seri_no: c.seri_no, okuma_kaynagi: "OKUTMA" });
+      else if (v.elle_gerekce)
+        okumalar.push({
+          seri_no: c.seri_no,
+          okuma_kaynagi: "ELLE",
+          elle_gerekce: v.elle_gerekce,
+          elle_aciklama: v.elle_aciklama?.trim() || null,
+        });
+      else duz.push(c.seri_no);
+    }
+    const bilgiler = [
+      ...cihazBilgileriKur(v),
+      ...satir.map((c) => ({ seri_no: c.seri_no, marka: c.marka, model: c.model, ...(c.notlar ? { notlar: c.notlar } : {}) })),
+    ];
     const irtibatAyni =
       !!onerilenIrtibat && (v.iletisim_ad ?? "").trim() === onerilenIrtibat.ad.trim();
     return {
@@ -459,7 +483,7 @@ export default function ServisIsFormu({
       sistem: v.sistem?.trim() || null,
       aciklama: v.aciklama?.trim() || null,
       seriler: duz,
-      ...(cihazBilgileriKur(v).length ? { cihaz_bilgileri: cihazBilgileriKur(v) } : {}),
+      ...(bilgiler.length ? { cihaz_bilgileri: bilgiler } : {}),
       ...(serisizCihazlarGovdesi(v.cihaz_gruplari).length
         ? { serisiz_cihazlar: serisizCihazlarGovdesi(v.cihaz_gruplari, bakimFormlu) }
         : {}),
@@ -657,6 +681,15 @@ export default function ServisIsFormu({
       message.error("Müşteri seçin");
       return;
     }
+    if (
+      satirdaSeri &&
+      okutmaZorunlu &&
+      !seriliCihazlar(v.cihaz_gruplari).length &&
+      !serisizCihazlarGovdesi(v.cihaz_gruplari).length
+    ) {
+      message.error("En az bir cihaz ekleyin (Marka/model ile cihaz ekle)");
+      return;
+    }
     setGonderiliyor(true);
     try {
       if (duzenleme) await duzenlemeKaydet(v);
@@ -801,7 +834,7 @@ export default function ServisIsFormu({
         <Input.TextArea rows={3} maxLength={4000} />
       </Form.Item>
       <Form.Item
-        hidden={bakimFormlu}
+        hidden={bakimFormlu || satirdaSeri}
         name="seriler"
         label={tekCihaz ? "Cihaz seri numarası" : "Cihazlar (seri numaraları)"}
         required={okutmaZorunlu && !duzenleme}
@@ -817,7 +850,13 @@ export default function ServisIsFormu({
               const dolu = (v ?? []).filter((s) => s.trim());
               if (tekCihaz && dolu.length > 1)
                 return Promise.reject(new Error("Planlı bakımda tek cihaz olur"));
-              if (okutmaZorunlu && !duzenleme && !dolu.length && !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length)
+              if (
+                okutmaZorunlu &&
+                !duzenleme &&
+                !satirdaSeri &&
+                !dolu.length &&
+                !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length
+              )
                 return Promise.reject(
                   new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),
                 );
@@ -857,7 +896,7 @@ export default function ServisIsFormu({
           )}
         </Row>
       )}
-      {kutukBirimi && (kutukCihazlari.data?.length ?? 0) > 0 && (
+      {kutukBirimi && !satirdaSeri && (kutukCihazlari.data?.length ?? 0) > 0 && (
         <Form.Item
           label="Kütükteki cihazdan seç"
           extra={
@@ -931,7 +970,7 @@ export default function ServisIsFormu({
         </Form.Item>
       )}
       {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu && (
-        <CihazGruplariAlani birim={birim} bakimFormlu={false} />
+        <CihazGruplariAlani birim={birim} bakimFormlu={false} satirdaSeri={satirdaSeri} />
       )}
       {bakimFormlu && (
         <Alert
