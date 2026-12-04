@@ -243,6 +243,11 @@ export default function ServisIsFormu({
   // değil, cihaz satırında (Cihaz 1, 2 …) girilir.
   const satirdaSeri = !duzenleme && birim === "GUVENLIK" && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu;
   const cihazGruplari: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
+  // Güvenlik'te Bakım seçili kalmışsa (birim sonradan değiştiyse) temizlenir.
+  useEffect(() => {
+    if (!duzenleme && birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM")
+      form.setFieldValue("tur", undefined);
+  }, [birim, turDegeri, duzenleme, form]);
   const elleGerekce = Form.useWatch("elle_gerekce", form);
   const tayinKisiler = Form.useWatch("tayin_kisiler", form);
   const tayinAdaylari = useQuery({
@@ -704,7 +709,9 @@ export default function ServisIsFormu({
       (t.ekrandan || t.kod === mevcut?.tur) &&
       (!yalnizKurulum || t.kod === KURULUM) &&
       // Birime özel tür (ör. Frekans Ayarlama: Telekom) yalnız o birim seçiliyken.
-      (!t.birimler || t.kod === mevcut?.tur || (!!birim && t.birimler.includes(birim))),
+      (!t.birimler || t.kod === mevcut?.tur || (!!birim && t.birimler.includes(birim))) &&
+      // 2026-12-04 sahip isteği: Güvenlik bakımı yalnız "Bakım Açılışı" sekmesinden açılır.
+      !(!duzenleme && birim === "GUVENLIK" && t.kod === "PLANSIZ_BAKIM"),
   );
 
   if (sozlukBekleniyor) {
@@ -834,7 +841,8 @@ export default function ServisIsFormu({
         <Input.TextArea rows={3} maxLength={4000} />
       </Form.Item>
       <Form.Item
-        hidden={bakimFormlu || satirdaSeri}
+        // Birim seçilmeden eski okutma kutusu görünmez (2026-12-04).
+        hidden={bakimFormlu || satirdaSeri || (!duzenleme && !birim)}
         name="seriler"
         label={tekCihaz ? "Cihaz seri numarası" : "Cihazlar (seri numaraları)"}
         required={okutmaZorunlu && !duzenleme}
