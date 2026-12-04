@@ -28,3 +28,12 @@ Migration: `fda000000001`. Test: `backend/tests/integration/test_kiralama_gelist
 | Cihaz tipi | `service_order_serials.cihaz_tipi` (serbest metin, fdb000000001). Her birimde açılışta, cihaz bilgisi penceresinde girilir; Güvenlik'te seçilen cihaz türünün adı yazılır. Öneri listesi birime göre (Haberleşme: El telsizi, Araç telsizi, Sabit telsiz, Röle / tekrarlayıcı, Baz istasyonu, Anten, Telsiz aksesuarı; Güvenlik: X-Ray, Kapı/El dedektörü, Araç altı, Bomba dedektörü, Kamera, Kayıt cihazı, Turnike; POC, Mobilite, Araç Takip, Set Bariyer için ayrı listeler) + o birimde daha önce elle yazılanlar. |
 | Görünüm | Servis işleri listesinde (ve aynı listeyi kullanan Bakım, İş Emri Onayı vb.) "Ekipman" sütununda serinin altında; iş detayında cihaz kartında; saha iş kartında. Eski işlerde boş. |
 | Marka / model | Kutuya doğrudan yazılır; listedekiler öneri olarak çıkar ("Diğer" seçmek gerekmez). |
+
+## Ek (aynı gün): Operasyon Merkezi tayin süresi
+İstek: "Kritik işte 1 gün, diğer işlerde 2 gün; bizde öyle hızlı aksiyon alınmıyor. Bakım için süre saymasın, aylık planlıyoruz; sadece ayın son haftası yapılmadı diye uyarsın."
+
+| Konu | Karar |
+|---|---|
+| Eşik | Parametreler'de mesai günü: `servis_tayin_suresi_kritik_gun` = 1, `servis_tayin_suresi_gun` = 2 (eski dakika ayarları kalktı). 1 gün = mesai penceresi (08:30–18:00 → 570 dk); gece ve hafta sonu sayılmaz. |
+| Bakım | PB ve Bakım işlerinde tayin süresi sayılmaz. İş, açıldığı ayın son 7 gününe girince hâlâ tayinsizse "gecikti" (ekran, menü rozeti, TAYIN_GECIKTI bildirimi). |
+| Canlı | Migration yok. Canlıda eski dakika ayarı kaydedilmişse yok sayılır; yeni varsayılanlar (1/2 gün) geçerli olur. |
