@@ -53,6 +53,7 @@ from app.models.teknik_servis import (
 )
 from app.permissions import SCOPE_OWN_JOBS, SERVIS_YAZMA_IZINLERI
 from app.services import settings as ayar_svc
+from app.services import sirketler
 from app.services.normalize import normalize_seri, tr_normkey
 from app.services.statemachine import SERVIS_IS_EMRI, IzinsizGecis
 from app.services.teknik_servis import (
@@ -332,6 +333,37 @@ class CihazGrubu:
     adet: int
 
 
+# Servis Bakım Formu / form sıra no yalnız Güvenlik Sistemleri işinde (2026-12-03).
+FORMLU_BIRIMLER = ("GUVENLIK",)
+
+
+def _form_sablonu(
+    so: ServiceOrder, satir: ServiceOrderSerial, sablon: str | None, tur: str | None = None
+) -> dict | None:
+    """Güvenlik Bakım işindeki cihaza Servis Bakım Formu (şablon seçilmediyse tahmin)."""
+    if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
+        return None
+    from app.services.teknik_servis import servis_bakim_formu as sbf
+
+    if tur is not None:
+        if tur not in sbf.CIHAZ_TURLERI:
+            raise ServisGirdiHatasi(f"Bilinmeyen cihaz türü: {tur}")
+        return sbf.bos_form(tur if tur in sbf.FORMLU_TURLER else None, tur)
+    sec = sbf.sablon_dogrula(sablon) or sbf.sablon_tahmin(satir.marka, satir.model)
+    return sbf.bos_form(sec)
+
+
+async def _formlari_ata(db: AsyncSession, so: ServiceOrder) -> None:
+    """Formu atanmamış cihazlara (seriyle açılan) Servis Bakım Formu atar."""
+    if so.birim not in FORMLU_BIRIMLER or so.tur != "PLANSIZ_BAKIM":
+        return
+    for satir in await aktif_seriler(db, so):
+        # Serisiz satır açılışta türüyle gelir (formsuz tür bilinçli None değil, kayıt taşır).
+        if satir.bakim_formu is None and satir.seri_no is not None:
+            satir.bakim_formu = _form_sablonu(so, satir, None)
+    await db.flush()
+
+
 def cihaz_gruplari_dogrula(tur: str, gruplar: list[CihazGrubu]) -> int:
     """Grupların toplam cihaz sayısı. Seri zorunlu türde (PB, atölye) grup yok."""
     if not gruplar:
@@ -403,6 +435,9 @@ class ServisIsiGirdisi:
     devralinan_seriler: frozenset[str] = frozenset()
     # 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet).
     cihaz_gruplari: list[CihazGrubu] = field(default_factory=list)
+    # 2026-12-03: seri olmadan açılan TEK TEK cihazlar (açılış formunda her
+    # cihazın kartı): marka, model, `bakim_sablonu` ve cihaz bilgisi alanları.
+    serisiz_cihazlar: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _bos(deger: str | None) -> str | None:
@@ -491,7 +526,13 @@ async def olustur(
 
     okumalar = seri_okutma.okuma_haritasi(girdi.seri_okumalari)
     seriler = seri_listesi([*girdi.seriler, *(o.seri_no for o in girdi.seri_okumalari)])
-    serisiz = cihaz_gruplari_dogrula(girdi.tur, girdi.cihaz_gruplari)
+    serisiz = cihaz_gruplari_dogrula(
+        girdi.tur,
+        [
+            *girdi.cihaz_gruplari,
+            *(CihazGrubu(c.get("marka"), c.get("model"), 1) for c in girdi.serisiz_cihazlar),
+        ],
+    )
     if girdi.okutma_denetimi and (seriler or not serisiz):
         await seri_okutma.acilis_dogrula(
             db,
@@ -546,6 +587,9 @@ async def olustur(
         created_by=user.id if user is not None else None,
         updated_by=user.id if user is not None else None,
     )
+    # 2026-12-03: Güvenlik işi Teknik Servis / Servis Bakım Formu sıra no alır.
+    if girdi.birim in FORMLU_BIRIMLER:
+        so.form_no = await numara.form_no(db)
     db.add(so)
     await db.flush()
     for seri in seriler:
@@ -569,7 +613,23 @@ async def olustur(
                     created_by=user.id if user is not None else None,
                 )
             )
+    if girdi.serisiz_cihazlar:
+        from app.services.teknik_servis import cihaz_notlari
+
+        for c in girdi.serisiz_cihazlar:
+            satir = ServiceOrderSerial(
+                service_order_id=so.id,
+                seri_no=None,
+                seri_norm=None,
+                created_by=user.id if user is not None else None,
+            )
+            cihaz_notlari.uygula(satir, c, so.birim)
+            satir.bakim_formu = _form_sablonu(
+                so, satir, c.get("bakim_sablonu"), c.get("cihaz_turu")
+            )
+            db.add(satir)
     await db.flush()
+    await _formlari_ata(db, so)
     await gecmis.olay_yaz(
         db,
         so,
@@ -1036,6 +1096,7 @@ async def serileri_yaz(
         raise ServisGirdiHatasi("Gerekçeye irtibat adı veya telefonu yazılamaz") from exc
     # Yeni seri kütükte varsa ekipman bağı ve kayıtlı frekans gelir (KARARLAR §12).
     await cihaz_bilgisi.kutukten_doldur(db, so, user=user, clock=clock)
+    await _formlari_ata(db, so)
     return await aktif_seriler(db, so)
 
 
@@ -1560,6 +1621,83 @@ async def ayni_lokasyon_acik_isler(
         {"id": s.id, "so_no": s.so_no, "status": s.status, "konu": s.konu}
         for s in (await db.scalars(stmt)).all()
     ]
+
+
+ONCEKI_IS_SINIRI = 20
+SONUC_ADLARI = {
+    "COZULDU": "Çözüldü",
+    "COZULEMEDI": "Çözülemedi",
+    "TEKRAR_GIDILECEK": "Tekrar gidilecek",
+    "TEKLIF_SUNULACAK": "Teklif sunulacak",
+}
+
+
+async def onceki_isler(
+    db: AsyncSession, user: User, so: ServiceOrder, *, sinir: int = ONCEKI_IS_SINIRI
+) -> list[dict[str, Any]]:
+    """Aynı cari + lokasyondaki ÖNCEKİ işler (2026-12-04 sahip isteği).
+
+    İş detayına giren herkese (saha personeli, şef) hatırlatma: kişinin kendi iş
+    kapsamı uygulanmaz, yalnız etkin şirketin birimleriyle sınırlanır (şirket
+    ayrımı sürer). Her satırın `erisim`i, kişinin o işi açıp açamayacağıdır;
+    açamadığı işin numarası link olmadan gösterilir. Lokasyonsuz işte cari geneli.
+    Maliyet/fiyat ve kişi bilgisi dönmez.
+    """
+    if so.customer_id is None:
+        return []
+    stmt = select(ServiceOrder).where(
+        ServiceOrder.is_deleted.is_(False),
+        ServiceOrder.customer_id == so.customer_id,
+        ServiceOrder.id != so.id,
+    )
+    if so.address_id is not None:
+        stmt = stmt.where(ServiceOrder.address_id == so.address_id)
+    sirket = sirketler.etkin_birimler(user)
+    if sirket is not None:
+        stmt = stmt.where(ServiceOrder.birim.in_(sorted(sirket)))
+    tarih = func.coalesce(ServiceOrder.reported_at, ServiceOrder.created_at)
+    stmt = stmt.order_by(tarih.desc(), ServiceOrder.id.desc()).limit(sinir)
+    isler = list((await db.scalars(stmt)).all())
+    if not isler:
+        return []
+    kimlikler = [s.id for s in isler]
+    secim = select(ServiceOrder.id).where(ServiceOrder.id.in_(kimlikler))
+    erisilen = set((await db.scalars(kapsam.kapsam_isler(secim, user, ServiceOrder.id))).all())
+    sonuclar: dict[int, ServiceResult] = {}
+    for r in (
+        await db.scalars(
+            select(ServiceResult)
+            .where(
+                ServiceResult.service_order_id.in_(kimlikler),
+                ServiceResult.gecersiz_at.is_(None),
+            )
+            .order_by(ServiceResult.id)
+        )
+    ).all():
+        sonuclar[r.service_order_id] = r  # en son geçerli sonuç
+    cikti = []
+    for s in isler:
+        r = sonuclar.get(s.id)
+        an = s.reported_at or s.created_at
+        islem = (r.yapilan_islem or "").strip() if r else ""
+        cikti.append(
+            {
+                "id": s.id,
+                "so_no": s.so_no,
+                "birim": s.birim,
+                "tur": s.tur,
+                "tur_adi": TUR_ADLARI.get(s.tur, s.tur),
+                "status": s.status,
+                "durum_adi": DURUM_ADLARI.get(s.status, s.status),
+                "konu": s.konu,
+                "tarih": an.isoformat() if an else None,
+                "sonuc": r.sonuc if r else None,
+                "sonuc_adi": SONUC_ADLARI.get(r.sonuc, r.sonuc) if r else None,
+                "yapilan_islem": (islem[:300] + "…") if len(islem) > 300 else (islem or None),
+                "erisim": s.id in erisilen,
+            }
+        )
+    return cikti
 
 
 # --- Liste sorgusu (TS-026) ----------------------------------------------------------

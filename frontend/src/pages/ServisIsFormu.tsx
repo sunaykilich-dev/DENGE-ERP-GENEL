@@ -75,7 +75,13 @@ import MusteriLokasyonSecici, {
 } from "../components/MusteriLokasyonSecici";
 import { aksesuarTemizle } from "../components/AksesuarSecici";
 import { birimAksesuarlari, CihazBilgisiAlanlari } from "../components/CihazBilgileri";
-import { type CihazGrubu, CihazGruplariAlani, cihazGruplariGovdesi } from "../components/CihazGruplari";
+import {
+  type CihazGrubu,
+  CihazGruplariAlani,
+  seriliCihazlar,
+  serisizCihazlarGovdesi,
+  topluBakimGruplari,
+} from "../components/CihazGruplari";
 import SeriOkutucu, { seriAnahtari } from "../components/SeriOkutucu";
 import { ELLE_GEREKCELERI, type ElleGerekce, type SeriOkumasi } from "../components/barkod/elleGerekce";
 import type { OkumaKaynagi } from "../components/barkod/okuyucuAlgilama";
@@ -115,7 +121,9 @@ interface FormDegeri {
   tayin_kisiler?: number[];
   tayin_sorumlu?: number;
   /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
-  cihaz_gruplari?: CihazGrubu[];
+  cihaz_gruplari?: Record<string, CihazGrubu>;
+  /** 2026-12-03: Güvenlik toplu bakımda tayin (takım lideri ya da personel). */
+  bakim_tayin?: number[];
 }
 
 const GECIS_GEREKCE_ALT = 10;
@@ -219,11 +227,22 @@ export default function ServisIsFormu({
   const musteri = Form.useWatch("musteri", form);
   const kategoriDegeri = Form.useWatch("kategori", form);
   const turDegeri = Form.useWatch("tur", form);
-  const tayinKisileri: number[] | undefined = Form.useWatch("tayin_kisiler", form);
+  // 2026-12-03: Güvenlik Bakım işinde her cihaza Servis Bakım Formu açılır.
+  const bakimFormlu = !duzenleme && birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM";
+  // Toplu bakımda tayin: takım liderleri önce, sonra personel (planlama yetkisi istemez).
+  const bakimAdaylari = useQuery({
+    queryKey: ["toplu-bakim-adaylari", birim],
+    queryFn: () => teknikServisApi.topluBakimAdaylari(birim),
+    enabled: bakimFormlu && !!birim,
+  });
   const gecis = !!Form.useWatch("gecis_kaydi", form) && gecisYetkili;
   const nitelikVar = nitelikSorulur(birim, turDegeri);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
   const tekCihaz = turDegeri === "PB";
+  // 2026-12-04 sahip isteği: Güvenlik normal işte seri üstteki okutma kutusunda
+  // değil, cihaz satırında (Cihaz 1, 2 …) girilir.
+  const satirdaSeri = !duzenleme && birim === "GUVENLIK" && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu;
+  const cihazGruplari: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
   const elleGerekce = Form.useWatch("elle_gerekce", form);
   const tayinKisiler = Form.useWatch("tayin_kisiler", form);
   const tayinAdaylari = useQuery({
@@ -243,7 +262,9 @@ export default function ServisIsFormu({
   );
   const kaynakBul = (s: string): OkumaKaynagi | null =>
     mevcutAnahtarlar.has(seriAnahtari(s)) ? null : (kaynaklar[seriAnahtari(s)] ?? "ELLE");
-  const elleSeriVar = (seriler ?? []).some((s) => kaynakBul(s) === "ELLE");
+  const elleSeriVar =
+    (seriler ?? []).some((s) => kaynakBul(s) === "ELLE") ||
+    (satirdaSeri && seriliCihazlar(cihazGruplari).some((c) => c.kaynak === "ELLE"));
   const seriEtiketleri = Object.fromEntries([
     ...(mevcut?.seriler ?? []).map((s) => [seriAnahtari(s.seri_no), s.okuma_etiketi ?? "eski kayıt"]),
     ...(seriler ?? [])
@@ -427,6 +448,23 @@ export default function ServisIsFormu({
 
   function govdeKur(v: FormDegeri): IsGirdisi {
     const { duz, okumalar } = seriAyir(v);
+    // Satırda girilen seriler (Güvenlik): kaynağı satırdan; marka/model/not cihaz bilgisine.
+    const satir = satirdaSeri ? seriliCihazlar(v.cihaz_gruplari) : [];
+    for (const c of satir) {
+      if (c.kaynak === "OKUTMA") okumalar.push({ seri_no: c.seri_no, okuma_kaynagi: "OKUTMA" });
+      else if (v.elle_gerekce)
+        okumalar.push({
+          seri_no: c.seri_no,
+          okuma_kaynagi: "ELLE",
+          elle_gerekce: v.elle_gerekce,
+          elle_aciklama: v.elle_aciklama?.trim() || null,
+        });
+      else duz.push(c.seri_no);
+    }
+    const bilgiler = [
+      ...cihazBilgileriKur(v),
+      ...satir.map((c) => ({ seri_no: c.seri_no, marka: c.marka, model: c.model, ...(c.notlar ? { notlar: c.notlar } : {}) })),
+    ];
     const irtibatAyni =
       !!onerilenIrtibat && (v.iletisim_ad ?? "").trim() === onerilenIrtibat.ad.trim();
     return {
@@ -445,9 +483,9 @@ export default function ServisIsFormu({
       sistem: v.sistem?.trim() || null,
       aciklama: v.aciklama?.trim() || null,
       seriler: duz,
-      ...(cihazBilgileriKur(v).length ? { cihaz_bilgileri: cihazBilgileriKur(v) } : {}),
-      ...(cihazGruplariGovdesi(v.cihaz_gruplari).length
-        ? { cihaz_gruplari: cihazGruplariGovdesi(v.cihaz_gruplari) }
+      ...(bilgiler.length ? { cihaz_bilgileri: bilgiler } : {}),
+      ...(serisizCihazlarGovdesi(v.cihaz_gruplari).length
+        ? { serisiz_cihazlar: serisizCihazlarGovdesi(v.cihaz_gruplari, bakimFormlu) }
         : {}),
       ...(okumalar.length ? { seri_okumalari: okumalar } : {}),
       ...(nitelikSorulur(v.birim, v.tur) ? { nitelikler: v.nitelikler ?? [] } : {}),
@@ -486,7 +524,35 @@ export default function ServisIsFormu({
     });
   }
 
+  async function topluBakimKaydet(v: FormDegeri) {
+    // Güvenlik toplu bakım: her cihaz için ayrı iş emri (2026-12-03).
+    const { serisiz_cihazlar: _s, seriler: _r, cihaz_bilgileri: _c, atamalar: _a, ...temel } = govdeKur(v);
+    const adaylar = bakimAdaylari.data ?? [];
+    const secilen = v.bakim_tayin ?? [];
+    const ilkTeknisyen = secilen.find((id) => adaylar.find((k) => k.id === id)?.saha_rolu !== "SEF");
+    try {
+      const r = await teknikServisApi.topluBakim({
+        ...temel,
+        gruplar: topluBakimGruplari(v.cihaz_gruplari),
+        atamalar: secilen.map((id) => ({
+          user_id: id,
+          rol: adaylar.find((k) => k.id === id)?.saha_rolu === "SEF" ? "SEF" : "TEKNISYEN",
+          is_lead: id === ilkTeknisyen,
+        })),
+      });
+      message.success(`${r.adet} bakım iş emri açıldı${secilen.length ? " ve tayin edildi" : ""}`);
+      onVazgec();
+      navigate(`/servis-isleri?birim=GUVENLIK&tur=PLANSIZ_BAKIM&siralama=yeni&q=${encodeURIComponent(v.konu.trim())}`);
+    } catch (e) {
+      message.error((e as Error).message);
+    }
+  }
+
   async function yeniKaydet(v: FormDegeri, mukerrerGec = false) {
+    if (bakimFormlu && topluBakimGruplari(v.cihaz_gruplari).length) {
+      await topluBakimKaydet(v);
+      return;
+    }
     const govde = { ...govdeKur(v), mukerrer_gec: mukerrerGec };
     try {
       const sonuc =
@@ -583,7 +649,7 @@ export default function ServisIsFormu({
     if (kapali || v.gerekce || degisen.kategori) degisen.gerekce = v.gerekce?.trim() || undefined;
     const ayrik = seriAyir(v);
     const yeniSeriler = ayrik.tum;
-    const eskiSeriler = mevcut.seriler.map((s) => s.seri_no);
+    const eskiSeriler = mevcut.seriler.flatMap((s) => (s.seri_no ? [s.seri_no] : []));
     const seriDegisti = JSON.stringify(yeniSeriler) !== JSON.stringify(eskiSeriler);
     try {
       let sonuc: IsDetayi = mevcut;
@@ -613,6 +679,15 @@ export default function ServisIsFormu({
   async function gonder(v: FormDegeri) {
     if (!v.musteri?.musteriId) {
       message.error("Müşteri seçin");
+      return;
+    }
+    if (
+      satirdaSeri &&
+      okutmaZorunlu &&
+      !seriliCihazlar(v.cihaz_gruplari).length &&
+      !serisizCihazlarGovdesi(v.cihaz_gruplari).length
+    ) {
+      message.error("En az bir cihaz ekleyin (Marka/model ile cihaz ekle)");
       return;
     }
     setGonderiliyor(true);
@@ -759,6 +834,7 @@ export default function ServisIsFormu({
         <Input.TextArea rows={3} maxLength={4000} />
       </Form.Item>
       <Form.Item
+        hidden={bakimFormlu || satirdaSeri}
         name="seriler"
         label={tekCihaz ? "Cihaz seri numarası" : "Cihazlar (seri numaraları)"}
         required={okutmaZorunlu && !duzenleme}
@@ -774,7 +850,13 @@ export default function ServisIsFormu({
               const dolu = (v ?? []).filter((s) => s.trim());
               if (tekCihaz && dolu.length > 1)
                 return Promise.reject(new Error("Planlı bakımda tek cihaz olur"));
-              if (okutmaZorunlu && !duzenleme && !dolu.length && !cihazGruplariGovdesi(form.getFieldValue("cihaz_gruplari")).length)
+              if (
+                okutmaZorunlu &&
+                !duzenleme &&
+                !satirdaSeri &&
+                !dolu.length &&
+                !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length
+              )
                 return Promise.reject(
                   new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),
                 );
@@ -814,7 +896,7 @@ export default function ServisIsFormu({
           )}
         </Row>
       )}
-      {kutukBirimi && (kutukCihazlari.data?.length ?? 0) > 0 && (
+      {kutukBirimi && !satirdaSeri && (kutukCihazlari.data?.length ?? 0) > 0 && (
         <Form.Item
           label="Kütükteki cihazdan seç"
           extra={
@@ -887,12 +969,22 @@ export default function ServisIsFormu({
           </Space>
         </Form.Item>
       )}
-      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && <CihazGruplariAlani birim={birim} />}
-      {!duzenleme && turDegeri === "PLANSIZ_BAKIM" && !(tayinYetkili && tayinKisileri?.length) && (
-        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
-          Bakım işi, tayin seçilmezse birimin Saha ve Operasyon Takım Liderine tayin edilir. Ay sonuna 10 gün kala
-          &quot;Tarihi yaklaşan bakım&quot; uyarısı çıkar.
-        </Typography.Paragraph>
+      {!duzenleme && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu && (
+        <CihazGruplariAlani birim={birim} bakimFormlu={false} satirdaSeri={satirdaSeri} />
+      )}
+      {bakimFormlu && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="Güvenlik bakımları Bakım Açılışı ekranından açılır"
+          description={
+            <span>
+              Cari seçip cihaz türü, marka/model ve adet girin; her cihaz için ayrı iş emri açılır.{" "}
+              <a onClick={() => navigate("/bakim-acilisi")}>Bakım Açılışı ekranına git</a>
+            </span>
+          }
+        />
       )}
       <MukerrerUyarisi m={mukerrer} />
 
@@ -998,7 +1090,7 @@ export default function ServisIsFormu({
         </>
       )}
 
-      {tayinYetkili && !uzaktan && (
+      {tayinYetkili && !uzaktan && !bakimFormlu && (
         <>
           <Divider style={{ margin: "8px 0 12px" }} />
           <Row gutter={12}>

@@ -31,6 +31,8 @@ import ServisEkipmanPage from "./pages/ServisEkipmanPage";
 import ServisIsKartiMobil from "./pages/ServisIsKartiMobil";
 import IsEmriOnayiPage from "./pages/IsEmriOnayiPage";
 import KapananIslerPage from "./pages/KapananIslerPage";
+import BakimAcilisiPage from "./pages/BakimAcilisiPage";
+import OncekiIslerPage from "./pages/OncekiIslerPage";
 import YonlendirmelerPage from "./pages/YonlendirmelerPage";
 import ServisIsleriPage from "./pages/ServisIsleriPage";
 import ServisPlanlamaPage from "./pages/ServisPlanlamaPage";
@@ -182,7 +184,9 @@ function KorumaliUygulama() {
         <Route path="/servis-paneli" element={<Navigate to="/ana-panel" replace />} />
         <Route path="/servis-isleri" element={<ServisIsleriPage />} />
         <Route path="/servis-isleri/:id" element={<ServisIsleriPage />} />
+        <Route path="/servis-isleri/:id/onceki-isler" element={<OncekiIslerPage />} />
         <Route path="/kapanan-isler" element={<KapananIslerPage />} />
+        <Route path="/bakim-acilisi" element={<BakimAcilisiPage />} />
         <Route path="/kapanan-isler/:id" element={<KapananIslerPage />} />
         <Route path="/is-emri-onayi" element={<IsEmriOnayiPage />} />
         <Route path="/yonlendirmeler" element={<YonlendirmelerPage />} />

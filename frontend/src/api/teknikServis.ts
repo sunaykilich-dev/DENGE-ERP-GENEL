@@ -42,6 +42,10 @@ export interface FormVerileri {
   olay_turleri: KodAd[];
   /** Cihaz kartındaki aksesuar kutucukları (atölyeyle aynı liste; 2026-11-25). */
   aksesuar_turleri?: KodAd[];
+  /** 2026-12-03: Güvenlik Servis Bakım Formu şablonları. */
+  bakim_formu?: BakimFormuSozlugu;
+  /** 2026-12-03: Güvenlik Teknik Servis Formu kutuları. */
+  teknik_servis_formu?: { servis_turleri: KodAd[]; sonuclar: KodAd[] };
   /** 2026-12-03: birim → izinli aksesuar türleri (Güvenlik'te telsiz aksesuarı yok). */
   birim_aksesuarlari?: Record<string, string[]>;
   /** 2026-11-23: cihazlı işte açılış/kapanış seri okutması (ayar `servis_seri_okutma_zorunlu`). */
@@ -55,6 +59,9 @@ export interface IsSerisi {
   seri_no: string | null;
   seri_norm: string | null;
   seri_bekliyor?: boolean;
+  /** 2026-12-03: Güvenlik bakımında cihazın Servis Bakım Formu (null: istenmiyor). */
+  bakim_formu?: BakimFormuKaydi | null;
+  bakim_formu_tamam?: boolean;
   okuma_kaynagi?: "OKUTMA" | "ELLE" | null;
   elle_gerekce?: string | null;
   elle_aciklama?: string | null;
@@ -71,6 +78,26 @@ export interface IsSerisi {
   /** 2026-11-30: listeden ya da "Diğer" ile elle yazılan marka/model. */
   marka?: string | null;
   model?: string | null;
+}
+
+export interface TeknikServisFormu {
+  servis_turleri: string[];
+  baslangic_saati?: string | null;
+  bitis_saati?: string | null;
+  yapilan_islem?: string | null;
+  sonuc?: string | null;
+  not?: string | null;
+}
+
+export interface BakimFormuKaydi {
+  sablon: string;
+  maddeler: Record<string, { sonuc: string; deger?: string }>;
+  not?: string;
+}
+
+export interface BakimFormuSozlugu {
+  sablonlar: { kod: string; ad: string; maddeler: { kod: string; etiket: string; baslik: boolean; olcum: boolean }[] }[];
+  sonuclar: { kod: string; ad: string }[];
 }
 
 export type CihazDurumu = "CALISIYOR" | "ARIZALI" | "HASARLI" | "PARCA_EKSIK";
@@ -212,6 +239,8 @@ export interface Gecis {
 
 export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
   address_id: number | null;
+  /** 2026-12-03: Güvenlik Teknik Servis / Servis Bakım Formu sıra no. */
+  form_no?: string | null;
   customer_id: number | null;
   contact_id: number | null;
   irtibat: { id: number; full_name: string; unvan: string | null; telefon: string | null } | null;
@@ -360,6 +389,8 @@ export interface IsGirdisi {
   cihaz_bilgileri?: (CihazBilgisi & { seri_no: string })[];
   /** 2026-12-03: seri olmadan açılan cihaz grupları (marka/model + adet). */
   cihaz_gruplari?: { marka: string; model: string; adet: number }[];
+  /** 2026-12-03: seri sonra girilecek tek tek cihazlar (açılıştaki kartlar). */
+  serisiz_cihazlar?: (CihazBilgisi & { bakim_sablonu?: string })[];
 }
 
 /** Haberleşme saha işinin niteliği (sunucu `role_montaj.NITELIK_ADLARI` ile aynı). */
@@ -721,6 +752,30 @@ export const teknikServisApi = {
   roleMontajKaydet: (id: number, degerler: Record<string, unknown>, version: number | null) =>
     api.put<RoleMontajDurumu>(`${isYolu(id)}/role-montaj`, { degerler, version }),
   ac: (g: IsGirdisi) => api.post<IsDetayi>(`${TS}/isler`, g),
+  /** Güvenlik toplu bakım: her cihaz için AYRI iş emri (2026-12-03). */
+  topluBakim: (
+    g: IsGirdisi & {
+      gruplar: {
+        marka: string;
+        model: string;
+        adet: number;
+        cihaz_turu?: string;
+        bakim_sablonu?: string;
+        notlar: (string | null)[];
+      }[];
+    },
+  ) => api.post<{ adet: number; isler: { id: number; so_no: string; form_no: string | null }[] }>(`${TS}/isler/toplu-bakim`, g),
+  /** Bakım açılışı: cihaz türleri ve fiyat listesindeki modeller. */
+  topluBakimKatalogu: () =>
+    api.get<{
+      turler: { kod: string; ad: string; formlu: boolean }[];
+      modeller: { tur: string; marka: string; model: string }[];
+    }>(`${TS}/isler/toplu-bakim/katalog`),
+  /** Toplu bakımda tayin edilebilecekler: takım liderleri önce (planlama yetkisi istemez). */
+  topluBakimAdaylari: (birim: string) =>
+    api.get<{ id: number; ad: string; saha_rolu: string; takim_lideri: boolean }[]>(
+      `${TS}/isler/toplu-bakim/tayin-adaylari?birim=${encodeURIComponent(birim)}`,
+    ),
   uzaktanCozuldu: (g: UzaktanGirdisi) => api.post<IsDetayi>(`${TS}/isler/uzaktan-cozuldu`, g),
   /** Kütükten toplu "Servis işi aç": seçili her ekipman için bir iş (E03-11). */
   ekipmandanAc: (g: {
@@ -783,10 +838,35 @@ export const teknikServisApi = {
     api.get<{ beklemeler: BeklemeSatiri[]; toplam_dk: number }>(`${isYolu(id)}/beklemeler`),
   sonuc: (id: number, g: SonucGirdisi) => api.post<IsDetayi>(`${isYolu(id)}/sonuc`, g),
   gecmis: (id: number) => api.get<Olay[]>(`${isYolu(id)}/gecmis`),
+  /** Aynı cari + lokasyondaki önceki işler (2026-12-04). */
+  oncekiIsler: (id: number, sinir = 20) =>
+    api.get<
+      {
+        id: number;
+        so_no: string;
+        birim: string;
+        tur: string;
+        tur_adi: string;
+        status: string;
+        durum_adi: string;
+        konu: string;
+        tarih: string | null;
+        sonuc: string | null;
+        sonuc_adi: string | null;
+        yapilan_islem: string | null;
+        erisim: boolean;
+      }[]
+    >(`${isYolu(id)}/onceki-isler?sinir=${sinir}`),
   notEkle: (id: number, metin: string) => api.post<Olay>(`${isYolu(id)}/notlar`, { metin }),
   /** Cihazın notu/şikâyeti/durumu/onarım bilgisi (2026-11-24). */
   cihazNotuKaydet: (id: number, seriId: number, g: CihazBilgisi & { seri_no?: string }) =>
     api.patch<IsSerisi>(`${isYolu(id)}/cihazlar/${seriId}`, g),
+  /** Cihazın Servis Bakım Formu (Güvenlik, 2026-12-03). */
+  bakimFormuKaydet: (
+    id: number,
+    seriId: number,
+    g: { sablon: string; maddeler: BakimFormuKaydi["maddeler"]; not?: string; seri_no?: string; ayni_modele: boolean },
+  ) => api.put<{ yazilan: number[]; tamam: boolean }>(`${isYolu(id)}/cihazlar/${seriId}/bakim-formu`, g),
   ekip: (id: number) => api.get<EkipUyesi[]>(`${isYolu(id)}/ekip`),
   ata: (id: number, atamalar: AtamaSatiri[]) =>
     api.put<EkipUyesi[]>(`${isYolu(id)}/atama`, { atamalar }),
@@ -806,6 +886,12 @@ export const teknikServisApi = {
   ziyaretOnayi: (is_idler: number[], g: OnayGirdisi) =>
     api.post<Onay[]>(`${TS}/isler/ziyaret-onayi`, { ...g, is_idler }),
   servisFormuYolu: (id: number) => `${isYolu(id)}/servis-formu.pdf`,
+  /** Güvenlik: Teknik Servis Formu / Servis Bakım Formu (kâğıt düzeni, 2026-12-03). */
+  guvenlikFormuYolu: (id: number) => `${isYolu(id)}/guvenlik-formu.pdf`,
+  teknikServisFormu: (id: number) =>
+    api.get<TeknikServisFormu & { form_no: string | null; kayitli: boolean }>(`${isYolu(id)}/teknik-servis-formu`),
+  teknikServisFormuKaydet: (id: number, g: TeknikServisFormu) =>
+    api.put<TeknikServisFormu>(`${isYolu(id)}/teknik-servis-formu`, g),
   /** Bakım fişi (PB / plansız bakım) ve onarım fişi (arıza / atölye) — S6. */
   bakimFisiYolu: (id: number, fiyatli = false) =>
     `${isYolu(id)}/bakim-fisi.pdf${fiyatli ? "?fiyatli=true" : ""}`,

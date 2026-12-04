@@ -239,18 +239,22 @@ async def seri_gir(
 
 
 async def seri_bekleyen_sayisi(db: AsyncSession, so: ServiceOrder) -> int:
-    from sqlalchemy import func, select
+    """Serisi girilmemiş ve seri şartı olan cihazlar (kapı dedektörü formlu
+    cihazda seri şartı yok — 2026-12-03)."""
+    from sqlalchemy import select
 
-    return int(
-        await db.scalar(
-            select(func.count()).where(
+    from app.services.teknik_servis.servis_bakim_formu import seri_sarti_var_mi
+
+    satirlar = (
+        await db.scalars(
+            select(ServiceOrderSerial).where(
                 ServiceOrderSerial.service_order_id == so.id,
                 ServiceOrderSerial.is_active.is_(True),
                 ServiceOrderSerial.seri_no.is_(None),
             )
         )
-        or 0
-    )
+    ).all()
+    return sum(1 for s in satirlar if seri_sarti_var_mi(s.bakim_formu))
 
 
 async def kapanista_seri_dogrula(

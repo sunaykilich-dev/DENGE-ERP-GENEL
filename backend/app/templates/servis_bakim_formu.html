@@ -1,0 +1,95 @@
+{#
+  Güvenlik Sistemleri — SERVİS BAKIM FORMU (Denge PR.07-FR.08; 2026-12-03).
+  Kâğıt formdaki maddeler (X-Ray / kapı tipi metal dedektör) cihaz başına:
+  ✓ uygun, ✗ uygun değil, — yapılmadı; ölçüm maddelerinde değer.
+  Bağlam: `services/teknik_servis/guvenlik_formlari.bakim_baglam`. FİYATSIZ.
+#}
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>{{ baslik }} {{ form_no }}</title>
+<style>
+{% include "_belge_fontlari.html" %}
+  table.liste { width: 100%; border-collapse: collapse; }
+  table.liste th, table.liste td { border: 0.2mm solid #999; padding: 0.8mm 2mm; text-align: left; vertical-align: top; }
+  table.madde td.i { width: 10mm; text-align: center; font-weight: 700; }
+  table.madde td.alt { padding-left: 6mm; }
+  .cihaz { margin-top: 4mm; break-inside: avoid-page; }
+  .iki { display: flex; gap: 6mm; margin-top: 6mm; break-inside: avoid; }
+  .iki > div { flex: 1; border: 0.2mm solid #999; padding: 2mm; min-height: 24mm; }
+  .iki img { max-height: 18mm; max-width: 60mm; }
+  .altnot { margin-top: 5mm; font-size: 7pt; text-align: center; }
+  .kod { font-size: 7pt; text-align: right; }
+</style>
+</head>
+<body>
+  <div class="ust">
+    <div class="firma">
+      <div class="ad">{{ firma.unvan }}</div>
+      <div>{{ firma.adres }}</div>
+      <div>Tel: {{ firma.telefon }}{% if firma.eposta %} · {{ firma.eposta }}{% endif %}</div>
+    </div>
+    <div class="belge">
+      <div class="baslik">{{ baslik }}</div>
+      <div>SIRA NO: <span class="mono">{{ form_no }}</span></div>
+      <div>TARİH: {{ tarih }}</div>
+      <div>BAŞLANGIÇ SAATİ: {{ form.baslangic_saati or "—" }} · BİTİŞ SAATİ: {{ form.bitis_saati or "—" }}</div>
+    </div>
+  </div>
+
+  <table class="bilgi">
+    <tr><th>ÜNVANI</th><td>{{ s.musteri or "—" }}</td></tr>
+    <tr><th>ADRES / ŞUBE</th><td>
+      {{ s.lokasyon.ad or "" }}{% if s.lokasyon.adres %}{% if s.lokasyon.ad %} — {% endif %}{{ s.lokasyon.adres }}{% endif %}
+      {% if s.lokasyon.ilce or s.lokasyon.il %} ({{ [s.lokasyon.ilce, s.lokasyon.il] | select | join(" / ") }}){% endif %}
+      {% if not s.lokasyon.ad and not s.lokasyon.adres %}—{% endif %}
+    </td></tr>
+  </table>
+
+  <div class="bolum">MARKA / MODEL — SERİ NUMARASI</div>
+  <table class="liste">
+    <thead><tr><th style="width:8mm">#</th><th>MARKA / MODEL</th><th>SERİ NUMARASI</th><th>FORM</th></tr></thead>
+    <tbody>
+    {% for c in cihazlar %}<tr><td>{{ c.sira }}</td><td>{{ c.marka_model }}</td><td class="mono">{{ c.seri }}</td><td>{{ c.sablon or "—" }}</td></tr>
+    {% else %}<tr><td colspan="4">—</td></tr>{% endfor %}
+    </tbody>
+  </table>
+
+  {% for c in cihazlar %}{% if c.maddeler %}
+  <div class="cihaz">
+    <div class="bolum">Cihaz {{ c.sira }} — {{ c.sablon }} — {{ c.marka_model }} — Seri: <span class="mono">{{ c.seri }}</span></div>
+    <table class="liste madde">
+      {% for m in c.maddeler %}
+      <tr>
+        <td class="{% if not m.baslik %}alt{% endif %}">{% if m.baslik %}<strong>{{ m.etiket }}</strong>{% else %}{{ m.etiket }}{% endif %}{% if m.deger %}: <span class="mono">{{ m.deger }}</span>{% endif %}</td>
+        <td class="i">{{ m.isaret }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% if c.not %}<div><strong>NOT:</strong> {{ c.not }}</div>{% endif %}
+  </div>
+  {% endif %}{% endfor %}
+
+  {% if form.not %}<div class="bolum">NOT</div><div style="white-space:pre-wrap">{{ form.not }}</div>{% endif %}
+
+  {% set onay = s.onay %}
+  <div class="iki">
+    <div>
+      <strong>DENGE ELEKTRONİK YETKİLİSİ</strong>
+      <div>İsim / Soy İsim / Ünvan: {{ s.ekip | join(", ") or "—" }}</div>
+    </div>
+    <div>
+      <strong>FİRMA / KURUM YETKİLİSİ</strong>
+      {% if onay %}
+        <div>İsim / Soy İsim / Ünvan: {{ onay.imzalayan_ad or "—" }}{% if onay.imzalayan_unvan %} / {{ onay.imzalayan_unvan }}{% endif %}</div>
+        {% if onay.imza %}<img src="{{ onay.imza }}" alt="İmza">{% elif onay.eksik_nedeni %}<div>İmza alınamadı: {{ onay.eksik_nedeni }}</div>{% endif %}
+      {% else %}
+        <div>İsim / Soy İsim / Ünvan:</div><div>İmza:</div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="altnot">{{ alt_not }}</div>
+  <div class="kod">{{ form_kodu }} · {{ s.so_no }}</div>
+</body>
+</html>

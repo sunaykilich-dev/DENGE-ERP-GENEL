@@ -119,8 +119,10 @@ import { IsEkibiBelgeleri } from "../components/OzlukDosyasi";
 import UlasimPenceresi, { ulasimGerekiyor } from "../components/UlasimPenceresi";
 import { CihazlarBolumu } from "../components/CihazBilgileri";
 import ServisFisiDugmesi, { fisTuru } from "../components/ServisFisiDugmesi";
+import GuvenlikFormuDugmeleri, { guvenlikFormAdi, guvenlikFormluMu } from "../components/GuvenlikFormu";
 import { ServisGozlemleri } from "../components/GozlemFormu";
 import KayitGorevleri from "../components/KayitGorevleri";
+import OncekiIsler from "../components/OncekiIsler";
 import { PlanGecmisiSekmesi, ZamanSekmesi } from "../components/ServisIsSekmeleri";
 import ImzaAlani, { tuvalPng } from "../components/ImzaAlani";
 import ServisParcalari from "../components/ServisParcalari";
@@ -842,12 +844,22 @@ export function IsDetayCekmecesi({
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={yenile} aria-label="Yenile" />
-          {d && (
+          {/* 2026-12-03: Güvenlik işinde fiş/servis formu yerine Denge kâğıt formları. */}
+          {d && guvenlikFormluMu(d.birim) && (
+            <GuvenlikFormuDugmeleri
+              isId={d.id}
+              tur={d.tur}
+              formNo={d.form_no}
+              duzenlenebilir={(yetkili("servis.yaz") || yetkili("servis.saha_yaz")) && d.status !== "KAPATILDI"}
+              etiket={ekran.sm}
+            />
+          )}
+          {d && !guvenlikFormluMu(d.birim) && (
             <Button icon={<FilePdfOutlined />} href={teknikServisApi.servisFormuYolu(d.id)} target="_blank">
               {ekran.sm ? "Servis formu" : ""}
             </Button>
           )}
-          {d && fisTuru(d.tur) && (
+          {d && !guvenlikFormluMu(d.birim) && fisTuru(d.tur) && (
             <ServisFisiDugmesi
               id={d.id}
               tur={fisTuru(d.tur)!}
@@ -1161,6 +1173,7 @@ export function IsDetayCekmecesi({
                           : <Typography.Text type="warning">{TAYIN.tayinEdilmemis}</Typography.Text>}
                       </Descriptions.Item>
                     </Descriptions>
+                    <OncekiIsler isId={d.id} />
                     {d.seriler.length > 0 && (
                       <CihazlarBolumu
                         isId={d.id}
@@ -2676,12 +2689,19 @@ export function ServisIsListesi({
     },
     {
       anahtar: "pdf",
-      ad: secili.length > 1 ? "Ziyaret formu (PDF)" : "Servis formu (PDF)",
+      ad:
+        secili.length > 1
+          ? "Ziyaret formu (PDF)"
+          : tek && guvenlikFormluMu(tek.birim)
+            ? `${guvenlikFormAdi(tek.tur)} (PDF)`
+            : "Servis formu (PDF)",
       ikon: <FilePdfOutlined />,
       yalnizIkon: true,
       devreDisi: !secili.length,
       href: tek
-        ? teknikServisApi.servisFormuYolu(tek.id)
+        ? guvenlikFormluMu(tek.birim)
+          ? teknikServisApi.guvenlikFormuYolu(tek.id)
+          : teknikServisApi.servisFormuYolu(tek.id)
         : secili.length
           ? teknikServisApi.ziyaretFormuYolu(secili)
           : undefined,

@@ -396,6 +396,9 @@ class ServiceOrder(
     __tablename__ = "service_orders"
     __table_args__ = (
         UniqueConstraint("so_no", name="uq_so_no"),
+        Index(
+            "uq_so_form_no", "form_no", unique=True, postgresql_where=text("form_no IS NOT NULL")
+        ),
         UniqueConstraint("source_system", "source_ref", name="uq_so_kaynak"),
         CheckConstraint(birim_check("birim"), name="ck_so_birim"),
         CheckConstraint(_in("tur", SERVIS_TURLERI), name="ck_so_tur"),
@@ -502,6 +505,11 @@ class ServiceOrder(
     )
 
     so_no: Mapped[str] = mapped_column(String(24))
+    # 2026-12-03 (fcz000000001): Teknik Servis / Servis Bakım Formu sıra no
+    # (6 hane, `servis_form_no_seq`); açılışta verilir, fişe basılır.
+    form_no: Mapped[str | None] = mapped_column(String(10))
+    # Güvenlik Teknik Servis Formu alanları (`guvenlik_formlari`; fcz000000001).
+    teknik_servis_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     birim: Mapped[str] = mapped_column(String(20))
     tur: Mapped[str] = mapped_column(String(20))
     kategori: Mapped[str] = mapped_column(String(20))
@@ -745,6 +753,9 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
     # elle; serbest metin, kütükle aynı uzunluk). Onarım fişine basılır.
     marka: Mapped[str | None] = mapped_column(String(60))
     model: Mapped[str | None] = mapped_column(String(80))
+    # 2026-12-03 (fcz000000001): cihazın Servis Bakım Formu (`servis_bakim_formu`).
+    # NULL = form istenmiyor; doluysa formu tamamlanmadan iş kapanmaz.
+    bakim_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class ServiceOrderEvent(Base, PkMixin):
