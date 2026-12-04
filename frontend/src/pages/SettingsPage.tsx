@@ -27,9 +27,10 @@ const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
   {
     baslik: "Servis operasyonu",
     aciklama:
-      "Tayinsiz servis işi bu kadar mesai dakikası bekleyince Operasyon Merkezi'nde \"gecikti\" olur ve " +
-      "anlık e-posta seçen kullanıcılara bildirim gider. Süre yalnız mesai saatinde sayılır.",
-    anahtarlar: ["servis_tayin_suresi_kritik_dk", "servis_tayin_suresi_dk"],
+      "Tayinsiz servis işi bu kadar mesai günü bekleyince Operasyon Merkezi'nde \"gecikti\" olur ve " +
+      "anlık e-posta seçen kullanıcılara bildirim gider. Süre yalnız mesai saatinde sayılır. " +
+      "Bakım işlerinde süre sayılmaz; açıldığı ayın son haftasında hâlâ tayinsizse uyarır.",
+    anahtarlar: ["servis_tayin_suresi_kritik_gun", "servis_tayin_suresi_gun"],
   },
   { baslik: "Cihaz ve stok", anahtarlar: ["varsayilan_garanti_ay", "bayi_stok_yaslanma_gun"] },
   {
@@ -105,8 +106,8 @@ const ETIKET: Record<string, string> = {
   muhasebe_sablonu: "Muhasebe dışa aktarım şablonu",
   kvkk_saklama_yili: "Kişisel veri saklama süresi (yıl)",
   ofis_ag_listesi: "Ofis ağları (CIDR)",
-  servis_tayin_suresi_kritik_dk: "Tayin süresi, kritik iş (dk)",
-  servis_tayin_suresi_dk: "Tayin süresi, diğer işler (dk)",
+  servis_tayin_suresi_kritik_gun: "Tayin süresi, kritik iş (mesai günü)",
+  servis_tayin_suresi_gun: "Tayin süresi, diğer işler (mesai günü)",
 };
 
 const GIZLI = new Set([

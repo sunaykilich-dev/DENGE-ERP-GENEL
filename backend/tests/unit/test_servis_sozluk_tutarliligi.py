@@ -155,8 +155,8 @@ _SAHA_IK_EKLERI = {
     "atolye_teslim_seri_okutma",
     "izin_onay_sure_saat",
 }
-# 2026-11-18 Operasyon Merkezi panosu: tayinsiz iş eşiği (mesai dakikası).
-_OPERASYON_EKLERI = {"servis_tayin_suresi_kritik_dk", "servis_tayin_suresi_dk"}
+# 2026-11-18 Operasyon Merkezi panosu: tayinsiz iş eşiği (2026-12-04: mesai günü).
+_OPERASYON_EKLERI = {"servis_tayin_suresi_kritik_gun", "servis_tayin_suresi_gun"}
 # 2026-11-23: cihazlı servis işinde açılış/kapanış seri okutma zorunluluğu.
 _SERI_OKUTMA_EKLERI = {"servis_seri_okutma_zorunlu"}
 

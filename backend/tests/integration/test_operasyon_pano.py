@@ -1,8 +1,11 @@
 """Operasyon Merkezi panosu (2026-11-18, kullanıcı kararları).
 
 - Tayin bekleyenler `atanmamis` süzgeciyle aynıdır; bekleme MESAİ dakikasıdır
-  (gece açılan iş mesai başlayınca saymaya başlar); eşik ayardır (kritik /
-  diğer); sıra: önce süresi geçenler, sonra öncelik, sonra en uzun bekleyen.
+  (gece açılan iş mesai başlayınca saymaya başlar); eşik ayardır ve MESAİ
+  GÜNÜdür (2026-12-04: kritik 1, diğer 2; 1 gün = 570 dk); sıra: önce süresi
+  geçenler, sonra öncelik, sonra en uzun bekleyen.
+- Bakım işinde (PB / Bakım) tayin süresi sayılmaz; açıldığı ayın son haftasına
+  girince hâlâ tayinsizse "gecikti" olur.
 - Planlı saati geçmiş ama hâlâ PLANLANDI olan iş "plandan sapan"dır.
 - Süresi geçen tayinsiz iş TAYIN_GECIKTI kalıcı bildirimini üretir (anlık
   e-posta kodu); iş kapanınca bildirim kapanır.
@@ -36,12 +39,22 @@ async def veri(client, db, birimli_kullanici_ac, servis_isi_ac):
     )
     await birimli_kullanici_ac("op_sef", "SERVIS_SEF", ["GUVENLIK"], saha_rolu="SEF")
     isler = {
-        # 15 mesai dk: kritik eşik 10 → gecikti.
-        "kritik": await servis_isi_ac(oncelik="KRITIK", created_at=AN - timedelta(minutes=15)),
-        # 20 mesai dk: diğer eşik 30 → henüz değil.
+        # Salı 11:45 → 375 + 210 = 585 mesai dk: kritik eşik 1 gün (570) → gecikti.
+        "kritik": await servis_isi_ac(
+            oncelik="KRITIK", created_at=AN - timedelta(days=1, minutes=15)
+        ),
+        # 20 mesai dk: diğer eşik 2 gün (1140) → henüz değil.
         "yeni": await servis_isi_ac(created_at=AN - timedelta(minutes=20)),
-        # Salı 20:00 Türkiye: gece saymaz → 08:30'dan bu yana 210 dk → gecikti.
-        "gece": await servis_isi_ac(created_at=datetime(2026, 1, 6, 17, 0, tzinfo=UTC)),
+        # Cuma 20:00 Türkiye: gece ve hafta sonu saymaz → 570 + 570 + 210 = 1350 → gecikti.
+        "gece": await servis_isi_ac(created_at=datetime(2026, 1, 2, 17, 0, tzinfo=UTC)),
+        # Bakım: süre sayılmaz; ocak ayının son haftası 25.01'de başlar → henüz değil.
+        "bakim": await servis_isi_ac(
+            tur="PLANSIZ_BAKIM", seri=None, created_at=AN - timedelta(days=3)
+        ),
+        # Aralıkta açılmış, hâlâ tayinsiz bakım → ayın son haftası geçti → gecikti.
+        "bakim_eski": await servis_isi_ac(
+            tur="PLANSIZ_BAKIM", seri=None, created_at=datetime(2025, 12, 10, 9, 0, tzinfo=UTC)
+        ),
         # Tayinli iş listede yok.
         "tayinli": await servis_isi_ac(
             durum="PLANLANDI", atananlar=[tek], created_at=AN - timedelta(hours=3)
@@ -70,30 +83,43 @@ async def test_tayin_bekleyenler_mesai_dakikasi_esik_ve_sira(client, veri) -> No
     d = r.json()
     satir = {s["id"]: s for s in d["tayin_bekleyenler"]}
     assert veri["tayinli"].id not in satir
-    assert satir[veri["kritik"].id]["bekleme_dk"] == 15
-    assert satir[veri["kritik"].id]["esik_dk"] == 10 and satir[veri["kritik"].id]["gecikti"]
+    assert satir[veri["kritik"].id]["bekleme_dk"] == 585
+    assert satir[veri["kritik"].id]["esik_dk"] == 570 and satir[veri["kritik"].id]["gecikti"]
     assert satir[veri["yeni"].id]["bekleme_dk"] == 20 and not satir[veri["yeni"].id]["gecikti"]
-    # Gece açılan iş mesai başlangıcından sayılır.
-    assert satir[veri["gece"].id]["bekleme_dk"] == 210 and satir[veri["gece"].id]["gecikti"]
-    # Sıra: süresi geçenler (kritik önce), sonra diğerleri.
+    # Gece ve hafta sonu saymaz; mesai başlangıcından sayılır.
+    assert satir[veri["gece"].id]["bekleme_dk"] == 1350 and satir[veri["gece"].id]["gecikti"]
+    # Bakım: süre yok; uyarı ayın son haftasında.
+    bakim = satir[veri["bakim"].id]
+    assert bakim["bakim"] and bakim["bekleme_dk"] is None and not bakim["gecikti"]
+    assert bakim["bakim_uyari_gunu"] == "2026-01-25"
+    assert satir[veri["bakim_eski"].id]["gecikti"]
+    # Sıra: süresi geçenler (kritik önce, bakım sonda), sonra diğerleri.
     assert [s["id"] for s in d["tayin_bekleyenler"]] == [
         veri["kritik"].id,
         veri["gece"].id,
+        veri["bakim_eski"].id,
         veri["yeni"].id,
+        veri["bakim"].id,
     ]
-    assert d["ozet"]["tayin_bekleyen"] == 3 and d["ozet"]["tayin_geciken"] == 2
-    assert d["esikler"] == {"kritik_dk": 10, "diger_dk": 30}
+    assert d["ozet"]["tayin_bekleyen"] == 5 and d["ozet"]["tayin_geciken"] == 3
+    assert d["esikler"] == {
+        "kritik_dk": 570,
+        "diger_dk": 1140,
+        "kritik_gun": 1,
+        "diger_gun": 2,
+        "bakim_son_hafta_gun": 7,
+    }
 
     r = await client.get(SAYI)
-    assert r.json() == {"bekleyen": 3, "geciken": 2}
+    assert r.json() == {"bekleyen": 5, "geciken": 3}
 
 
 async def test_esik_ayari_uygulanir(client, db, veri) -> None:
-    await ayarlar.set_many(db, {"servis_tayin_suresi_dk": 15}, None)
+    await ayarlar.set_many(db, {"servis_tayin_suresi_gun": 3}, None)
     await db.commit()
     await giris(client, "op_sef")
     satir = {s["id"]: s for s in (await client.get(PANO)).json()["tayin_bekleyenler"]}
-    assert satir[veri["yeni"].id]["esik_dk"] == 15 and satir[veri["yeni"].id]["gecikti"]
+    assert satir[veri["gece"].id]["esik_dk"] == 3 * 570 and not satir[veri["gece"].id]["gecikti"]
 
 
 async def test_plani_kayan_is_ve_ekip(client, veri) -> None:
@@ -164,7 +190,7 @@ async def test_tayin_gecikti_bildirimi_ve_kapanisi(db, veri) -> None:
             )
         ).all()
     )
-    assert acik == {veri["kritik"].id, veri["gece"].id}
+    assert acik == {veri["kritik"].id, veri["gece"].id, veri["bakim_eski"].id}
 
     # Kritik iş tayin edilince koşul kalkar, bildirim kapanır.
     tek_id = await db.scalar(

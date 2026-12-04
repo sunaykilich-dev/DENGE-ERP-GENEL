@@ -104,10 +104,13 @@ export interface PersonelYuku {
 export type PanoSatiri = Omit<OperasyonSatiri, "sla">;
 
 export interface TayinBekleyen extends PanoSatiri {
-  /** Açılıştan bu yana geçen MESAİ dakikası. */
-  bekleme_dk: number;
-  esik_dk: number;
+  /** Açılıştan bu yana geçen MESAİ dakikası (bakım işinde yok). */
+  bekleme_dk: number | null;
+  esik_dk: number | null;
   gecikti: boolean;
+  /** Bakım işi (2026-12-04): süre sayılmaz, açıldığı ayın son haftasında uyarır. */
+  bakim: boolean;
+  bakim_uyari_gunu: string | null;
 }
 
 export type SapmaTuru = "PLAN_SAATI" | "BEKLEME" | "BAKIM_VADESI";
@@ -140,7 +143,13 @@ export interface EkipUyesi {
 export interface OperasyonPanosu {
   sunucu_zamani: string;
   birim: string | null;
-  esikler: { kritik_dk: number; diger_dk: number };
+  esikler: {
+    kritik_dk: number;
+    diger_dk: number;
+    kritik_gun: number;
+    diger_gun: number;
+    bakim_son_hafta_gun: number;
+  };
   ozet: {
     bugun_planli: number;
     bugun_tamamlanan: number;

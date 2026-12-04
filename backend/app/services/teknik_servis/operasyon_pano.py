@@ -6,10 +6,15 @@ Kullanıcı kararları (servis şefi işi dağıtır, plan sabah yapılır, gün
 - **Tayin bekleyenler:** `atanmamis` KPI'sıyla AYNI süzgeç (sayı = liste).
   Bekleme süresi işin açılışından itibaren MESAİ dakikasıdır
   (`sla_takvim.takvim_dakika`, mesai penceresi `servis_mesai_*`): gece ya da
-  hafta sonu açılan iş mesai başlayınca saymaya başlar. Eşik ayardır:
-  KRİTİK işte `servis_tayin_suresi_kritik_dk`, diğerlerinde
-  `servis_tayin_suresi_dk`. Eşiği aşan iş "gecikti" olur; aynı hesap kalıcı
-  `TAYIN_GECIKTI` bildirimini (ve anlık e-postayı) üretir (`tayin_gecikenler`).
+  hafta sonu açılan iş mesai başlayınca saymaya başlar. Eşik ayardır ve
+  MESAİ GÜNÜ cinsindendir (2026-12-04 sahip kararı: "bizde öyle hızlı aksiyon
+  alınmıyor"): KRİTİK işte `servis_tayin_suresi_kritik_gun` (1), diğerlerinde
+  `servis_tayin_suresi_gun` (2); dakika karşılığı gün × mesai penceresi.
+  Eşiği aşan iş "gecikti" olur; aynı hesap kalıcı `TAYIN_GECIKTI` bildirimini
+  (ve anlık e-postayı) üretir (`tayin_gecikenler`).
+- **Bakım işleri** (PB, Bakım): tayin süresi SAYILMAZ, aylık planlanır. İş,
+  açıldığı ayın SON HAFTASINA (son 7 gün) girince hâlâ tayinsizse "gecikti"
+  (ayın sonu geçtiyse de öyle kalır).
 - **Plandan sapanlar:** bugünkü planın başlangıç saati geçmiş ama hâlâ
   PLANLANDI olan işler (saat girilmemiş planda uyarı yok), beklenen bitişi
   geçmiş beklemeler (`bekleme_bitis_gecti`) ve vadesi geçen bakımlar
@@ -23,6 +28,8 @@ Ayrı veri katmanı yok: süzgeçler panel KPI kaydından, satırlar
 
 from __future__ import annotations
 
+from calendar import monthrange
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
@@ -30,10 +37,10 @@ from sqlalchemy import func, select
 from app.models import ServiceOrder, ServicePlan
 from app.services import settings as ayarlar
 from app.services.teknik_servis import kapsam, operasyon, panel, sla, sla_takvim
-from app.services.teknik_servis.yerel_zaman import yerel_bugun, yerel_gun_araligi
+from app.services.teknik_servis.yerel_zaman import yerel_bugun, yerel_gun, yerel_gun_araligi
 
 if TYPE_CHECKING:
-    from datetime import datetime
+    from datetime import date, datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,22 +49,60 @@ if TYPE_CHECKING:
 
 SAPMA_SINIRI = 5
 _ONCELIK_SIRASI = {"KRITIK": 0, "YUKSEK": 1}
+# Tayin süresi sayılmayan, aylık planlanan bakım türleri (2026-12-04).
+BAKIM_TURLERI = frozenset({"PB", "PLANSIZ_BAKIM"})
+BAKIM_SON_HAFTA_GUN = 7
 
 
-async def tayin_esikleri(db: AsyncSession) -> tuple[int, int]:
-    """(kritik_dk, diger_dk) — Parametreler'den."""
+async def tayin_gunleri(db: AsyncSession) -> tuple[int, int]:
+    """(kritik_gun, diger_gun) — Parametreler'den, mesai günü."""
     return (
-        int(await ayarlar.get(db, "servis_tayin_suresi_kritik_dk") or 10),
-        int(await ayarlar.get(db, "servis_tayin_suresi_dk") or 30),
+        int(await ayarlar.get(db, "servis_tayin_suresi_kritik_gun") or 1),
+        int(await ayarlar.get(db, "servis_tayin_suresi_gun") or 2),
     )
 
 
+async def tayin_esikleri(db: AsyncSession, mesai=None) -> tuple[int, int]:
+    """(kritik_dk, diger_dk): gün × mesai penceresinin dakikası."""
+    gunluk = (mesai or await sla.mesai_takvimi(db)).gunluk_dk
+    kritik, diger = await tayin_gunleri(db)
+    return kritik * gunluk, diger * gunluk
+
+
+def bakim_uyari_gunu(acilis: datetime) -> date:
+    """Bakım işinin "yapılmadı" uyarısının başladığı gün: açılış ayının son haftası."""
+    gun = yerel_gun(acilis)
+    son = gun.replace(day=monthrange(gun.year, gun.month)[1])
+    return son - timedelta(days=BAKIM_SON_HAFTA_GUN - 1)
+
+
 def _bekleme(
-    acilis: datetime, oncelik: str, simdi: datetime, mesai, esikler: tuple[int, int]
-) -> tuple[int, int]:
-    """(mesai içinde geçen dk, eşik dk)."""
+    acilis: datetime,
+    oncelik: str,
+    tur: str | None,
+    simdi: datetime,
+    mesai,
+    esikler: tuple[int, int],
+) -> dict[str, Any]:
+    """Tayin beklemesi: mesai dk + eşik; bakımda süre yok, ay sonu haftası."""
+    if tur in BAKIM_TURLERI:
+        uyari = bakim_uyari_gunu(acilis)
+        return {
+            "bakim": True,
+            "bekleme_dk": None,
+            "esik_dk": None,
+            "bakim_uyari_gunu": uyari,
+            "gecikti": yerel_gun(simdi) >= uyari,
+        }
     esik = esikler[0] if oncelik == "KRITIK" else esikler[1]
-    return sla_takvim.takvim_dakika(acilis, simdi, sla_takvim.TAKVIM_MESAI, mesai=mesai), esik
+    gecen = sla_takvim.takvim_dakika(acilis, simdi, sla_takvim.TAKVIM_MESAI, mesai=mesai)
+    return {
+        "bakim": False,
+        "bekleme_dk": gecen,
+        "esik_dk": esik,
+        "bakim_uyari_gunu": None,
+        "gecikti": gecen >= esik,
+    }
 
 
 async def tayin_gecikenler(db: AsyncSession, clock: Clock) -> dict[int, str]:
@@ -66,18 +111,23 @@ async def tayin_gecikenler(db: AsyncSession, clock: Clock) -> dict[int, str]:
     Ekrandaki "gecikti" ile aynı hesap: `atanmamis` süzgeci + mesai dakikası."""
     tanim = panel.kpi_suzgeci("atanmamis")
     stmt = tanim.suzgec(
-        select(ServiceOrder.id, ServiceOrder.so_no, ServiceOrder.oncelik, ServiceOrder.created_at),
+        select(
+            ServiceOrder.id,
+            ServiceOrder.so_no,
+            ServiceOrder.oncelik,
+            ServiceOrder.tur,
+            ServiceOrder.created_at,
+        ),
         None,
         clock,
         None,
     )
-    esikler = await tayin_esikleri(db)
     mesai = await sla.mesai_takvimi(db)
+    esikler = await tayin_esikleri(db, mesai)
     simdi = clock.now()
     sonuc: dict[int, str] = {}
-    for so_id, so_no, oncelik, acilis in (await db.execute(stmt)).all():
-        gecen, esik = _bekleme(acilis, oncelik, simdi, mesai, esikler)
-        if gecen >= esik:
+    for so_id, so_no, oncelik, tur, acilis in (await db.execute(stmt)).all():
+        if _bekleme(acilis, oncelik, tur, simdi, mesai, esikler)["gecikti"]:
             sonuc[so_id] = so_no
     return sonuc
 
@@ -87,18 +137,17 @@ async def tayin_sayilari(db: AsyncSession, user: User, clock: Clock) -> dict[str
     kimlikler = operasyon.sayac_sorgusu("atanmamis", user, clock)
     satirlar = (
         await db.execute(
-            select(ServiceOrder.oncelik, ServiceOrder.created_at).where(
+            select(ServiceOrder.oncelik, ServiceOrder.tur, ServiceOrder.created_at).where(
                 ServiceOrder.id.in_(kimlikler)
             )
         )
     ).all()
-    esikler = await tayin_esikleri(db)
     mesai = await sla.mesai_takvimi(db)
+    esikler = await tayin_esikleri(db, mesai)
     simdi = clock.now()
     geciken = 0
-    for oncelik, acilis in satirlar:
-        gecen, esik = _bekleme(acilis, oncelik, simdi, mesai, esikler)
-        geciken += gecen >= esik
+    for oncelik, tur, acilis in satirlar:
+        geciken += _bekleme(acilis, oncelik, tur, simdi, mesai, esikler)["gecikti"]
     return {"bekleyen": len(satirlar), "geciken": geciken}
 
 
@@ -123,19 +172,29 @@ async def _tayin_bekleyenler(
     kimlikler = operasyon.sayac_sorgusu("atanmamis", user, clock, birim=birim)
     sos = await _isler(db, kimlikler)
     satirlar = await operasyon.liste_satirlari(db, sos, clock)
-    esikler = await tayin_esikleri(db)
     mesai = await sla.mesai_takvimi(db)
+    esikler = await tayin_esikleri(db, mesai)
     simdi = clock.now()
+    turler = {so.id: so.tur for so in sos}
     for satir in satirlar:
-        gecen, esik = _bekleme(satir["created_at"], satir["oncelik"], simdi, mesai, esikler)
-        satir.update(bekleme_dk=gecen, esik_dk=esik, gecikti=gecen >= esik)
+        satir.update(
+            _bekleme(
+                satir["created_at"],
+                satir["oncelik"],
+                turler.get(satir["id"]),
+                simdi,
+                mesai,
+                esikler,
+            )
+        )
         satir.pop("sla", None)
-    # Önce süresi geçenler, sonra öncelik, sonra en uzun bekleyen.
+    # Önce süresi geçenler, sonra öncelik, sonra en uzun bekleyen (bakım sonda).
     satirlar.sort(
         key=lambda s: (
             not s["gecikti"],
+            s["bakim"],
             _ONCELIK_SIRASI.get(s["oncelik"], 2),
-            -s["bekleme_dk"],
+            -(s["bekleme_dk"] or 0),
         )
     )
     return satirlar
@@ -233,8 +292,15 @@ async def pano(
         tamamlanan = tamamlanan.where(ServiceOrder.birim == birim)
     tamamlanan_bugun = await _say(db, kapsam.kapsam_isler(tamamlanan, user, ServiceOrder.id))
     esikler = await tayin_esikleri(db)
+    gunler = await tayin_gunleri(db)
     return {
-        "esikler": {"kritik_dk": esikler[0], "diger_dk": esikler[1]},
+        "esikler": {
+            "kritik_dk": esikler[0],
+            "diger_dk": esikler[1],
+            "kritik_gun": gunler[0],
+            "diger_gun": gunler[1],
+            "bakim_son_hafta_gun": BAKIM_SON_HAFTA_GUN,
+        },
         "ozet": {
             "bugun_planli": await _say(
                 db, operasyon.sayac_sorgusu("bugun_planli", user, clock, birim=birim)

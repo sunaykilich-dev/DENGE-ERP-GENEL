@@ -37,10 +37,6 @@ import { useAuth } from "../auth/AuthContext";
 import { IsDetayCekmecesi } from "./ServisIsleriPage";
 
 const YENILEME_MS = 60_000;
-/** 2026-12-04 sahip kararı: tayin bekleme süresi ve gecikme şimdilik gösterilmez
- * ("süreler niye hemen başladı, şimdilik gösterme"). Hesap sunucuda sürer;
- * yeniden açmak için true yapın. */
-const TAYIN_SURESI_GOSTER = false;
 
 const DURUM_ADI: Record<EkipDurumu, string> = {
   BOSTA: "Boşta",
@@ -273,18 +269,28 @@ export default function OperasyonPanosu({
       render: (b: string) => BIRIM_ETIKETLERI[b] ?? b,
     },
     {
-      title: "Açılış",
-      key: "acilis",
-      width: 150,
-      hidden: TAYIN_SURESI_GOSTER,
-      render: (_, r) => dayjs(r.created_at).format("DD.MM.YYYY HH:mm"),
-    },
-    {
       title: "Bekliyor",
       key: "sure",
-      hidden: !TAYIN_SURESI_GOSTER,
       width: 220,
       render: (_, r) => {
+        // Bakım (2026-12-04): süre sayılmaz; ayın son haftasında "yapılmadı".
+        if (r.bakim || r.bekleme_dk == null || r.esik_dk == null) {
+          const gun = r.bakim_uyari_gunu ? dayjs(r.bakim_uyari_gunu).format("DD.MM") : null;
+          return (
+            <Tooltip title={`Açılış ${dayjs(r.created_at).format("DD.MM.YYYY HH:mm")} · bakımda tayin süresi sayılmaz`}>
+              <span className={`op-sure${r.gecikti ? " gecikti" : ""}`}>
+                Bakım
+                {r.gecikti ? (
+                  <span className="op-etiket kirmizi">ay sonu · yapılmadı</span>
+                ) : gun ? (
+                  <span className="op-mahal" style={{ marginInlineStart: 6, textTransform: "none" }}>
+                    {gun}'den sonra uyarır
+                  </span>
+                ) : null}
+              </span>
+            </Tooltip>
+          );
+        }
         const kalan = r.esik_dk - r.bekleme_dk;
         return (
           <Tooltip title={`Açılış ${dayjs(r.created_at).format("DD.MM.YYYY HH:mm")} · süre yalnız mesaide sayılır`}>
@@ -295,7 +301,7 @@ export default function OperasyonPanosu({
                   {r.bekleme_dk < 600 ? `${sure(r.bekleme_dk - r.esik_dk)} gecikti` : "gecikti"}
                 </span>
               ) : kalan <= r.esik_dk * 0.3 ? (
-                <span className="op-etiket turuncu">{kalan} dk kaldı</span>
+                <span className="op-etiket turuncu">{sure(kalan)} kaldı</span>
               ) : null}
             </span>
           </Tooltip>
@@ -396,12 +402,8 @@ export default function OperasyonPanosu({
         <Bolum
           baslik="Tayin bekleyenler"
           sayi={o.tayin_bekleyen}
-          kirmizi={TAYIN_SURESI_GOSTER && o.tayin_geciken > 0}
-          not={
-            TAYIN_SURESI_GOSTER
-              ? `Süre mesaide sayılır · eşik: kritik ${d.esikler.kritik_dk} dk, diğer ${d.esikler.diger_dk} dk`
-              : undefined
-          }
+          kirmizi={o.tayin_geciken > 0}
+          not={`Süre mesaide sayılır · eşik: kritik ${d.esikler.kritik_gun} gün, diğer ${d.esikler.diger_gun} gün · bakım: ayın son haftası`}
         >
           <Table<TayinBekleyen>
             rowKey="id"
@@ -409,7 +411,7 @@ export default function OperasyonPanosu({
             pagination={false}
             dataSource={d.tayin_bekleyenler}
             columns={tayinSutunlari}
-            rowClassName={(r) => (TAYIN_SURESI_GOSTER && r.gecikti ? "op-satir-gecikti" : "")}
+            rowClassName={(r) => (r.gecikti ? "op-satir-gecikti" : "")}
             locale={{ emptyText: <div className="op-bos">✓ Tayin bekleyen iş yok</div> }}
           />
         </Bolum>
