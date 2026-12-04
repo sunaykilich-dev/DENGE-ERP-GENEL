@@ -290,6 +290,8 @@ export interface MobilKart extends Omit<BenimSayacim, "sunucu_zamani"> {
   irtibat_telefon: string | null;
   telefon_maskeli: boolean;
   seriler: string[];
+  /** 2026-12-04: işteki cihazların tipleri. */
+  cihaz_tipleri?: string[];
   equipment_id: number | null;
   bakim_formu: boolean;
   plan: {

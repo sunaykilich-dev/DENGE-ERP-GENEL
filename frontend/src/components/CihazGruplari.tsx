@@ -31,7 +31,7 @@ import { useEffect, useRef, useState } from "react";
 import { teknikServisApi, type IsSerisi } from "../api/teknikServis";
 import { KameraDugmesi } from "./barkod/KameraOkuyucu";
 import { useOkuyucuAlgilama, type OkumaKaynagi } from "./barkod/okuyucuAlgilama";
-import { MarkaModelAlanlari } from "./MarkaModelSecici";
+import { CihazTipiAlani, MarkaModelAlanlari } from "./MarkaModelSecici";
 
 export const BAKIM_SABLONLARI = [
   { value: "KAPI_DEDEKTORU", label: "Kapı tipi metal dedektör" },
@@ -40,6 +40,8 @@ export const BAKIM_SABLONLARI = [
 
 export interface CihazGrubu {
   cihaz_turu?: string;
+  /** 2026-12-04: listede görünen cihaz tipi (Güvenlik'te türün adı). */
+  cihaz_tipi?: string;
   marka?: string;
   model?: string;
   adet?: number;
@@ -179,6 +181,7 @@ export function CihazGruplariAlani({
           // Doldurulmaya başlanan grup zorunlu; dokunulmamış hazır grup değil.
           const dolu = !!(
             g?.cihaz_turu ||
+            g?.cihaz_tipi?.trim() ||
             g?.marka?.trim() ||
             g?.model?.trim() ||
             g?.cihazlar?.some((c) => c?.seri_no?.trim() || c?.notlar?.trim())
@@ -190,7 +193,7 @@ export function CihazGruplariAlani({
             <Card
               key={k}
               size="small"
-              title={[tur?.ad, g?.marka, g?.model].filter(Boolean).join(" · ") || "Cihaz grubu"}
+              title={[tur?.ad ?? g?.cihaz_tipi, g?.marka, g?.model].filter(Boolean).join(" · ") || "Cihaz grubu"}
               extra={<Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => sil(k)} />}
             >
               {guvenlik ? (
@@ -201,7 +204,10 @@ export function CihazGruplariAlani({
                         placeholder="Seçin"
                         loading={katalog.isLoading}
                         options={turler.map((t) => ({ value: t.kod, label: t.ad }))}
-                        onChange={() => {
+                        onChange={(kod?: string) => {
+                          // Listede görünen cihaz tipi türün adıdır ("Diğer" boş kalır).
+                          const ad = turler.find((t) => t.kod === kod)?.ad;
+                          form.setFieldValue(["cihaz_gruplari", k, "cihaz_tipi"], kod && kod !== "DIGER" ? ad : undefined);
                           form.setFieldValue(["cihaz_gruplari", k, "marka"], undefined);
                           form.setFieldValue(["cihaz_gruplari", k, "model"], undefined);
                         }}
@@ -230,7 +236,10 @@ export function CihazGruplariAlani({
                 </Row>
               ) : (
                 <Row gutter={12}>
-                  <Col xs={24} sm={20}>
+                  <Col xs={24} sm={6}>
+                    <CihazTipiAlani onek={["cihaz_gruplari", k]} birim={birim} />
+                  </Col>
+                  <Col xs={24} sm={14}>
                     <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} zorunlu={dolu} />
                   </Col>
                   <Col xs={24} sm={4}>
@@ -301,6 +310,7 @@ export function CihazGruplariAlani({
 export interface SerisizCihaz {
   marka: string;
   model: string;
+  cihaz_tipi?: string;
   bakim_sablonu?: string;
   notlar?: string;
 }
@@ -310,6 +320,7 @@ export interface SeriliCihaz {
   kaynak: OkumaKaynagi;
   marka: string;
   model: string;
+  cihaz_tipi?: string;
   notlar?: string;
 }
 
@@ -326,7 +337,15 @@ export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCiha
       const seri = c?.seri_no?.trim();
       if (!seri) continue;
       const notlar = c?.notlar?.trim();
-      sonuc.push({ seri_no: seri, kaynak: c?.seri_kaynak ?? "ELLE", marka, model, ...(notlar ? { notlar } : {}) });
+      const cihaz_tipi = g.cihaz_tipi?.trim();
+      sonuc.push({
+        seri_no: seri,
+        kaynak: c?.seri_kaynak ?? "ELLE",
+        marka,
+        model,
+        ...(cihaz_tipi ? { cihaz_tipi } : {}),
+        ...(notlar ? { notlar } : {}),
+      });
     }
   }
   return sonuc;
@@ -344,9 +363,11 @@ export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bak
     for (let i = 0; i < adet; i++) {
       if (g.cihazlar?.[i]?.seri_no?.trim()) continue;
       const notlar = g.cihazlar?.[i]?.notlar?.trim();
+      const cihaz_tipi = g.cihaz_tipi?.trim();
       sonuc.push({
         marka,
         model,
+        ...(cihaz_tipi ? { cihaz_tipi } : {}),
         ...(bakimFormlu ? { bakim_sablonu: g.sablon ?? sablonTahmin(marka, model) } : {}),
         ...(notlar ? { notlar } : {}),
       });

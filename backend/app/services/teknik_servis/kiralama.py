@@ -1492,9 +1492,7 @@ async def tutanak_baglami(
         "firma": belgeler.firma_bilgisi(await belgeler.ayar_haritasi(db), sirket),
         "gun_sayisi": (kiralama.bitis - kiralama.baslangic).days,
         "teslim_sekli": TESLIM_SEKLI_ADLARI.get(kiralama.teslim_sekli or "", ""),
-        "yetkili": next(
-            (f"{ad}{f' · {tel}' if tel else ''}" for ad, tel, _ in irtibatlar), ""
-        ),
+        "yetkili": next((f"{ad}{f' · {tel}' if tel else ''}" for ad, tel, _ in irtibatlar), ""),
         "cihaz_satirlari": cihaz_satirlari,
         "seriler": tum_seriler,
         "baslik": "TESLİM TUTANAĞI" if tur == "TESLIM" else "İADE TUTANAĞI",

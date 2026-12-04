@@ -179,6 +179,8 @@ class CihazBilgisiAlanlari(BaseModel):
     # 2026-11-30: listeden seçilen ya da "Diğer" ile elle yazılan marka/model.
     marka: str | None = Field(default=None, max_length=60)
     model: str | None = Field(default=None, max_length=80)
+    # 2026-12-04: cihaz tipi (her birimde; listeden ya da elle).
+    cihaz_tipi: str | None = Field(default=None, max_length=60)
 
 
 class CihazNotuIn(CihazBilgisiAlanlari):
@@ -720,6 +722,10 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                 "lokasyon": lokasyonlar.get(s.address_id) if s.address_id else None,
                 "konu": s.konu,
                 "seriler": [x.seri_no for x in s.seriler if x.is_active and x.seri_no],
+                # 2026-12-04: ekipmanın yanında cihaz tipi (tekrarsız, sırayla).
+                "cihaz_tipleri": list(
+                    dict.fromkeys(x.cihaz_tipi for x in s.seriler if x.is_active and x.cihaz_tipi)
+                ),
                 "talep_kanali": s.talep_kanali,
                 "reported_at": s.reported_at,
                 "created_at": s.created_at,
@@ -1110,6 +1116,16 @@ async def marka_modelleri(
     etkin şirketin birimleri esas alınır (başka şirketin markası gelmez)."""
     birimler = frozenset({birim}) if birim else sirketler.etkin_birimler(user)
     return await cihaz_notlari.marka_modelleri(db, birimler)
+
+
+@router.get("/isler/cihaz-tipleri", response_model=None)
+async def cihaz_tipleri(
+    db: DbDep, user: Okuyucu, birim: str | None = Query(default=None, max_length=20)
+) -> list[str]:
+    """İş açma formu: birimin cihaz tipi önerileri (2026-12-04). Listede olmayan
+    tip elle yazılır. Birim seçilmemişse etkin şirketin birimleri esas alınır."""
+    birimler = frozenset({birim}) if birim else sirketler.etkin_birimler(user)
+    return await cihaz_notlari.cihaz_tipleri(db, birimler)
 
 
 @router.get("/isler/form-verileri", response_model=None)
@@ -1627,6 +1643,10 @@ async def toplu_bakim(
                     "model": g.model,
                     "bakim_sablonu": g.bakim_sablonu,
                     "cihaz_turu": g.cihaz_turu,
+                    # 2026-12-04: listede görünen cihaz tipi (türün adı).
+                    "cihaz_tipi": servis_bakim_formu.CIHAZ_TURLERI.get(g.cihaz_turu or "")
+                    if g.cihaz_turu and g.cihaz_turu != "DIGER"
+                    else None,
                 }
                 if not_ and not_.strip():
                     cihaz["notlar"] = not_.strip()

@@ -1,20 +1,20 @@
 /**
- * Cihaz marka/model seçimi (2026-11-30 sahip isteği).
+ * Cihaz marka/model ve cihaz tipi seçimi (2026-11-30 / 2026-12-04 sahip isteği).
  *
- * Marka ve model açılır listeden seçilir (kaynak: ekipman kütüğü + atölye
- * model listesi). Listede olmayan için "Diğer (elle yaz)" seçilir ve değer
- * yanındaki kutuya yazılır. Forma her zaman gerçek metin yazılır.
+ * Kutuya yazmaya başlayınca listedekiler (ekipman kütüğü + atölye model listesi)
+ * önerilir; listede olmayan marka/model/tip DOĞRUDAN yazılır ("başka marka model
+ * cihazlara da bakıyoruz"). Forma her zaman gerçek metin yazılır.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Col, Form, Input, Row, Select } from "antd";
-import { useState } from "react";
+import { AutoComplete, Col, Form, Row } from "antd";
 
 import { teknikServisApi } from "../api/teknikServis";
 
-const DIGER = "__DIGER__";
+const ara = (girilen: string, o?: { value?: string }) =>
+  (o?.value ?? "").toLocaleUpperCase("tr").includes(girilen.toLocaleUpperCase("tr"));
 
-/** Listeden seç ya da "Diğer" ile elle yaz; `value` her zaman düz metin. */
-function SecVeyaYaz({
+/** Listeden seç ya da elle yaz; `value` her zaman düz metin. */
+export function SecVeyaYaz({
   value,
   onChange,
   secenekler,
@@ -29,44 +29,48 @@ function SecVeyaYaz({
   maxLength: number;
   disabled?: boolean;
 }) {
-  const listede = !!value && secenekler.some((s) => s.toLocaleUpperCase("tr") === value.toLocaleUpperCase("tr"));
-  const [elle, setElle] = useState(false);
-  const digerModu = elle || (!!value && !listede);
   return (
-    <div style={{ display: "flex", gap: 8 }}>
-      <Select
-        allowClear
-        showSearch
-        disabled={disabled}
-        style={{ flex: digerModu ? "0 0 45%" : 1, minWidth: 0 }}
-        placeholder={placeholder}
-        optionFilterProp="label"
-        value={digerModu ? DIGER : (value ?? undefined)}
-        onChange={(v?: string) => {
-          if (v === DIGER) {
-            setElle(true);
-            onChange?.(undefined);
-          } else {
-            setElle(false);
-            onChange?.(v);
-          }
-        }}
-        options={[
-          ...secenekler.map((s) => ({ value: s, label: s })),
-          { value: DIGER, label: "Diğer (elle yaz)" },
-        ]}
+    <AutoComplete
+      allowClear
+      disabled={disabled}
+      style={{ width: "100%" }}
+      placeholder={placeholder}
+      maxLength={maxLength}
+      value={value ?? undefined}
+      onChange={(v?: string) => onChange?.(v || undefined)}
+      filterOption={ara}
+      options={secenekler.map((s) => ({ value: s }))}
+    />
+  );
+}
+
+/** Cihaz tipi (2026-12-04): birimin öneri listesi + elle yazma. */
+export function CihazTipiAlani({
+  onek,
+  birim,
+  zorunlu = false,
+}: {
+  onek: (string | number)[];
+  birim?: string;
+  zorunlu?: boolean;
+}) {
+  const liste = useQuery({
+    queryKey: ["servis-cihaz-tipleri", birim ?? ""],
+    queryFn: () => teknikServisApi.cihazTipleri(birim),
+    staleTime: 5 * 60_000,
+  });
+  return (
+    <Form.Item
+      name={[...onek, "cihaz_tipi"]}
+      label="Cihaz tipi"
+      rules={[{ required: zorunlu, whitespace: true, message: "Cihaz tipini seçin ya da yazın" }]}
+    >
+      <SecVeyaYaz
+        secenekler={liste.data ?? []}
+        placeholder={liste.isLoading ? "Yükleniyor…" : "Seçin ya da yazın"}
+        maxLength={60}
       />
-      {digerModu && (
-        <Input
-          autoFocus={elle}
-          disabled={disabled}
-          maxLength={maxLength}
-          placeholder="Elle yazın"
-          value={value ?? ""}
-          onChange={(e) => onChange?.(e.target.value || undefined)}
-        />
-      )}
-    </div>
+    </Form.Item>
   );
 }
 
@@ -104,7 +108,7 @@ export function MarkaModelAlanlari({
         >
           <SecVeyaYaz
             secenekler={markalar.map((m) => m.marka)}
-            placeholder={liste.isLoading ? "Yükleniyor…" : "Marka seçin"}
+            placeholder={liste.isLoading ? "Yükleniyor…" : "Seçin ya da yazın"}
             maxLength={60}
             onChange={() => form.setFieldValue([...onek, "model"], undefined)}
           />
@@ -118,7 +122,7 @@ export function MarkaModelAlanlari({
         >
           <SecVeyaYaz
             secenekler={secili?.modeller ?? []}
-            placeholder={marka ? "Model seçin" : "Önce marka seçin"}
+            placeholder="Seçin ya da yazın"
             maxLength={80}
           />
         </Form.Item>

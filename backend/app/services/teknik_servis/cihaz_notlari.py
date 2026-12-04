@@ -42,7 +42,37 @@ ALANLAR = (
     # 2026-11-30: marka/model (listeden ya da "Diğer" ile elle).
     "marka",
     "model",
+    # 2026-12-04: cihaz tipi (her birimde; listeden ya da elle).
+    "cihaz_tipi",
 )
+# 2026-12-04 sahip isteği: "cihaz tipini her birim için yap". Öneri listesi;
+# listede olmayan tip elle yazılır ve o birimde sonraki açılışlarda önerilir.
+BIRIM_CIHAZ_TIPLERI: dict[str, tuple[str, ...]] = {
+    "GUVENLIK": (
+        "X-Ray",
+        "Kapı dedektörü",
+        "El dedektörü",
+        "Araç altı kontrol",
+        "Bomba dedektörü",
+        "Kamera",
+        "Kayıt cihazı (NVR/DVR)",
+        "Turnike",
+    ),
+    "HABERLESME": (
+        "El telsizi",
+        "Araç telsizi",
+        "Sabit telsiz",
+        "Röle / tekrarlayıcı",
+        "Baz istasyonu",
+        "Anten",
+        "Telsiz aksesuarı",
+    ),
+    "POC": ("POC telsiz", "Akıllı telefon", "Tablet", "Araç kiti"),
+    "MOBILITE": ("Araç takip cihazı", "Akıllı telefon", "Tablet", "Modem"),
+    "ARAC_TAKIP": ("Araç takip cihazı", "Araç kamerası", "Sensör", "Kart okuyucu"),
+    "BARIYER": ("Set bariyer", "Kollu bariyer", "Turnike", "Kontrol kartı", "Motor"),
+}
+CIHAZ_TIPI_ONERI_SINIRI = 60
 # 2026-12-03 sahip isteği: "Güvenlik iş kayıtlarında telsiz aksesuarları
 # olmasın." Güvenlik işinde yalnız bu türler seçilir (+ serbest metinli Diğer);
 # listede olmayan birimde bütün türler. Satırda ÖNCEDEN kayıtlı tür korunur.
@@ -283,11 +313,41 @@ def musteri_ciktisi(satir: ServiceOrderSerial) -> dict[str, Any]:
     return {
         "seri_no": satir.seri_no or "—",
         "marka_model": " ".join(x for x in (satir.marka, satir.model) if x) or None,
+        "cihaz_tipi": satir.cihaz_tipi,
         "cihaz_durumu": DURUM_ADLARI.get(satir.cihaz_durumu or ""),
         "cihaz_durumu_aciklama": satir.cihaz_durumu_aciklama,
         "onarim_bilgisi": satir.onarim_bilgisi,
         "aksesuarlar": aksesuar_metni(satir.aksesuarlar),
     }
+
+
+async def cihaz_tipleri(db: AsyncSession, birimler: frozenset[str] | None) -> list[str]:
+    """Birimin cihaz tipi önerileri: sabit liste + o birimde daha önce elle
+    yazılanlar (büyük/küçük harf farkı tek kayıt, ilk yazım kalır)."""
+    from sqlalchemy import select
+
+    from app.models import ServiceOrder
+    from app.services.normalize import tr_normkey
+
+    sabit = [
+        t for b in sorted(birimler or BIRIM_CIHAZ_TIPLERI) for t in BIRIM_CIHAZ_TIPLERI.get(b, ())
+    ]
+    stmt = (
+        select(ServiceOrderSerial.cihaz_tipi)
+        .join(ServiceOrder, ServiceOrder.id == ServiceOrderSerial.service_order_id)
+        .where(ServiceOrderSerial.cihaz_tipi.is_not(None))
+        .distinct()
+        .limit(CIHAZ_TIPI_ONERI_SINIRI)
+    )
+    if birimler is not None:
+        stmt = stmt.where(ServiceOrder.birim.in_(sorted(birimler)))
+    kullanilan = sorted((await db.scalars(stmt)).all(), key=str.casefold)
+    sonuc: dict[str, str] = {}
+    for t in [*sabit, *kullanilan]:
+        t = _temiz(t)
+        if t:
+            sonuc.setdefault(tr_normkey(t), t)
+    return list(sonuc.values())
 
 
 async def marka_modelleri(

@@ -753,6 +753,9 @@ class ServiceOrderSerial(Base, PkMixin, TimestampMixin, ActorMixin):
     # elle; serbest metin, kütükle aynı uzunluk). Onarım fişine basılır.
     marka: Mapped[str | None] = mapped_column(String(60))
     model: Mapped[str | None] = mapped_column(String(80))
+    # 2026-12-04 (fdb000000001): cihaz tipi (X-Ray, El telsizi …); serbest metin,
+    # birime göre öneri listesi `cihaz_notlari.BIRIM_CIHAZ_TIPLERI`.
+    cihaz_tipi: Mapped[str | None] = mapped_column(String(60))
     # 2026-12-03 (fcz000000001): cihazın Servis Bakım Formu (`servis_bakim_formu`).
     # NULL = form istenmiyor; doluysa formu tamamlanmadan iş kapanmaz.
     bakim_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

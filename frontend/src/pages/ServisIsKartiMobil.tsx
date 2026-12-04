@@ -206,6 +206,9 @@ export default function ServisIsKartiMobil() {
                 <span style={{ overflowWrap: "anywhere" }}>{k.seriler.join(", ")}</span>
               </Descriptions.Item>
             )}
+            {(k.cihaz_tipleri ?? []).length > 0 && (
+              <Descriptions.Item label="Cihaz tipi">{(k.cihaz_tipleri ?? []).join(", ")}</Descriptions.Item>
+            )}
             {k.plan && (
               <Descriptions.Item label="Plan">
                 {dayjs(k.plan.plan_tarihi).format("DD.MM.YYYY")}

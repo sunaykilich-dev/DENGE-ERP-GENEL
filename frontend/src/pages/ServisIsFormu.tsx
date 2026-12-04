@@ -468,7 +468,13 @@ export default function ServisIsFormu({
     }
     const bilgiler = [
       ...cihazBilgileriKur(v),
-      ...satir.map((c) => ({ seri_no: c.seri_no, marka: c.marka, model: c.model, ...(c.notlar ? { notlar: c.notlar } : {}) })),
+      ...satir.map((c) => ({
+        seri_no: c.seri_no,
+        marka: c.marka,
+        model: c.model,
+        ...(c.cihaz_tipi ? { cihaz_tipi: c.cihaz_tipi } : {}),
+        ...(c.notlar ? { notlar: c.notlar } : {}),
+      })),
     ];
     const irtibatAyni =
       !!onerilenIrtibat && (v.iletisim_ad ?? "").trim() === onerilenIrtibat.ad.trim();

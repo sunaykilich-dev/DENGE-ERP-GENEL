@@ -2366,11 +2366,23 @@ export function ServisIsListesi({
     {
       title: "Ekipman",
       dataIndex: "seriler",
-      width: 130,
+      width: 150,
       align: "center",
       responsive: ["lg"],
-      render: (v: string[]) => (
-        <span className="fl-kucuk">{v.slice(0, 2).join(", ") + (v.length > 2 ? ` +${v.length - 2}` : "")}</span>
+      // 2026-12-04: ekipmanın yanında cihaz tipi.
+      render: (v: string[], r) => (
+        <>
+          {v.length > 0 && (
+            <span className="fl-kucuk">{v.slice(0, 2).join(", ") + (v.length > 2 ? ` +${v.length - 2}` : "")}</span>
+          )}
+          {(r.cihaz_tipleri ?? []).length > 0 && (
+            <span className="fl-kucuk-gri">
+              {(r.cihaz_tipleri ?? []).slice(0, 2).join(", ") +
+                ((r.cihaz_tipleri ?? []).length > 2 ? ` +${(r.cihaz_tipleri ?? []).length - 2}` : "")}
+            </span>
+          )}
+          {!v.length && !(r.cihaz_tipleri ?? []).length && <span className="fl-kucuk-gri">—</span>}
+        </>
       ),
     },
     {

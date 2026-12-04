@@ -362,6 +362,10 @@ async def is_karti(db: AsyncSession, user: User, clock: Clock, so: ServiceOrder)
         "irtibat_telefon": irtibat_tel,
         "telefon_maskeli": not telefon_acik,
         "seriler": [s.seri_no for s in so.seriler if s.is_active and s.seri_no],
+        # 2026-12-04: cihaz tipi (ekipmanın yanında).
+        "cihaz_tipleri": list(
+            dict.fromkeys(s.cihaz_tipi for s in so.seriler if s.is_active and s.cihaz_tipi)
+        ),
         "equipment_id": so.equipment_id,
         # Rol testi tur 2 (B2): sözleşmesiz bakımda da form (cihazı bağlıysa).
         "bakim_formu": so.tur == "PB"

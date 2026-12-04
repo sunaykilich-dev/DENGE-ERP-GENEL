@@ -23,7 +23,7 @@ import {
 import { AksesuarSecici, aksesuarTemizle } from "./AksesuarSecici";
 import BakimFormuPenceresi from "./BakimFormuPenceresi";
 import { SeriGirisPenceresi } from "./CihazGruplari";
-import { MarkaModelAlanlari } from "./MarkaModelSecici";
+import { CihazTipiAlani, MarkaModelAlanlari } from "./MarkaModelSecici";
 
 type KodAd = { kod: string; ad: string };
 
@@ -71,6 +71,7 @@ export function CihazBilgisiAlanlari({
 }) {
   return (
     <>
+      <CihazTipiAlani onek={onek} birim={birim} />
       <MarkaModelAlanlari onek={onek} birim={birim} />
       <Row gutter={12}>
         <Col xs={24} sm={10}>
@@ -161,6 +162,7 @@ export function CihazlarBolumu({
           aksesuarlar: (secili.aksesuarlar ?? []).map((a) => ({ ...a })),
           marka: secili.marka ?? undefined,
           model: secili.model ?? undefined,
+          cihaz_tipi: secili.cihaz_tipi ?? undefined,
           seri_no: secili.seri_no ?? undefined,
         },
       });
@@ -246,6 +248,7 @@ export function CihazlarBolumu({
               )
             }
           >
+            <Satir etiket="Cihaz tipi" deger={s.cihaz_tipi} />
             <Satir etiket="Marka / model" deger={[s.marka, s.model].filter(Boolean).join(" ") || null} />
             <Satir etiket="Durum açıklaması" deger={s.cihaz_durumu_aciklama} />
             <Satir etiket="Müşteri şikâyeti" deger={s.musteri_sikayeti} />
@@ -254,6 +257,7 @@ export function CihazlarBolumu({
             <Satir etiket="Aksesuarlar" deger={aksesuarMetni(s.aksesuarlar, turler)} />
             {!s.marka &&
               !s.model &&
+              !s.cihaz_tipi &&
               !s.cihaz_durumu_aciklama &&
               !s.musteri_sikayeti &&
               !s.notlar &&
@@ -290,6 +294,7 @@ export function CihazlarBolumu({
               aksesuarlar: aksesuarTemizle(c.aksesuarlar ?? []),
               marka: c.marka ?? null,
               model: c.model ?? null,
+              cihaz_tipi: c.cihaz_tipi ?? null,
               // Seri yalnız değiştiyse gönderilir (2026-12-03: sonradan girilir/düzeltilir).
               ...(seriDuzenlenir && c.seri_no?.trim() && c.seri_no.trim() !== (secili?.seri_no ?? "")
                 ? { seri_no: c.seri_no.trim() }
