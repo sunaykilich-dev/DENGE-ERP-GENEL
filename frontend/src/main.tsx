@@ -20,6 +20,7 @@ import GelisimKartimPage from "./pages/GelisimKartimPage";
 import IkBelgelerPage from "./pages/IkBelgelerPage";
 import KiralamalarPage from "./pages/KiralamalarPage";
 import KiralikEnvanterPage from "./pages/KiralikEnvanterPage";
+import KiralamaDepoPage from "./pages/KiralamaDepoPage";
 import EtiketTeslimPage from "./pages/EtiketTeslimPage";
 import OperasyonMerkeziPage from "./pages/OperasyonMerkeziPage";
 import EpostaKutusuPage from "./pages/EpostaKutusuPage";
@@ -208,6 +209,7 @@ function KorumaliUygulama() {
         <Route path="/kiralamalar" element={<KiralamalarPage />} />
         <Route path="/kiralamalar/:id" element={<KiralamalarPage />} />
         <Route path="/kiralik-envanter" element={<KiralikEnvanterPage />} />
+        <Route path="/kiralama-depo" element={<KiralamaDepoPage />} />
         {/* KARARLAR 2026-11-20 §3: cihaz karekodu bu sayfayı açar. */}
         <Route path="/etiket/:kod" element={<EtiketTeslimPage />} />
         <Route path="/yedek-parca" element={<YedekParcaPage />} />

@@ -223,6 +223,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Kiralama",
         "Haberleşme kiralamasının kapanışını teknik servis yöneticisi olarak onaylar",
     ),
+    # 2026-12-04: hatalı girilen kayıt yönetici tarafından silinir (fda000000001).
+    "kiralama.sil": (
+        "Kiralama",
+        "Hatalı girilen kiralama kaydını ve kiralık envanter girişini siler",
+    ),
     # --- Teklif / maliyet -------------------------------------------------------
     "teklif.onayla": (
         "Teklif",
@@ -695,6 +700,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "kiralama.envanter",
             "kiralama.asama",
             "kiralama.kapanis_onay",
+            "kiralama.sil",
             "zaman.yaz",
             "operasyon.gor",
             "operasyon.yonet",

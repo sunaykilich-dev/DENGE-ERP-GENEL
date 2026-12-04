@@ -55,10 +55,9 @@ def test_tur_kurallari_her_turu_ve_kategoriyi_kapsar() -> None:
     assert set(TUR_KURALLARI) == set(SERVIS_TURLERI)
     assert {k.kategori for k in TUR_KURALLARI.values()} <= set(SERVIS_KATEGORILERI)
     assert tur_kategorisi("PB") == "PLANLI_BAKIM"
-    # SLA yalnız günlük serviste ölçülür.
+    # SLA yalnız günlük serviste ölçülür; Bakım ay sonu süresiyle izlenir (2026-12-03).
     assert {t for t, k in TUR_KURALLARI.items() if k.sla_olculur} == {
         "ARIZA",
-        "PLANSIZ_BAKIM",
         "DESTEK",
         "FREKANS_AYARLAMA",
     }

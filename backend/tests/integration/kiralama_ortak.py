@@ -91,6 +91,7 @@ async def stok_gir(
             "durum": durum,
             "seriler": seriler,
             "adet": adet,
+            "not": "Test girişi",
         },
     )
     assert r.status_code == 201, r.text

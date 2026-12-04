@@ -40,7 +40,8 @@ async def test_mobilite_ve_servis_deposu_kiralamada_kullanilamaz(ist, db) -> Non
     toplu = await kiralik_urun_ac(db, "DA-BARIYER", seri=False)
     for depo in (mobilite, servis):
         r = await ist.post(
-            f"{URL}/envanter", json={"product_id": toplu.id, "depo_id": depo.id, "adet": 5}
+            f"{URL}/envanter",
+            json={"product_id": toplu.id, "depo_id": depo.id, "adet": 5, "not": "Test girişi"},
         )
         assert r.status_code == 400, r.text
     await stok_gir(ist, toplu, kiralama, adet=5)
@@ -72,7 +73,8 @@ async def test_depo_birimi_kayit_birimiyle_uyumlu_olmali(ist, db) -> None:
     ortak = await depo_ac(db, "KIR-ORTAK")
     guv = await kiralik_urun_ac(db, "DB-GUV", seri=False, birim="GUVENLIK")
     r = await ist.post(
-        f"{URL}/envanter", json={"product_id": guv.id, "depo_id": hab_depo.id, "adet": 1}
+        f"{URL}/envanter",
+        json={"product_id": guv.id, "depo_id": hab_depo.id, "adet": 1, "not": "Test girişi"},
     )
     assert r.status_code == 400
     await stok_gir(ist, guv, ortak, adet=1)  # birimsiz ortak depo kabul

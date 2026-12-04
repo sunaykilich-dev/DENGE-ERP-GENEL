@@ -35,7 +35,7 @@ export default function KiralamaDegisimPenceresi({
     queryFn: () => kiralamaApi.envanter({ product_id: eskiTahsis!.product_id, durum: "HAZIR" }, 200, 0),
     enabled: !!eskiTahsis,
   });
-  const depolar = useQuery({ queryKey: ["kiralama-depolar"], queryFn: kiralamaApi.depolar });
+  const depolar = useQuery({ queryKey: ["kiralama-depolar", "KIRALIK"], queryFn: () => kiralamaApi.depolar("KIRALIK") });
 
   const cakismaOnayiyla = useCakismaOnayi();
 

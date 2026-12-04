@@ -67,6 +67,24 @@
   .imza { margin-top: 8mm; display: flex; justify-content: space-between; gap: 8mm; }
   .imza .kutu { flex: 1; border: 1px solid #000; min-height: 26mm; padding: 1.6mm; }
   .not { margin-top: 4mm; font-size: 7.5pt; }
+  /* Şirketin "Kiralama Teslim Tutanağı" biçimi (2026-12-04 sahip belgesi). */
+  .kt-ust { display: flex; justify-content: space-between; align-items: flex-start; }
+  .kt-firma { font-size: 16pt; font-weight: 800; color: #b3261e; line-height: 1.1; }
+  .kt-firma small { display: block; font-size: 8pt; color: #333; font-weight: 400; }
+  .kt-tarih td, .kt-tarih th { border: none; padding: 0.4mm 1mm; font-size: 8pt; }
+  .kt-tarih th { text-align: left; font-weight: 700; white-space: nowrap; }
+  .kt-baslik { text-align: center; font-size: 13pt; font-weight: 800; margin: 6mm 0 4mm; }
+  .kt-satir { font-weight: 700; margin: 1mm 0; }
+  .kt-metin { margin: 3mm 0; line-height: 1.4; }
+  .kt-cihaz th { font-size: 10pt; text-align: center; }
+  .kt-cihaz td { font-size: 10pt; font-weight: 700; height: 7mm; vertical-align: middle; }
+  .kt-cihaz td.aks { font-weight: 600; padding-left: 6mm; }
+  .kt-cihaz .adet { width: 26mm; text-align: center; }
+  .kt-seri th { text-align: center; }
+  .kt-seri td { width: 12.5%; height: 5mm; font-size: 7.5pt; }
+  .kt-imza { margin-top: 12mm; display: flex; justify-content: space-between; }
+  .kt-imza div { font-weight: 700; text-decoration: underline; width: 45%; min-height: 20mm; }
+  .kt-imza div:last-child { text-align: right; }
   .filigran {
     position: fixed; top: 45%; left: 0; right: 0; text-align: center;
     font-size: 90pt; font-weight: 800; color: rgba(0, 0, 0, 0.08); transform: rotate(-30deg);
@@ -75,6 +93,51 @@
 </head>
 <body>
   {% if taslak %}<div class="filigran">TASLAK</div>{% endif %}
+  {% if tur == "TESLIM" %}
+  <div class="kt-ust">
+    <div class="kt-firma">{{ firma.unvan }}<small>{{ rental_no }}</small></div>
+    <table class="kt-tarih" style="width: auto; margin-top: 0;">
+      <tr><th>TESLİM TARİHİ</th><td>: {{ baslangic }}</td></tr>
+      <tr><th>İADE TARİHİ</th><td>: {{ bitis }}</td></tr>
+      <tr><th>GÜN SAYISI</th><td>: {{ gun_sayisi }}</td></tr>
+      <tr><th>İŞİN ADI</th><td>: {{ proje_adi or "" }}</td></tr>
+      <tr><th>TESLİM ŞEKLİ</th><td>: {{ teslim_sekli }}</td></tr>
+    </table>
+  </div>
+  <div class="kt-baslik">KİRALAMA TESLİM TUTANAĞI</div>
+  <div class="kt-satir">FİRMA ADI: <span style="font-weight: 400;">{{ musteri }}</span></div>
+  <div class="kt-satir">YETKİLİ KİŞİ İLGİLİ: <span style="font-weight: 400;">{{ yetkili }}</span></div>
+  {% if lokasyon %}<div class="kt-satir">LOKASYON: <span style="font-weight: 400;">{{ lokasyon }}</span></div>{% endif %}
+  <div class="kt-metin">
+    Aşağıda model ve miktarı belirtilen cihaz ve malzemeler <strong>{{ firma.unvan }}</strong>
+    tarafından sağlam ve çalışır olarak teslim edilmiştir.
+  </div>
+  <div class="kt-metin">
+    Cihaz ve malzemelerin kiralama süresi içerisinde tüm sorumluluğu (çalınma, kırılma, kaybolma,
+    kısmen veya tamamen zarar görme gibi durumlarda) kiralayan firmaya aittir.<br>
+    Bu gibi durumlarda zarar bedeli şirketimiz tarafından tahsil edilir.
+  </div>
+  <table class="kt-cihaz">
+    <thead><tr><th>TESLİM EDİLEN CİHAZ MARKA / MODELİ</th><th class="adet">ADET</th></tr></thead>
+    <tbody>
+      {% for s in cihaz_satirlari %}
+      <tr><td{% if s.aksesuar %} class="aks"{% endif %}>{{ s.ad }}</td><td class="adet">{{ s.adet }}</td></tr>
+      {% endfor %}
+      <tr><td>&nbsp;</td><td class="adet"></td></tr>
+    </tbody>
+  </table>
+  <table class="kt-seri">
+    <thead><tr><th colspan="8">SERİ NOLAR</th></tr></thead>
+    <tbody>
+      {% set satir_sayisi = [((seriler | length) + 7) // 8, 4] | max %}
+      {% for r in range(satir_sayisi) %}
+      <tr>{% for c in range(8) %}{% set i = r * 8 + c %}<td class="mono">{{ seriler[i] if i < (seriler | length) else "" }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="kt-imza"><div>TESLİM EDEN</div><div>TESLİM ALAN</div></div>
+  {% if taslak %}<div class="not">Sevk yapılmadan alındığı için TASLAKTIR.</div>{% endif %}
+  {% else %}
   <div class="ust">
     <div class="firma">
       <div class="ad">{{ firma.unvan }}</div>
@@ -156,5 +219,6 @@
     Bu tutanak fiyat bilgisi içermez. Hasar ve eksik tespiti depoda dönüş kontrolünde yapılır.
     {% if taslak %}Sevk yapılmadan alındığı için TASLAKTIR.{% endif %}
   </div>
+  {% endif %}
 </body>
 </html>

@@ -20,6 +20,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Col,
   DatePicker,
   Descriptions,
@@ -29,6 +30,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Radio,
   Row,
   Select,
   Space,
@@ -43,6 +45,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
+  AKSESUAR_LISTESI,
   ASAMA_HEDEFLERI,
   IADE_SONUC_ADLARI,
   IRTIBAT_ROL_ADLARI,
@@ -58,6 +61,7 @@ import {
   OLAY_ADLARI,
   SERVIS_ISI_TURLERI,
   type TahsisOut,
+  TESLIM_SEKLI_ADLARI,
 } from "../api/kiralama";
 import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
 import { BIRIM_ETIKETLERI, BIRIM_KODLARI } from "../api/personel";
@@ -464,9 +468,21 @@ interface FormDegerleri {
   lokasyon_metni?: string;
   tarihler: [Dayjs, Dayjs];
   notes?: string;
-  kalemler: { id?: number; product_id: number; qty: number; note?: string; seriler?: string[] }[];
+  teslim_sekli?: string | null;
+  kalemler: {
+    id?: number;
+    product_id: number;
+    qty: number;
+    note?: string;
+    seriler?: string[];
+    /** Listeden işaretlenen aksesuarlar ve "Diğer" (serbest) aksesuarlar (2026-12-04). */
+    aksesuar_liste?: string[];
+    aksesuar_diger?: string[];
+  }[];
   irtibatlar: { id?: number; contact_id: number; rol: string }[];
 }
+
+const LISTEDEKI = new Set<string>(AKSESUAR_LISTESI);
 
 function MusaitlikEtiketi({
   productId,
@@ -534,12 +550,15 @@ function KiralamaFormu({
         lokasyon_metni: kayit.lokasyon_metni ?? undefined,
         tarihler: [dayjs(kayit.baslangic), dayjs(kayit.bitis)],
         notes: kayit.notes ?? undefined,
+        teslim_sekli: kayit.teslim_sekli ?? undefined,
         kalemler: kayit.kalemler.map((k) => ({
           id: k.id,
           product_id: k.product_id,
           qty: k.qty,
           note: k.note ?? undefined,
           seriler: k.seriler ?? [],
+          aksesuar_liste: (k.aksesuarlar ?? []).filter((a) => LISTEDEKI.has(a)),
+          aksesuar_diger: (k.aksesuarlar ?? []).filter((a) => !LISTEDEKI.has(a)),
         })),
         irtibatlar: (kayit.irtibatlar ?? []).map((i) => ({ id: i.id, contact_id: i.contact_id, rol: i.rol })),
       });
@@ -564,6 +583,7 @@ function KiralamaFormu({
         baslangic: v.tarihler[0].format("YYYY-MM-DD"),
         bitis: v.tarihler[1].format("YYYY-MM-DD"),
         notes: v.notes?.trim() || null,
+        teslim_sekli: v.teslim_sekli ?? null,
         irtibatlar: (v.irtibatlar ?? []).map((i) => ({ id: i.id ?? null, contact_id: i.contact_id, rol: i.rol })),
       };
       const kalemGirdisi = (v.kalemler ?? []).map((k) => ({
@@ -572,6 +592,10 @@ function KiralamaFormu({
         qty: k.qty,
         note: k.note?.trim() || null,
         seriler: k.seriler ?? [],
+        aksesuarlar: [
+          ...AKSESUAR_LISTESI.filter((a) => (k.aksesuar_liste ?? []).includes(a)),
+          ...(k.aksesuar_diger ?? []).map((a) => a.trim()).filter(Boolean),
+        ],
       }));
       if (kayit) {
         // Tarih değişikliği seri cihazı başka kiralamayla çakıştırırsa (M10.1)
@@ -656,6 +680,15 @@ function KiralamaFormu({
               <Input maxLength={300} placeholder="Ör. Fuar alanı Hol 3" />
             </Form.Item>
           </Col>
+          <Col xs={24} md={12}>
+            {/* 2026-12-04: ürün elden mi kargoyla mı gönderildi; teslim tutanağına basılır. */}
+            <Form.Item name="teslim_sekli" label="Teslim şekli">
+              <Radio.Group
+                optionType="button"
+                options={Object.entries(TESLIM_SEKLI_ADLARI).map(([value, label]) => ({ value, label }))}
+              />
+            </Form.Item>
+          </Col>
         </Row>
 
         <Typography.Title level={5}>Kalemler</Typography.Title>
@@ -713,6 +746,32 @@ function KiralamaFormu({
                       </Button>
                     )}
                   </Col>
+                  {katalog.data?.find((p) => p.product_id === kalemler?.[a.name]?.product_id)?.seri_takipli && (
+                    <Col span={24}>
+                      {/* 2026-12-04: her cihazla giden aksesuarlar; listede yoksa "Diğer"e yazılır. */}
+                      <Space wrap align="start" size={[8, 0]} style={{ marginTop: -8 }}>
+                        <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: "32px" }}>
+                          Aksesuarlar:
+                        </Typography.Text>
+                        <Form.Item name={[a.name, "aksesuar_liste"]} style={{ marginBottom: 8 }}>
+                          <Checkbox.Group
+                            disabled={!kalemDegisebilir}
+                            options={AKSESUAR_LISTESI.map((x) => ({ value: x, label: x }))}
+                          />
+                        </Form.Item>
+                        <Form.Item name={[a.name, "aksesuar_diger"]} style={{ marginBottom: 8, minWidth: 220 }}>
+                          <Select
+                            mode="tags"
+                            disabled={!kalemDegisebilir}
+                            placeholder="Diğer (yazıp Enter)"
+                            open={false}
+                            maxTagTextLength={40}
+                            tokenSeparators={[","]}
+                          />
+                        </Form.Item>
+                      </Space>
+                    </Col>
+                  )}
                   <Col span={24}>
                     {/* 2026-12-01: barkod okuyucuyla okutulan seri aynı kaleme yazılır;
                         adet okutulan seri sayısının altına düşmez. */}
@@ -829,7 +888,7 @@ function KiralamaCekmecesi({
     enabled: kart.isSuccess,
   });
   const [islem, setIslem] = useState<
-    null | "tahsis" | "sevk" | "iade" | "asama" | "geri" | "iptal" | "degisim" | "kontrol" | "red"
+    null | "tahsis" | "sevk" | "iade" | "asama" | "geri" | "iptal" | "degisim" | "kontrol" | "red" | "sil"
   >(null);
 
   const yaz = yetkili("kiralama.yaz");
@@ -964,6 +1023,12 @@ function KiralamaCekmecesi({
         </Button>
       )}
       <Button onClick={() => window.open(kiralamaApi.tutanakYolu(k.id, "TESLIM"), "_blank")}>Teslim tutanağı</Button>
+      {/* 2026-12-04: hatalı girilen kayıt yönetici tarafından silinir (teslim edilmemişse). */}
+      {yetkili("kiralama.sil") && ["TALEP", "PLANLANDI", "HAZIRLANIYOR", "IPTAL"].includes(k.status) && (
+        <Button danger type="dashed" onClick={() => setIslem("sil")}>
+          Hatalı kaydı sil
+        </Button>
+      )}
       {SEVK_SONRASI.concat(["DEPOYA_ALINDI", "KONTROL_EDILDI", "ONAY_BEKLIYOR", "KAPANDI"]).includes(k.status) && (
         <Button onClick={() => window.open(kiralamaApi.tutanakYolu(k.id, "IADE"), "_blank")}>İade tutanağı</Button>
       )}
@@ -1004,6 +1069,9 @@ function KiralamaCekmecesi({
               {[k.lokasyon, k.lokasyon_metni].filter(Boolean).join(" · ") || "—"}
             </Descriptions.Item>
             <Descriptions.Item label="Proje">{k.proje_adi ?? "—"}</Descriptions.Item>
+            <Descriptions.Item label="Teslim şekli">
+              {k.teslim_sekli ? TESLIM_SEKLI_ADLARI[k.teslim_sekli] : "—"}
+            </Descriptions.Item>
             <Descriptions.Item label="Sorumlu">{k.sorumlu_adi ?? "—"}</Descriptions.Item>
             {k.iptal_gerekcesi && (
               <Descriptions.Item label="İptal gerekçesi" span={2}>
@@ -1159,6 +1227,19 @@ function KiralamaCekmecesi({
           }}
         />
       )}
+      {k && islem === "sil" && (
+        <GerekcePenceresi
+          baslik="Hatalı kaydı sil"
+          aciklama="Kayıt listelerden kalkar; iptal edilmemişse önce iptal edilir ve tahsisler çözülür. Denetim izi korunur."
+          onKapat={() => setIslem(null)}
+          onGonder={async (g) => {
+            await kiralamaApi.sil(k.id, g);
+            message.success(`${k.rental_no} silindi`);
+            onDegisti();
+            onKapat();
+          }}
+        />
+      )}
       {k && (islem === "geri" || islem === "iptal") && (
         <GerekcePenceresi
           baslik={islem === "geri" ? "Son aşamayı geri al" : "Kiralamayı iptal et"}
@@ -1210,6 +1291,11 @@ function KalemTahsisTablosu({ k, cozebilir, onCoz }: { k: KiralamaKarti; cozebil
           { title: "Sevk", dataIndex: "sevk", width: 70, align: "right" },
           { title: "İade", dataIndex: "iade", width: 70, align: "right" },
           { title: "Kayıp", dataIndex: "kayip", width: 70, align: "right", render: (v: number) => (v ? <Tag color="red">{v}</Tag> : 0) },
+          {
+            title: "Aksesuarlar",
+            dataIndex: "aksesuarlar",
+            render: (v: string[] | undefined) => (v?.length ? v.join(", ") : ""),
+          },
           {
             title: "Okutulan seri",
             dataIndex: "seriler",
@@ -1282,7 +1368,7 @@ function useIslem(onBitti: () => void, onKapat: () => void) {
 function TahsisPenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () => void; onBitti: () => void }) {
   const islem = useIslem(onBitti, onKapat);
   const cakismaOnayiyla = useCakismaOnayi();
-  const depolar = useQuery({ queryKey: ["kiralama-depolar"], queryFn: kiralamaApi.depolar });
+  const depolar = useQuery({ queryKey: ["kiralama-depolar", "KIRALIK"], queryFn: () => kiralamaApi.depolar("KIRALIK") });
   const [secim, setSecim] = useState<Record<number, { cihazlar?: number[]; depo_id?: number; adet?: number }>>({});
   const eksikKalemler = k.kalemler.filter((x) => x.tahsisli < x.qty);
 
@@ -1476,7 +1562,7 @@ function SevkPenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () 
 
 function IadePenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () => void; onBitti: () => void }) {
   const islem = useIslem(onBitti, onKapat);
-  const depolar = useQuery({ queryKey: ["kiralama-depolar"], queryFn: kiralamaApi.depolar });
+  const depolar = useQuery({ queryKey: ["kiralama-depolar", "KIRALIK"], queryFn: () => kiralamaApi.depolar("KIRALIK") });
   const disarida = k.tahsisler.filter((t) => t.durum === "AKTIF" && t.musteride > 0);
   const [satirlar, setSatirlar] = useState<Record<number, { sonuc?: string; adet?: number; depo_id?: number; not?: string }>>(
     {},

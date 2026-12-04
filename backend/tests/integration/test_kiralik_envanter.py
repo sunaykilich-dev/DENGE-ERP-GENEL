@@ -40,7 +40,7 @@ async def test_giris_kurallari(ist, db, urun_ac) -> None:
     imei = await urun_ac("EG-IMEI", "IMEI")
 
     def govde(urun, **kw):
-        return {"product_id": urun.id, "depo_id": depo.id, **kw}
+        return {"product_id": urun.id, "depo_id": depo.id, "not": "Test girişi", **kw}
 
     # IMEI ürün kataloğa da envantere de giremez (E06-D05).
     r = await ist.post(f"{URL}/katalog", json={"product_id": imei.id, "birim": "GUVENLIK"})
@@ -355,13 +355,13 @@ async def test_toplu_giris_onizleme_onay(ist, db) -> None:
     r = await ist.post(
         f"{URL}/envanter/toplu/onayla",
         files={"file": ("giris.csv", icerik + b"\n", "text/csv")},
-        data={"sha256": on["sha256"]},
+        data={"sha256": on["sha256"], "gerekce": "Test girişi"},
     )
     assert r.status_code == 409
     r = await ist.post(
         f"{URL}/envanter/toplu/onayla",
         files={"file": ("giris.csv", icerik, "text/csv")},
-        data={"sha256": on["sha256"]},
+        data={"sha256": on["sha256"], "gerekce": "Test girişi"},
     )
     assert r.status_code == 200, r.text
     assert r.json()["yazilan_satir"] == 3 and r.json()["toplam_adet"] == 27
@@ -391,7 +391,8 @@ async def test_katalog_birim_degisikligi_ve_pasiflestirme(ist, db) -> None:
     assert r.status_code == 200 and r.json()["is_active"] is False
     # Pasif üründe yeni giriş yok.
     r = await ist.post(
-        f"{URL}/envanter", json={"product_id": urun.id, "depo_id": depo.id, "adet": 1}
+        f"{URL}/envanter",
+        json={"product_id": urun.id, "depo_id": depo.id, "adet": 1, "not": "Test girişi"},
     )
     assert r.status_code == 400
     r = await ist.post(f"{URL}/katalog", json={"product_id": urun.id, "birim": "GUVENLIK"})

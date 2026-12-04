@@ -85,6 +85,7 @@ class Warehouse(Base, PkMixin, TimestampMixin):
         UniqueConstraint("code", name="uq_warehouse_code"),
         CheckConstraint(birim_check("birim", bos_olabilir=True), name="ck_warehouse_birim"),
         CheckConstraint("NOT (servis_deposu AND kiralama_deposu)", name="ck_warehouse_tur_tekil"),
+        CheckConstraint("NOT ikinci_el OR kiralama_deposu", name="ck_warehouse_ikinci_el_kiralama"),
         # Birim ayrımı (2026-11-09, fba000000001): servis deposu birimsiz olamaz.
         # Canlıda NOT VALID eklenir; eşlenemeyen eski satır güncellenene dek kalır.
         CheckConstraint(
@@ -106,6 +107,11 @@ class Warehouse(Base, PkMixin, TimestampMixin):
         Boolean, server_default=text("false"), default=False, nullable=False
     )
     servis_deposu: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), default=False, nullable=False
+    )
+    # İkinci el malzeme deposu (2026-12-04, fda000000001): yalnız kiralama
+    # deposunda; Kiralık Envanter'de görünmez, "Kiralama Depo" sekmesinde izlenir.
+    ikinci_el: Mapped[bool] = mapped_column(
         Boolean, server_default=text("false"), default=False, nullable=False
     )
 

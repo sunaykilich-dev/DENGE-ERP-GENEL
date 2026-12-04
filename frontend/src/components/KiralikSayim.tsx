@@ -338,7 +338,7 @@ export default function KiralikSayim({ onDegisti }: { onDegisti: () => void }) {
   const [depo, setDepo] = useState<number | undefined>();
   const [notlar, setNotlar] = useState("");
   const liste = useQuery({ queryKey: ["kiralik-sayimlar", durum], queryFn: () => kiralamaApi.sayimlar(durum) });
-  const depolar = useQuery({ queryKey: ["kiralama-depolar"], queryFn: kiralamaApi.depolar });
+  const depolar = useQuery({ queryKey: ["kiralama-depolar", "HEPSI"], queryFn: () => kiralamaApi.depolar("HEPSI") });
 
   const ac = useMutation({
     mutationFn: () => kiralamaApi.sayimAc(depo!, notlar || undefined),

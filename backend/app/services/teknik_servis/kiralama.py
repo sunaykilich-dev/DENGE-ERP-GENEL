@@ -54,9 +54,11 @@ from app.models import (
     User,
 )
 from app.models.servis_kiralama import (
+    AKSESUAR_LISTESI,
     IRTIBAT_ROLLERI,
     KIRALAMA_DURUMLARI,
     KIRALAMA_SERVIS_TURLERI,
+    TESLIM_SEKILLERI,
 )
 from app.permissions import BIRIMLER, kiralama_havuzu
 from app.services import audit
@@ -154,6 +156,8 @@ class KalemGirdisi:
     id: int | None = None
     # None: düzenlemede mevcut liste korunur.
     seriler: list[str] | None = None
+    # 2026-12-04: kalemdeki cihazların aksesuarları; None = mevcut korunur.
+    aksesuarlar: list[str] | None = None
 
 
 @dataclass
@@ -177,6 +181,7 @@ class KiralamaGirdisi:
     notes: str | None = None
     kalemler: list[KalemGirdisi] = field(default_factory=list)
     irtibatlar: list[IrtibatGirdisi] = field(default_factory=list)
+    teslim_sekli: str | None = None
 
 
 def _bos(deger: str | None) -> str | None:
@@ -206,6 +211,47 @@ def _tarih_dogrula(baslangic: date | None, bitis: date | None) -> None:
         raise girdi("Başlangıç ve bitiş tarihi zorunlu")
     if bitis <= baslangic:
         raise girdi("Bitiş (iade günü) başlangıçtan sonra olmalı")
+
+
+AKSESUAR_AZAMI = 20
+
+
+TESLIM_SEKLI_ADLARI = {"ELDEN": "Elden", "KARGO": "Kargo"}
+
+
+def teslim_sekli_dogrula(deger: str | None) -> str | None:
+    """Elden / kargo (2026-12-04); boş = belirtilmedi."""
+    if deger is None or not str(deger).strip():
+        return None
+    deger = str(deger).strip().upper()
+    if deger not in TESLIM_SEKILLERI:
+        raise girdi("Teslim şekli Elden ya da Kargo olabilir")
+    return deger
+
+
+def _kalem_aksesuarlari(kalemler: list[KalemGirdisi], mevcut: dict[int, Any] | None = None) -> None:
+    """Aksesuarları temizler (2026-12-04): listedekiler büyük harfe çekilir,
+    "Diğer" serbest metin olarak eklenir; aynı aksesuar bir kez. `None` olan
+    mevcut kalem eski listesini korur."""
+    for k in kalemler:
+        if k.aksesuarlar is None:
+            eski = (mevcut or {}).get(k.id) if k.id is not None else None
+            k.aksesuarlar = list(eski.aksesuarlar or []) if eski is not None else []
+            continue
+        temiz: list[str] = []
+        for ham in k.aksesuarlar:
+            ad = " ".join(str(ham).split())
+            if not ad:
+                continue
+            if len(ad) > 60:
+                raise girdi("Aksesuar adı en çok 60 karakter olabilir")
+            buyuk = ad.replace("i", "İ").replace("ı", "I").upper()
+            ad = buyuk if buyuk in AKSESUAR_LISTESI else ad
+            if ad.casefold() not in {t.casefold() for t in temiz}:
+                temiz.append(ad)
+        if len(temiz) > AKSESUAR_AZAMI:
+            raise girdi(f"Bir kalemde en çok {AKSESUAR_AZAMI} aksesuar seçilebilir")
+        k.aksesuarlar = temiz
 
 
 def _kalem_serileri(kalemler: list[KalemGirdisi], mevcut: dict[int, Any] | None = None) -> None:
@@ -309,6 +355,8 @@ async def olustur(
     if not veri.kalemler:
         raise girdi("En az bir kalem girilmeli")
     _kalem_serileri(veri.kalemler)
+    _kalem_aksesuarlari(veri.kalemler)
+    teslim_sekli = teslim_sekli_dogrula(veri.teslim_sekli)
     urunler: set[int] = set()
     for k in veri.kalemler:
         await _urun_kalemi_dogrula(db, veri.birim, k)
@@ -332,6 +380,7 @@ async def olustur(
         sorumlu_user_id=veri.sorumlu_user_id,
         quote_id=veri.quote_id,
         notes=_bos(veri.notes),
+        teslim_sekli=teslim_sekli,
         created_by=user.id,
         updated_by=user.id,
     )
@@ -345,6 +394,7 @@ async def olustur(
                 qty=k.qty,
                 note=_bos(k.note),
                 seriler=k.seriler or [],
+                aksesuarlar=k.aksesuarlar or [],
                 created_by=user.id,
             )
         )
@@ -443,6 +493,7 @@ async def guncelle(
         if not gelen:
             raise girdi("En az bir kalem girilmeli")
         _kalem_serileri(gelen, mevcut_kalemler)
+        _kalem_aksesuarlari(gelen, mevcut_kalemler)
         urunler: set[int] = set()
         istenen = {}
         for k in gelen:
@@ -475,6 +526,13 @@ async def guncelle(
         }
         eski_seri = {str(k.product_id): list(k.seriler or []) for k in mevcut_kalemler.values()}
         yeni_seri = {str(g.product_id): list(g.seriler or []) for g in gelen}
+        eski_aks = {str(k.product_id): list(k.aksesuarlar or []) for k in mevcut_kalemler.values()}
+        yeni_aks = {str(g.product_id): list(g.aksesuarlar or []) for g in gelen}
+        if eski_aks != yeni_aks:
+            kalem_ozeti = {
+                "eski": {**kalem_ozeti["eski"], "_aksesuarlar": eski_aks},
+                "yeni": {**kalem_ozeti["yeni"], "_aksesuarlar": yeni_aks},
+            }
         if eski_seri != yeni_seri:
             kalem_ozeti = {
                 "eski": {"adet": kalem_ozeti["eski"], "seriler": eski_seri},
@@ -524,6 +582,8 @@ async def guncelle(
     for alan in ("lokasyon_metni", "proje_adi", "notes"):
         if alan in alanlar:
             setattr(kiralama, alan, _bos(alanlar[alan]))
+    if "teslim_sekli" in alanlar:
+        kiralama.teslim_sekli = teslim_sekli_dogrula(alanlar["teslim_sekli"])
     if "quote_id" in alanlar:
         await _teklif_dogrula(db, alanlar["quote_id"])
         kiralama.quote_id = alanlar["quote_id"]
@@ -551,6 +611,7 @@ async def guncelle(
                 k.qty = g.qty
                 k.note = _bos(g.note)
                 k.seriler = g.seriler or []
+                k.aksesuarlar = g.aksesuarlar or []
             else:
                 db.add(
                     RentalItem(
@@ -559,6 +620,7 @@ async def guncelle(
                         qty=g.qty,
                         note=_bos(g.note),
                         seriler=g.seriler or [],
+                        aksesuarlar=g.aksesuarlar or [],
                         created_by=user.id,
                     )
                 )
@@ -796,6 +858,50 @@ async def iptal(
         entity_id=kiralama.id,
         old_value={"status": onceki},
         new_value={"status": "IPTAL", "gerekce": gerekce},
+        user_id=user.id,
+        ip=ip,
+    )
+    return kiralama
+
+
+SILINEBILIR_DURUMLAR = ("TALEP", "PLANLANDI", "HAZIRLANIYOR", "IPTAL")
+
+
+async def sil(
+    db: AsyncSession,
+    kiralama: Rental,
+    gerekce: str | None,
+    *,
+    user: User,
+    clock: Clock,
+    ip: str | None = None,
+) -> Rental:
+    """Hatalı girilen kaydı siler (2026-12-04, `kiralama.sil`): gerekçe zorunlu.
+
+    Yalnız sevk edilmemiş kayıt (Yeni kayıt / Planlandı / Hazırlanıyor ya da
+    İptal) silinir; değilse 409. İptal edilmemişse önce iptal edilir (tahsisler
+    çözülür, bağlı açık iş iptal olur). Kayıt yumuşak silinir: listelerden
+    kalkar, denetim izi ve envanter hareketleri korunur.
+    """
+    gerekce = _bos(gerekce)
+    if gerekce is None:
+        raise girdi("Silme gerekçesi zorunlu")
+    if kiralama.status not in SILINEBILIR_DURUMLAR:
+        raise KiralamaHatasi(
+            f"'{DURUM_ADLARI[kiralama.status]}' kiralama silinemez; yalnız teslim edilmemiş "
+            "(Yeni kayıt, Planlandı, Hazırlanıyor) ya da iptal edilmiş kayıt silinir"
+        )
+    if kiralama.status != "IPTAL":
+        await iptal(db, kiralama, f"Hatalı kayıt silindi: {gerekce}", user=user, clock=clock, ip=ip)
+    kiralama.is_deleted = True
+    kiralama.updated_by = user.id
+    await db.flush()
+    await audit.log(
+        db,
+        ENTITY,
+        "kiralama.sil",
+        entity_id=kiralama.id,
+        new_value={"rental_no": kiralama.rental_no, "gerekce": gerekce},
         user_id=user.id,
         ip=ip,
     )
@@ -1368,8 +1474,29 @@ async def tutanak_baglami(
                 iade_notlari.append(n.get("not") or "Müşteride kaldı")
     toplam_sevk = sum(t.sevk_adet for t in tahsis_listesi)
     sehir = adres.city if adres else None
+    # Şirketin "Kiralama Teslim Tutanağı" biçimi (2026-12-04): cihaz satırının
+    # altında aksesuarları, adet tahsisli (yoksa istenen) adettir; seriler ızgarada.
+    cihaz_satirlari = []
+    for k, ham in zip(kalemler_, kalem_listesi, strict=True):
+        adet = k["tahsisli"] or k["istenen"]
+        urun = urunler.get(ham.product_id)
+        ad = " ".join(filter(None, [urun.brand, urun.model])) if urun else ""
+        cihaz_satirlari.append({"ad": k["urun_adi"] or ad, "adet": adet, "aksesuar": False})
+        for a in ham.aksesuarlar or []:
+            cihaz_satirlari.append({"ad": a, "adet": adet, "aksesuar": True})
+    tum_seriler = [s["seri"] for k in kalemler_ for s in k["satirlar"] if s["seri"]]
+    if not tum_seriler:
+        tum_seriler = [s for k in kalem_listesi for s in (k.seriler or [])]
+    sirket = await belgeler.birim_sirketi(db, kiralama.birim)
     return {
-        "firma": belgeler.firma_bilgisi(await belgeler.ayar_haritasi(db)),
+        "firma": belgeler.firma_bilgisi(await belgeler.ayar_haritasi(db), sirket),
+        "gun_sayisi": (kiralama.bitis - kiralama.baslangic).days,
+        "teslim_sekli": TESLIM_SEKLI_ADLARI.get(kiralama.teslim_sekli or "", ""),
+        "yetkili": next(
+            (f"{ad}{f' · {tel}' if tel else ''}" for ad, tel, _ in irtibatlar), ""
+        ),
+        "cihaz_satirlari": cihaz_satirlari,
+        "seriler": tum_seriler,
         "baslik": "TESLİM TUTANAĞI" if tur == "TESLIM" else "İADE TUTANAĞI",
         "tur": tur,
         "taslak": tur == "TESLIM" and toplam_sevk == 0,

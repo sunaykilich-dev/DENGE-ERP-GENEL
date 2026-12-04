@@ -362,6 +362,15 @@ export const UYGULAMALAR: Uygulama[] = [
     izin: "kiralama.gor",
     grup: "depo",
   },
+  // 2026-12-04: ikinci el malzeme ve marka/model bazında kiralama stoğu.
+  {
+    id: "/kiralama-depo",
+    baslik: "Kiralama Depo",
+    ikon: DatabaseOutlined,
+    yol: "/kiralama-depo",
+    izin: "kiralama.gor",
+    grup: "depo",
+  },
   {
     id: "/yedek-parca",
     baslik: "Yedek Parça",

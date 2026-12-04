@@ -230,6 +230,7 @@ async def test_envanter_girisi_ana_depodan_duser_stok_yoksa_yine_girer(kisiler, 
                 "depo_id": kir_depo.id,
                 "adet": adet,
                 "ana_depo_id": ana_depo_id,
+                "not": "Test girişi",
             },
         )
         assert r.status_code == 201, r.text
@@ -257,6 +258,12 @@ async def test_envanter_girisi_ana_depodan_duser_stok_yoksa_yine_girer(kisiler, 
     # Kiralama deposu ana depo olamaz.
     r = await ist.post(
         f"{URL}/envanter",
-        json={"product_id": urun.id, "depo_id": kir_depo.id, "adet": 1, "ana_depo_id": kir_depo.id},
+        json={
+            "product_id": urun.id,
+            "depo_id": kir_depo.id,
+            "adet": 1,
+            "ana_depo_id": kir_depo.id,
+            "not": "Test girişi",
+        },
     )
     assert r.status_code == 400

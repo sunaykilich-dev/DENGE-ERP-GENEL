@@ -85,7 +85,17 @@ KIRALAMA_DURUMLARI = (
     "IPTAL",
 )
 # HURDA: envanterden gerekçeli çıkış (E06-D02); MUSTERIDE durum değil, nottur.
-KIRALIK_DURUMLARI = ("HAZIR", "HAZIR_DEGIL", "KONTROLDE", "KIRADA", "KAYIP", "ATOLYEDE", "HURDA")
+# CIKTI: satış / yedek parçaya ayırma gibi nedenli çıkış (2026-12-04, fda000000001).
+KIRALIK_DURUMLARI = (
+    "HAZIR",
+    "HAZIR_DEGIL",
+    "KONTROLDE",
+    "KIRADA",
+    "KAYIP",
+    "ATOLYEDE",
+    "HURDA",
+    "CIKTI",
+)
 KIRALIK_HAREKET_TURLERI = (
     "GIRIS",
     "TRANSFER",
@@ -102,6 +112,21 @@ KIRALIK_HAREKET_TURLERI = (
     "DUZELTME",
     "DEGISIM",
     "HURDA",
+    "CIKIS",
+)
+# Envanterden çıkış nedenleri (2026-12-04 sahip belgesi; çoktan seçmeli).
+CIKIS_NEDENLERI = ("CIHAZ_SATISI", "YEDEK_PARCA", "DIGER")
+TESLIM_SEKILLERI = ("ELDEN", "KARGO")
+# Kalemde seçilebilen aksesuarlar; "Diğer" serbest metinle eklenir.
+AKSESUAR_LISTESI = (
+    "ADAPTÖR",
+    "YUVA",
+    "ŞARJ TAKIMI",
+    "BATARYA",
+    "ANTEN",
+    "KLİPS",
+    "KULAKLIK",
+    "TAŞIMA ÇANTASI",
 )
 TAHSIS_DURUMLARI = ("AKTIF", "KAPANDI", "COZULDU")
 KONTROL_SONUCLARI = ("UYGUN", "EKSIK", "ARIZALI")
@@ -241,6 +266,9 @@ class Rental(
         CheckConstraint(
             "status <> 'IPTAL' OR iptal_gerekcesi IS NOT NULL", name="ck_rental_iptal_gerekce"
         ),
+        CheckConstraint(
+            _in("teslim_sekli", TESLIM_SEKILLERI, bos=True), name="ck_rental_teslim_sekli"
+        ),
         Index("ix_rental_durum_bitis", "status", "bitis"),
         Index("ix_rental_musteri", "customer_id"),
     )
@@ -276,6 +304,8 @@ class Rental(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     kapanis_lider_onay_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Elden mi kargoyla mı gönderildi (2026-12-04, fda000000001); boş = belirtilmedi.
+    teslim_sekli: Mapped[str | None] = mapped_column(String(10))
 
 
 class RentalItem(Base, PkMixin, TimestampMixin, ActorMixin):
@@ -297,6 +327,11 @@ class RentalItem(Base, PkMixin, TimestampMixin, ActorMixin):
     # Cihazı bağlayan kayıt tahsistir; adet okutulan seri sayısından az olamaz.
     seriler: Mapped[list[str]] = mapped_column(
         ARRAY(String(200)), server_default=text("'{}'::varchar[]"), default=list
+    )
+    # Kalemdeki her cihazla giden aksesuarlar (2026-12-04): listeden işaretlenir,
+    # "Diğer" serbest metin. Teslim tutanağında cihazın altında kalem adediyle basılır.
+    aksesuarlar: Mapped[list[str]] = mapped_column(
+        ARRAY(String(60)), server_default=text("'{}'::varchar[]"), default=list
     )
 
 
@@ -498,6 +533,8 @@ class RentalInventoryMovement(Base, PkMixin, TimestampMixin, ActorMixin):
         BigInteger, ForeignKey("rental_inventory_movements.id", ondelete="RESTRICT")
     )
     note: Mapped[str | None] = mapped_column(String(300))
+    # CIKIS hareketinin nedeni (CIKIS_NEDENLERI); ters kayıtta boş olabilir.
+    cikis_nedeni: Mapped[str | None] = mapped_column(String(20))
 
 
 class RentalEvent(Base, PkMixin, TimestampMixin, ActorMixin):

@@ -80,8 +80,10 @@ def test_tur_kurallari_tum_turleri_kapsar() -> None:
     assert set(is_emirleri.TUR_KURALLARI) == set(teknik_servis.SERVIS_TURLERI)
     for tur, kural in is_emirleri.TUR_KURALLARI.items():
         assert kural.kategori in teknik_servis.SERVIS_KATEGORILERI, tur
-        # SLA yalnız günlük serviste ölçülür (plan §1.7).
-        assert kural.sla_olculur == (kural.kategori == "GUNLUK_SERVIS"), tur
+        # SLA günlük serviste ölçülür; Bakım hariç (2026-12-03 kararı: süresi ay sonu).
+        assert kural.sla_olculur == (
+            kural.kategori == "GUNLUK_SERVIS" and tur != "PLANSIZ_BAKIM"
+        ), tur
 
 
 def test_uc_hedefleri_gecerli_durumlar() -> None:

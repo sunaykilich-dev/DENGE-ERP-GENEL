@@ -72,6 +72,8 @@ Okuyucu = Annotated[User, Depends(require_permission("kiralama.gor"))]
 Yazici = Annotated[User, Depends(require_permission("kiralama.yaz"))]
 Envanterci = Annotated[User, Depends(require_permission("kiralama.envanter"))]
 Asamaci = Annotated[User, Depends(require_permission("kiralama.asama"))]
+# 2026-12-04: hatalı kayıt silme (yönetici).
+Silici = Annotated[User, Depends(require_permission("kiralama.sil"))]
 IsAcici = Annotated[User, Depends(require_permission("kiralama.yaz", "servis.yaz"))]
 Aktarici = Annotated[User, Depends(require_permission("kiralama.gor", "servis_rapor.disaaktar"))]
 
@@ -164,6 +166,10 @@ class KalemIn(BaseModel):
     seriler: list[Annotated[str, Field(max_length=200)]] | None = Field(
         default=None, max_length=500
     )
+    # 2026-12-04: kalemdeki cihazların aksesuarları; None = mevcut korunur.
+    aksesuarlar: list[Annotated[str, Field(max_length=60)]] | None = Field(
+        default=None, max_length=20
+    )
 
 
 class IrtibatIn(BaseModel):
@@ -186,6 +192,8 @@ class KiralamaIn(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
     kalemler: list[KalemIn] = Field(default_factory=list, max_length=200)
     irtibatlar: list[IrtibatIn] = Field(default_factory=list, max_length=50)
+    # 2026-12-04: ELDEN | KARGO (boş = belirtilmedi).
+    teslim_sekli: str | None = Field(default=None, max_length=10)
 
     model_config = {
         "json_schema_extra": {
@@ -218,6 +226,7 @@ class KiralamaPut(CakismaOnayiIn):
     notes: str | None = Field(default=None, max_length=4000)
     kalemler: list[KalemIn] | None = Field(default=None, max_length=200)
     irtibatlar: list[IrtibatIn] | None = Field(default=None, max_length=50)
+    teslim_sekli: str | None = Field(default=None, max_length=10)
     status: str | None = None
     durum: str | None = None
     birim: str | None = None
@@ -420,6 +429,42 @@ class HurdaIn(BaseModel):
     model_config = {"json_schema_extra": {"examples": [{"gerekce": "Onarılamaz", "kiralik_id": 1}]}}
 
 
+class CikisIn(BaseModel):
+    """Nedenli çıkış (2026-12-04): seri cihazlar `kiralik_idler`, toplu ürün adetle."""
+
+    neden: str = Field(max_length=20)
+    aciklama: str | None = Field(default=None, max_length=250)
+    kiralik_idler: list[int] | None = Field(default=None, max_length=2000)
+    product_id: int | None = None
+    depo_id: int | None = None
+    kaynak_durum: str = "HAZIR"
+    adet: int | None = None
+
+    model_config = {
+        "json_schema_extra": {"examples": [{"neden": "CIHAZ_SATISI", "kiralik_idler": [1]}]}
+    }
+
+
+class AdetDuzeltIn(BaseModel):
+    product_id: int
+    depo_id: int
+    durum: str = "HAZIR"
+    yeni_adet: int = Field(ge=0, le=1_000_000)
+    gerekce: str = Field(max_length=250)
+
+
+class IkinciElDepoIn(BaseModel):
+    kod: str = Field(max_length=20)
+    ad: str = Field(max_length=100)
+    birim: str | None = Field(default=None, max_length=20)
+
+
+class SilIn(BaseModel):
+    gerekce: str = Field(max_length=250)
+
+    model_config = {"json_schema_extra": {"examples": [{"gerekce": "Yanlış girildi"}]}}
+
+
 # --- Çıktı ---------------------------------------------------------------------------
 
 
@@ -451,6 +496,7 @@ class KalemOut(BaseModel):
     qty: int
     note: str | None
     seriler: list[str] = []
+    aksesuarlar: list[str] = []
     tahsisli: int
     sevk: int
     iade: int
@@ -500,6 +546,7 @@ class KiralamaKarti(KiralamaSatiri):
     notes: str | None
     iptal_gerekcesi: str | None
     kapanis_at: datetime | None
+    teslim_sekli: str | None = None
     created_at: datetime
     kalemler: list[KalemOut]
     tahsisler: list[TahsisOut]
@@ -579,6 +626,7 @@ class HareketOut(BaseModel):
     check_id: int | None
     reverses_id: int | None
     note: str | None
+    cikis_nedeni: str | None = None
 
 
 class CihazKarti(CihazSatiri):
@@ -667,6 +715,7 @@ class DepoOut(BaseModel):
     code: str
     name: str
     birim: str | None
+    ikinci_el: bool = False
 
 
 # --- Yardımcılar -----------------------------------------------------------------------
@@ -769,6 +818,7 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
                 qty=x.qty,
                 note=x.note,
                 seriler=list(x.seriler or []),
+                aksesuarlar=list(x.aksesuarlar or []),
                 tahsisli=sum(t.qty for t in ilgili if t.durum == "AKTIF"),
                 sevk=sum(t.sevk_adet for t in ilgili),
                 iade=sum(t.iade_adet for t in ilgili),
@@ -846,6 +896,7 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
         quote_id=k.quote_id,
         notes=k.notes,
         iptal_gerekcesi=k.iptal_gerekcesi,
+        teslim_sekli=k.teslim_sekli,
         kapanis_at=k.kapanis_at,
         created_at=k.created_at,
         kalemler=kalem_out,
@@ -940,6 +991,7 @@ async def _hareket_satirlari(
             check_id=h.check_id,
             reverses_id=h.reverses_id,
             note=h.note,
+            cikis_nedeni=h.cikis_nedeni,
         )
         for h in hareketler
     ]
@@ -1102,13 +1154,50 @@ async def musaitlik(
     return {**sonuc, "urun_kodu": urun.code, "seri_takipli": urun.identity_kind == "SERI_NO"}
 
 
+_SINIFLAR = {"KIRALIK": False, "IKINCI_EL": True, "HEPSI": None}
+
+
+def _sinif(
+    sinif: str = Query(
+        default="KIRALIK",
+        description="KIRALIK (teknik servis kiralık envanteri), IKINCI_EL ya da HEPSI",
+    ),
+) -> bool | None:
+    if sinif not in _SINIFLAR:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Geçersiz sınıf")
+    return _SINIFLAR[sinif]
+
+
+Sinif = Annotated[bool | None, Depends(_sinif)]
+
+
 @router.get("/depolar", response_model=list[DepoOut])
-async def depolar(db: DbDep, user: Okuyucu) -> list[DepoOut]:
+async def depolar(
+    db: DbDep,
+    user: Okuyucu,
+    sinif: str = Query(default="HEPSI", description="KIRALIK, IKINCI_EL ya da HEPSI"),
+) -> list[DepoOut]:
     """Aktif kiralama depoları (`kiralama_deposu=true`), birim kapsamlı."""
+    ikinci = _sinif(sinif)
     return [
-        DepoOut(id=d.id, code=d.code, name=d.name, birim=d.birim)
-        for d in await envanter_svc.kiralama_depolari(db, user)
+        DepoOut(id=d.id, code=d.code, name=d.name, birim=d.birim, ikinci_el=d.ikinci_el)
+        for d in await envanter_svc.kiralama_depolari(db, user, ikinci_el=ikinci)
     ]
+
+
+@router.post("/depolar/ikinci-el", response_model=DepoOut, status_code=status.HTTP_201_CREATED)
+async def ikinci_el_depo_ac(
+    payload: IkinciElDepoIn, request: Request, db: DbDep, user: Envanterci
+) -> DepoOut:
+    """İkinci el malzeme deposu açar (2026-12-04; Kiralama Depo sekmesi)."""
+    try:
+        d = await envanter_svc.ikinci_el_depo_ac(
+            db, user, kod=payload.kod, ad=payload.ad, birim=payload.birim, ip=client_ip(request)
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return DepoOut(id=d.id, code=d.code, name=d.name, birim=d.birim, ikinci_el=True)
 
 
 @router.get("/musteri-irtibatlari")
@@ -1240,9 +1329,16 @@ def _envanter_suzgeci(
     product_id: int | None = None,
     birim: str | None = None,
     uzun: bool = False,
+    sinif: str = Query(default="KIRALIK", description="KIRALIK, IKINCI_EL ya da HEPSI"),
 ) -> envanter_svc.EnvanterSuzgeci:
     return envanter_svc.EnvanterSuzgeci(
-        q=q, durum=durum, depo_id=depo_id, product_id=product_id, birim=birim, uzun=uzun
+        q=q,
+        durum=durum,
+        depo_id=depo_id,
+        product_id=product_id,
+        birim=birim,
+        uzun=uzun,
+        ikinci_el=_sinif(sinif),
     )
 
 
@@ -1272,9 +1368,91 @@ async def envanter(
 
 
 @router.get("/envanter/bakiyeler")
-async def bakiyeler(db: DbDep, user: Okuyucu) -> list[dict[str, Any]]:
-    """Depo × ürün × durum adetleri (seri + toplu); depo kartları ve sayaçlar."""
-    return await envanter_svc.bakiye_tablosu(db, user)
+async def bakiyeler(db: DbDep, user: Okuyucu, ikinci_el: Sinif) -> list[dict[str, Any]]:
+    """Depo × ürün × durum adetleri (seri + toplu); depo kartları ve sayaçlar.
+
+    Varsayılan yalnız kiralık (teknik servis) envanteri; `sinif=IKINCI_EL`
+    Kiralama Depo sekmesinin ikinci el depolarını verir (2026-12-04)."""
+    return await envanter_svc.bakiye_tablosu(db, user, ikinci_el=ikinci_el)
+
+
+@router.get("/envanter/son-girisler")
+async def son_girisler(
+    db: DbDep,
+    user: Okuyucu,
+    sinif: str = Query(default="HEPSI", description="KIRALIK, IKINCI_EL ya da HEPSI"),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    """Envantere yeni katılanlar, giriş nedeniyle (2026-12-04)."""
+    return await envanter_svc.son_girisler(db, user, ikinci_el=_sinif(sinif), sinir=limit)
+
+
+@router.post("/envanter/cikis")
+async def cikis(
+    payload: CikisIn, request: Request, db: DbDep, clock: ClockDep, user: Envanterci
+) -> dict[str, Any]:
+    """Nedenli çıkış: cihaz satışı, yedek parça için kullanım, diğer (2026-12-04)."""
+    try:
+        hareketler = await envanter_svc.cikis(
+            db,
+            user,
+            clock,
+            neden=payload.neden,
+            aciklama=payload.aciklama,
+            kiralik_idler=payload.kiralik_idler,
+            product_id=payload.product_id,
+            depo_id=payload.depo_id,
+            kaynak_durum=payload.kaynak_durum,
+            adet=payload.adet,
+            ip=client_ip(request),
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"hareket_idler": [h.id for h in hareketler], "adet": sum(h.qty for h in hareketler)}
+
+
+@router.post("/envanter/adet-duzelt")
+async def adet_duzelt(
+    payload: AdetDuzeltIn, request: Request, db: DbDep, clock: ClockDep, user: Envanterci
+) -> dict[str, Any]:
+    """Depodaki toplu ürün adedini nedenle düzeltir (2026-12-04)."""
+    try:
+        h = await envanter_svc.adet_duzelt(
+            db,
+            user,
+            clock,
+            product_id=payload.product_id,
+            depo_id=payload.depo_id,
+            durum=payload.durum,
+            yeni_adet=payload.yeni_adet,
+            gerekce=payload.gerekce,
+            ip=client_ip(request),
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"hareket_id": h.id if h else None, "degisti": h is not None}
+
+
+@router.post("/envanter/giris/{hareket_id}/sil")
+async def giris_sil(
+    hareket_id: int,
+    payload: SilIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Silici,
+) -> dict[str, Any]:
+    """Hatalı envanter girişini siler (ters hareket + cihaz yumuşak silinir)."""
+    try:
+        ters = await envanter_svc.giris_sil(
+            db, user, clock, hareket_id=hareket_id, gerekce=payload.gerekce, ip=client_ip(request)
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"ters_hareket_id": ters.id}
 
 
 @router.get("/envanter/hareketler", response_model=list[HareketOut])
@@ -1367,13 +1545,23 @@ async def toplu_onayla(
     user: Envanterci,
     file: Annotated[UploadFile, File()],
     sha256: Annotated[str, Form(max_length=64)],
+    gerekce: Annotated[str | None, Form(max_length=250)] = None,
 ) -> dict[str, Any]:
     """Onay: dosya yeniden doğrulanır; önizleme özeti tutmazsa 409. Yalnız hatasız
-    satırlar `GIRIS` hareketiyle yazılır."""
+    satırlar `GIRIS` hareketiyle yazılır. Giriş nedeni zorunlu (2026-12-04)."""
+    if not (gerekce or "").strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Giriş nedeni zorunlu")
     icerik = await _dosya_oku(file)
     try:
         sonuc = await envanter_svc.toplu_onayla(
-            db, user, clock, file.filename or "", icerik, sha256, ip=client_ip(request)
+            db,
+            user,
+            clock,
+            file.filename or "",
+            icerik,
+            sha256,
+            gerekce=(gerekce or "").strip(),
+            ip=client_ip(request),
         )
     except KiralamaHatasi as exc:
         raise _hata(exc) from exc
@@ -1385,7 +1573,11 @@ async def toplu_onayla(
 async def giris(
     payload: GirisIn, request: Request, db: DbDep, clock: ClockDep, user: Envanterci
 ) -> dict[str, Any]:
-    """Envanter girişi (`GIRIS`). Durum yalnız HAZIR/KONTROLDE/HAZIR_DEGIL; IMEI ürün 400."""
+    """Envanter girişi (`GIRIS`). Durum yalnız HAZIR/KONTROLDE/HAZIR_DEGIL; IMEI ürün 400.
+
+    Giriş nedeni (`not`) zorunlu (2026-12-04 sahip isteği)."""
+    if not (payload.not_ or "").strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Giriş nedeni zorunlu")
     try:
         sonuc = await envanter_svc.giris(
             db,
@@ -1396,7 +1588,7 @@ async def giris(
             durum=payload.durum,
             seriler=payload.seriler,
             adet=payload.adet,
-            note=payload.not_,
+            note=payload.not_.strip() if payload.not_ else None,
             ana_depo_id=payload.ana_depo_id,
             ip=client_ip(request),
         )
@@ -1862,7 +2054,12 @@ async def sayim_iptal(
 
 def _kalem_girdisi(k: KalemIn) -> svc.KalemGirdisi:
     return svc.KalemGirdisi(
-        product_id=k.product_id, qty=k.qty, note=k.note, id=k.id, seriler=k.seriler
+        product_id=k.product_id,
+        qty=k.qty,
+        note=k.note,
+        id=k.id,
+        seriler=k.seriler,
+        aksesuarlar=k.aksesuarlar,
     )
 
 
@@ -1891,6 +2088,7 @@ async def olustur(
                 notes=payload.notes,
                 kalemler=[_kalem_girdisi(x) for x in payload.kalemler],
                 irtibatlar=[_irtibat_girdisi(x) for x in payload.irtibatlar],
+                teslim_sekli=payload.teslim_sekli,
             ),
             user=user,
             clock=clock,
@@ -1984,6 +2182,25 @@ async def _islem(db: AsyncSession, k: Rental, user: User, clock, fn) -> Kiralama
         raise _hata(exc) from exc
     await db.commit()
     return await _kart_yanit(db, k, user, clock)
+
+
+@router.post("/{kiralama_id}/sil")
+async def sil(
+    kiralama_id: int,
+    payload: SilIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Silici,
+) -> dict[str, Any]:
+    """Hatalı kaydı siler (yönetici, `kiralama.sil`; 2026-12-04). Teslim edilmiş 409."""
+    k = await _kiralama(db, user, kiralama_id, kilit=True)
+    try:
+        await svc.sil(db, k, payload.gerekce, user=user, clock=clock, ip=client_ip(request))
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"silindi": True, "rental_no": k.rental_no}
 
 
 @router.post("/{kiralama_id}/planla", response_model=KiralamaKarti)

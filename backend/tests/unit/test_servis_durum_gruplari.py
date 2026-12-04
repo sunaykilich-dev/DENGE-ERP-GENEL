@@ -62,7 +62,10 @@ def test_tur_kurallari_tum_turleri_kapsar() -> None:
     for tur, kural in is_emirleri.TUR_KURALLARI.items():
         assert kural.kategori in SERVIS_KATEGORILERI, tur
         assert is_emirleri.tur_kategorisi(tur) == kural.kategori
-        assert kural.sla_olculur == (kural.kategori == "GUNLUK_SERVIS"), tur
+        # SLA günlük serviste ölçülür; Bakım hariç (2026-12-03 kararı: süresi ay sonu).
+        assert kural.sla_olculur == (
+            kural.kategori == "GUNLUK_SERVIS" and tur != "PLANSIZ_BAKIM"
+        ), tur
     assert is_emirleri.tur_kategorisi("PLANSIZ_BAKIM") == "GUNLUK_SERVIS"
     assert is_emirleri.TUR_KURALLARI["PB"].tek_seri
     assert is_emirleri.TUR_KURALLARI["PB"].yalniz_sistem

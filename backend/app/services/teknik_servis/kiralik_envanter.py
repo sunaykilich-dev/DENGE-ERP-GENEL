@@ -49,6 +49,7 @@ from app.models import (
     Warehouse,
 )
 from app.models.servis_kiralama import (
+    CIKIS_NEDENLERI,
     KIRALAMA_DISI_BIRIMLER,
     KIRALIK_DURUMLARI,
     KIRALIK_HAREKET_TURLERI,
@@ -101,6 +102,13 @@ GIRIS_DURUMLARI = ("HAZIR", "KONTROLDE", "HAZIR_DEGIL")
 DEPO_DURUMLARI = ("HAZIR", "KONTROLDE", "HAZIR_DEGIL")
 KONTROL_KAYNAK_DURUMLARI = ("KONTROLDE", "HAZIR_DEGIL")
 HURDA_KAYNAK_DURUMLARI = ("HAZIR_DEGIL", "KONTROLDE", "KAYIP", "ATOLYEDE")
+# Nedenli çıkış (satış, yedek parça; 2026-12-04): kirada olmayan her durumdan.
+CIKIS_KAYNAK_DURUMLARI = ("HAZIR", "HAZIR_DEGIL", "KONTROLDE", "KAYIP", "ATOLYEDE")
+CIKIS_NEDEN_ADLARI = {
+    "CIHAZ_SATISI": "Cihaz satışı",
+    "YEDEK_PARCA": "Yedek parça için kullanım",
+    "DIGER": "Diğer",
+}
 DURUM_ETIKETLERI = {
     "HAZIR": "Hazır",
     "HAZIR_DEGIL": "Hazır değil",
@@ -109,6 +117,7 @@ DURUM_ETIKETLERI = {
     "KAYIP": "Kayıp",
     "ATOLYEDE": "Atölyede",
     "HURDA": "Hurda",
+    "CIKTI": "Envanterden çıktı",
 }
 KIMLIK_SERI = "SERI_NO"
 KIMLIK_TOPLU = "YOK"
@@ -342,7 +351,12 @@ async def katalog_guncelle(
 
 
 async def kiralama_deposu(
-    db: AsyncSession, depo_id: int | None, birim: str, *, alan: str = "Depo"
+    db: AsyncSession,
+    depo_id: int | None,
+    birim: str,
+    *,
+    alan: str = "Depo",
+    kiralik_icin: bool = False,
 ) -> Warehouse:
     """Depo bir AKTİF kiralama deposu ve birimi uyumlu mu (E06-D01/D04)?
 
@@ -361,14 +375,23 @@ async def kiralama_deposu(
             f"'{depo.name}' {BIRIMLER.get(depo.birim, depo.birim)} biriminin deposu; "
             f"{BIRIMLER.get(birim, birim)} envanteri oraya yazılamaz"
         )
+    # 2026-12-04: ikinci el malzeme kiralamaya çıkmaz ve kiralamadan oraya dönmez.
+    if kiralik_icin and depo.ikinci_el:
+        raise girdi(f"'{depo.name}' ikinci el deposu; kiralamada kullanılamaz")
     return depo
 
 
-async def kiralama_depolari(db: AsyncSession, user: User) -> list[Warehouse]:
-    """Kullanıcının görebileceği aktif kiralama depoları (birimsiz = ortak)."""
+async def kiralama_depolari(
+    db: AsyncSession, user: User, *, ikinci_el: bool | None = None
+) -> list[Warehouse]:
+    """Kullanıcının görebileceği aktif kiralama depoları (birimsiz = ortak).
+
+    `ikinci_el` True/False yalnız o tür depoları döndürür; None hepsini."""
     stmt = select(Warehouse).where(
         Warehouse.kiralama_deposu.is_(True), Warehouse.is_active.is_(True)
     )
+    if ikinci_el is not None:
+        stmt = stmt.where(Warehouse.ikinci_el.is_(ikinci_el))
     stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
     return list((await db.scalars(stmt.order_by(Warehouse.code))).all())
 
@@ -455,11 +478,16 @@ async def durum_sayilari(db: AsyncSession, product_id: int) -> dict[str, int]:
     return sayilar
 
 
-async def bakiye_tablosu(db: AsyncSession, user: User) -> list[dict[str, Any]]:
+async def bakiye_tablosu(
+    db: AsyncSession, user: User, *, ikinci_el: bool | None = None
+) -> list[dict[str, Any]]:
     """Depo × ürün × durum adetleri (seri sayım + toplu bakiye), kapsamlı.
 
     Kiralık Envanter ekranının depo kartları ve sayaçları bu tek sorgudan
-    gelir. Sıfır satırlar dönmez.
+    gelir. Sıfır satırlar dönmez. `ikinci_el` (2026-12-04): False yalnız
+    kiralık (teknik servis) envanterini, True yalnız ikinci el depolarını,
+    None hepsini verir. Depo dışı toplu satırlar (kirada, kayıp…) depo
+    bilgisi taşımadığından kiralık sayılır; ikinci el malzeme kiralanmaz.
     """
     alt = _bakiye_alt_sorgusu()
     toplu = select(
@@ -478,14 +506,24 @@ async def bakiye_tablosu(db: AsyncSession, user: User) -> list[dict[str, Any]]:
     )
     seri = kiralik_kosulu(seri, user)
     # Depo dışı durumlarda (KIRADA, KAYIP...) cihazın "son depo"su sayılmaz.
+    ikinci_el_depolar = set(
+        (await db.scalars(select(Warehouse.id).where(Warehouse.ikinci_el.is_(True)))).all()
+    )
     seri_toplam: dict[tuple, int] = {}
     for product_id, depo_id, durum, adet in (await db.execute(seri)).all():
-        anahtar = (product_id, depo_id if durum in DEPO_DURUMLARI else None, durum)
+        # Sınıf, cihazın (son) deposundan: ikinci el deposundaki cihaz kayıp da olsa ikinci eldir.
+        ikinci = depo_id in ikinci_el_depolar
+        anahtar = (product_id, depo_id if durum in DEPO_DURUMLARI else None, durum, ikinci)
         seri_toplam[anahtar] = seri_toplam.get(anahtar, 0) + int(adet)
     satirlar = [
-        *(await db.execute(toplu)).all(),
-        *((p, d, du, a, True) for (p, d, du), a in seri_toplam.items()),
+        *(
+            (p, d, du, a, s, d in ikinci_el_depolar)
+            for p, d, du, a, s in (await db.execute(toplu)).all()
+        ),
+        *((p, d, du, a, True, ik) for (p, d, du, ik), a in seri_toplam.items()),
     ]
+    if ikinci_el is not None:
+        satirlar = [r for r in satirlar if r[5] is ikinci_el]
     urun_idler = {r[0] for r in satirlar}
     depo_idler = {r[1] for r in satirlar if r[1] is not None}
     urunler = (
@@ -499,7 +537,7 @@ async def bakiye_tablosu(db: AsyncSession, user: User) -> list[dict[str, Any]]:
         else {}
     )
     sonuc = []
-    for product_id, depo_id, durum, adet, seri_mi in satirlar:
+    for product_id, depo_id, durum, adet, seri_mi, ikinci in satirlar:
         urun = urunler.get(product_id)
         depo = depolar.get(depo_id) if depo_id is not None else None
         sonuc.append(
@@ -507,11 +545,14 @@ async def bakiye_tablosu(db: AsyncSession, user: User) -> list[dict[str, Any]]:
                 "product_id": product_id,
                 "urun_kodu": urun.code if urun else None,
                 "urun_adi": urun.name if urun else None,
+                "marka": urun.brand if urun else None,
+                "model": urun.model if urun else None,
                 "depo_id": depo_id,
                 "depo_adi": depo.name if depo else None,
                 "durum": durum,
                 "adet": int(adet),
                 "seri_takipli": bool(seri_mi),
+                "ikinci_el": bool(ikinci),
             }
         )
     sonuc.sort(key=lambda r: (r["depo_adi"] or "~", r["urun_kodu"] or "", r["durum"]))
@@ -561,6 +602,7 @@ async def hareket_yaz(
     reverses_id: int | None = None,
     note: str | None = None,
     bakiye_dogrula: bool = True,
+    cikis_nedeni: str | None = None,
 ) -> RentalInventoryMovement:
     """TEK yazıcı (ekleme-yalnız defter); kaynak bakiyeyi kilitleyip yeterliliği doğrular.
 
@@ -622,6 +664,7 @@ async def hareket_yaz(
         check_id=check_id,
         reverses_id=reverses_id,
         note=(note or None) and note[:300],
+        cikis_nedeni=cikis_nedeni,
         created_by=user.id if user is not None else None,
     )
     db.add(hareket)
@@ -1446,6 +1489,323 @@ async def hurda(
     return hareket
 
 
+# --- Nedenli çıkış, hatalı giriş silme, adet düzeltme (2026-12-04) --------------------
+
+
+async def cikis(
+    db: AsyncSession,
+    user: User,
+    clock: Clock,
+    *,
+    neden: str,
+    aciklama: str | None = None,
+    kiralik_idler: list[int] | None = None,
+    product_id: int | None = None,
+    depo_id: int | None = None,
+    kaynak_durum: str = "HAZIR",
+    adet: int | None = None,
+    ip: str | None = None,
+) -> list[RentalInventoryMovement]:
+    """Satılan ya da yedek parçaya ayrılan ürün envanterden düşer (`kind=CIKIS`).
+
+    Neden çoktan seçmeli (`CIKIS_NEDENLERI`); "Diğer"de açıklama zorunlu.
+    Kirada olan ya da bir kiralamaya tahsisli cihaz çıkamaz (409). Kayıt
+    silinmez: cihaz "Envanterden çıktı" durumuna geçer, toplu bakiye düşer.
+    """
+    if neden not in CIKIS_NEDENLERI:
+        raise girdi("Çıkış nedeni seçin (Cihaz satışı, Yedek parça için kullanım ya da Diğer)")
+    aciklama = (aciklama or "").strip() or None
+    if neden == "DIGER" and not aciklama:
+        raise girdi("Diğer nedeninde açıklama zorunlu")
+    not_metni = CIKIS_NEDEN_ADLARI[neden] + (f": {aciklama}" if aciklama else "")
+    hareketler: list[RentalInventoryMovement] = []
+    if kiralik_idler:
+        if len(set(kiralik_idler)) > TOPLU_GIRIS_UST_SINIR:
+            raise girdi(f"Tek seferde en çok {TOPLU_GIRIS_UST_SINIR} cihaz çıkarılabilir")
+        for kid in kiralik_idler:
+            await kapsamli_kiralik(db, user, kid)
+        cihazlar = await cihazlari_kilitle(db, sorted(set(kiralik_idler)))
+        for cihaz in cihazlar.values():
+            if cihaz.durum not in CIKIS_KAYNAK_DURUMLARI:
+                raise KiralamaHatasi(
+                    f"'{cihaz.serial_no}' {DURUM_ETIKETLERI[cihaz.durum]}; kirada olan ya da "
+                    "zaten çıkmış cihaz envanterden düşülemez"
+                )
+            if await aktif_tahsisi_var_mi(db, cihaz.id):
+                raise KiralamaHatasi(f"'{cihaz.serial_no}' bir kiralamaya tahsisli")
+            hareketler.append(
+                await hareket_yaz(
+                    db,
+                    tur="CIKIS",
+                    product_id=cihaz.product_id,
+                    qty=1,
+                    clock=clock,
+                    user=user,
+                    asset=cihaz,
+                    from_warehouse_id=cihaz.warehouse_id if cihaz.durum in DEPO_DURUMLARI else None,
+                    from_durum=cihaz.durum,
+                    to_durum="CIKTI",
+                    note=not_metni,
+                    cikis_nedeni=neden,
+                )
+            )
+    else:
+        if product_id is None or not adet or adet <= 0:
+            raise girdi("Toplu çıkışta ürün ve adet zorunlu")
+        if kaynak_durum not in CIKIS_KAYNAK_DURUMLARI:
+            raise girdi("Kirada olan stok envanterden düşülemez")
+        urun = urun_dogrula(await db.get(Product, product_id))
+        if seri_takipli_mi(urun):
+            raise girdi(f"'{urun.code}' seri takipli; cihaz seçilerek çıkarılır")
+        profil = await aktif_katalog(db, product_id)
+        if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
+            raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
+        kaynak_depo = None
+        if kaynak_durum in DEPO_DURUMLARI:
+            kaynak_depo = (await kiralama_deposu(db, depo_id, profil.birim)).id
+        hareketler.append(
+            await hareket_yaz(
+                db,
+                tur="CIKIS",
+                product_id=product_id,
+                qty=adet,
+                clock=clock,
+                user=user,
+                from_warehouse_id=kaynak_depo,
+                from_durum=kaynak_durum,
+                to_durum="CIKTI",
+                note=not_metni,
+                cikis_nedeni=neden,
+            )
+        )
+    await audit.log(
+        db,
+        ENTITY_KIRALIK,
+        "cikis",
+        new_value={
+            "hareket_idler": [h.id for h in hareketler],
+            "neden": neden,
+            "aciklama": aciklama,
+            "adet": sum(h.qty for h in hareketler),
+        },
+        user_id=user.id,
+        ip=ip,
+    )
+    return hareketler
+
+
+async def giris_sil(
+    db: AsyncSession,
+    user: User,
+    clock: Clock,
+    *,
+    hareket_id: int,
+    gerekce: str,
+    ip: str | None = None,
+) -> RentalInventoryMovement:
+    """Hatalı envanter girişini siler (2026-12-04, `kiralama.sil`).
+
+    Defter ekleme-yalnız olduğundan giriş ters hareketle geri alınır; seri
+    cihaz yumuşak silinir (listeden kalkar). Cihaz girişten sonra başka bir
+    işleme (tahsis dışında) konu olduysa ya da toplu adet artık depoda yoksa
+    409. Ana depodan düşülen stok kendiliğinden geri yazılmaz (stok ekranından).
+    """
+    gerekce = (gerekce or "").strip()
+    if not gerekce:
+        raise girdi("Silme gerekçesi zorunlu")
+    hareket = await db.get(RentalInventoryMovement, hareket_id)
+    if hareket is None or hareket.kind != "GIRIS" or hareket.reverses_id is not None:
+        raise bulunamadi("Giriş hareketi bulunamadı")
+    profil = await katalog_profili(db, hareket.product_id)
+    if profil is None or katalog_birim_yasak_mi(user, profil.birim, havuz=True):
+        raise bulunamadi("Giriş hareketi bulunamadı")
+    cihaz = None
+    if hareket.asset_id is not None:
+        cihaz = await kapsamli_kiralik(db, user, hareket.asset_id)
+        if await aktif_tahsisi_var_mi(db, cihaz.id):
+            raise KiralamaHatasi(f"'{cihaz.serial_no}' bir kiralamaya tahsisli; önce tahsisi çözün")
+    ters = await ters_hareket_yaz(
+        db, hareket, user=user, clock=clock, note=f"Hatalı giriş silindi: {gerekce}"
+    )
+    if cihaz is not None:
+        cihaz.is_deleted = True
+        cihaz.updated_by = user.id
+        await db.flush()
+    await audit.log(
+        db,
+        ENTITY_KIRALIK,
+        "giris_sil",
+        entity_id=hareket.asset_id,
+        new_value={"hareket_id": hareket.id, "ters_id": ters.id, "gerekce": gerekce},
+        user_id=user.id,
+        ip=ip,
+    )
+    return ters
+
+
+async def adet_duzelt(
+    db: AsyncSession,
+    user: User,
+    clock: Clock,
+    *,
+    product_id: int,
+    depo_id: int,
+    durum: str,
+    yeni_adet: int,
+    gerekce: str,
+    ip: str | None = None,
+) -> RentalInventoryMovement | None:
+    """Depodaki toplu ürün adedini düzeltir (2026-12-04): neden zorunlu.
+
+    Fark kadar `DUZELTME` hareketi yazılır (artış depoya giriş, azalış depodan
+    çıkış). Seri takipli üründe adet seriden gelir: giriş / çıkış ile yapılır (400).
+    Fark yoksa hiçbir şey yazılmaz.
+    """
+    gerekce = (gerekce or "").strip()
+    if not gerekce:
+        raise girdi("Düzeltme nedeni zorunlu")
+    if durum not in DEPO_DURUMLARI:
+        raise girdi("Yalnız depodaki (hazır, kontrolde, hazır değil) adet düzeltilir")
+    if yeni_adet < 0:
+        raise girdi("Adet eksi olamaz")
+    urun = urun_dogrula(await db.get(Product, product_id))
+    if seri_takipli_mi(urun):
+        raise girdi(
+            f"'{urun.code}' seri takipli; adet seri numaralarından gelir. "
+            "Eksik cihazı çıkış, fazlasını giriş ile işleyin"
+        )
+    profil = await aktif_katalog(db, product_id)
+    if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
+        raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
+    depo = await kiralama_deposu(db, depo_id, profil.birim)
+    await katalog_kilitle(db, [product_id])
+    mevcut = await bakiye(db, product_id, depo.id, durum)
+    fark = yeni_adet - mevcut
+    if fark == 0:
+        return None
+    hareket = await hareket_yaz(
+        db,
+        tur="DUZELTME",
+        product_id=product_id,
+        qty=abs(fark),
+        clock=clock,
+        user=user,
+        from_warehouse_id=depo.id if fark < 0 else None,
+        from_durum=durum if fark < 0 else None,
+        to_warehouse_id=depo.id if fark > 0 else None,
+        to_durum=durum if fark > 0 else None,
+        note=f"Adet düzeltme {mevcut} → {yeni_adet}: {gerekce}",
+    )
+    await audit.log(
+        db,
+        ENTITY_KIRALIK,
+        "adet_duzelt",
+        new_value={
+            "product_id": product_id,
+            "depo_id": depo.id,
+            "durum": durum,
+            "eski": mevcut,
+            "yeni": yeni_adet,
+            "gerekce": gerekce,
+        },
+        user_id=user.id,
+        ip=ip,
+    )
+    return hareket
+
+
+async def ikinci_el_depo_ac(
+    db: AsyncSession, user: User, *, kod: str, ad: str, birim: str | None, ip: str | None = None
+) -> Warehouse:
+    """İkinci el malzeme deposu açar (2026-12-04): kiralama deposu + `ikinci_el`."""
+    kod = (kod or "").strip().upper()
+    ad = (ad or "").strip()
+    if not kod or not ad:
+        raise girdi("Depo kodu ve adı zorunlu")
+    if birim is not None:
+        birim_dogrula(birim)
+        if birim_disinda_mi(user, birim, birimsiz_gorunur=False):
+            raise bulunamadi("Bu birimde depo açamazsınız")
+    if await db.scalar(select(Warehouse.id).where(Warehouse.code == kod)) is not None:
+        raise KiralamaHatasi(f"'{kod}' kodlu depo zaten var")
+    depo = Warehouse(
+        code=kod,
+        name=ad,
+        birim=birim,
+        kiralama_deposu=True,
+        servis_deposu=False,
+        ikinci_el=True,
+    )
+    db.add(depo)
+    await db.flush()
+    await audit.log(
+        db,
+        "warehouses",
+        "ikinci_el_depo_ac",
+        entity_id=depo.id,
+        new_value={"code": kod, "name": ad, "birim": birim},
+        user_id=user.id,
+        ip=ip,
+    )
+    return depo
+
+
+async def son_girisler(
+    db: AsyncSession, user: User, *, ikinci_el: bool | None = None, sinir: int = 50
+) -> list[dict[str, Any]]:
+    """Envantere yeni katılanlar (2026-12-04): son GIRIS hareketleri, nedeniyle."""
+    from app.models import User as Kullanici
+
+    m = RentalInventoryMovement
+    stmt = (
+        select(m, Product, Warehouse, Kullanici.full_name)
+        .join(Product, Product.id == m.product_id)
+        .join(RentalCatalogItem, RentalCatalogItem.product_id == m.product_id)
+        .join(Warehouse, Warehouse.id == m.to_warehouse_id)
+        .outerjoin(Kullanici, Kullanici.id == m.created_by)
+        .where(m.kind == "GIRIS", m.reverses_id.is_(None))
+    )
+    if ikinci_el is not None:
+        stmt = stmt.where(Warehouse.ikinci_el.is_(ikinci_el))
+    ters = aliased(RentalInventoryMovement)
+    stmt = stmt.where(~exists().where(ters.reverses_id == m.id))
+    stmt = katalog_kosulu(stmt, user).order_by(m.at.desc(), m.id.desc()).limit(sinir)
+    satirlar = (await db.execute(stmt)).all()
+    seri_idler = [h.asset_id for h, *_ in satirlar if h.asset_id is not None]
+    seriler = (
+        dict(
+            (
+                await db.execute(
+                    select(RentalAsset.id, RentalAsset.serial_no).where(
+                        RentalAsset.id.in_(seri_idler)
+                    )
+                )
+            ).all()
+        )
+        if seri_idler
+        else {}
+    )
+    return [
+        {
+            "hareket_id": h.id,
+            "at": h.at,
+            "product_id": h.product_id,
+            "urun_kodu": u.code,
+            "urun_adi": u.name,
+            "marka": u.brand,
+            "model": u.model,
+            "seri": seriler.get(h.asset_id) if h.asset_id else None,
+            "adet": h.qty,
+            "depo_id": d.id,
+            "depo_adi": d.name,
+            "durum": h.to_durum,
+            "neden": h.note,
+            "kullanici": ad,
+        }
+        for h, u, d, ad in satirlar
+    ]
+
+
 async def atolyeden_dondu(
     db: AsyncSession,
     rental_asset_id: int,
@@ -1492,6 +1852,9 @@ class EnvanterSuzgeci:
     product_id: int | None = None
     birim: str | None = None
     uzun: bool = False
+    # 2026-12-04: False = yalnız kiralık (ikinci el deposundakiler hariç),
+    # True = yalnız ikinci el deposundakiler, None = hepsi.
+    ikinci_el: bool | None = False
 
 
 def _son_kontrole_giris():
@@ -1515,6 +1878,9 @@ def envanter_sorgusu(user: User, s: EnvanterSuzgeci, *, an=None, uzun_gun: int =
     )
     if s.durum:
         stmt = stmt.where(RentalAsset.durum == s.durum)
+    if s.ikinci_el is not None:
+        ikinci = Warehouse.ikinci_el.is_(True)
+        stmt = stmt.where(ikinci if s.ikinci_el else or_(Warehouse.id.is_(None), ~ikinci))
     if s.depo_id:
         stmt = stmt.where(RentalAsset.warehouse_id == s.depo_id)
     if s.product_id:
@@ -1750,9 +2116,11 @@ async def toplu_onayla(
     icerik: bytes,
     sha256: str,
     *,
+    gerekce: str | None = None,
     ip: str | None = None,
 ) -> dict[str, Any]:
     """Onay: dosya YENİDEN doğrulanır; özet önizlemeninkiyle aynı değilse 409.
+    `gerekce` (2026-12-04): giriş nedeni; satırda not yoksa nota yazılır.
 
     Yalnız hatasız satırlar, her biri `kind=GIRIS` hareketiyle yazılır.
     """
@@ -1776,7 +2144,7 @@ async def toplu_onayla(
             durum=s["durum"],
             seriler=[s["seri_no"]] if s["seri_no"] else None,
             adet=None if s["seri_no"] else s["adet"],
-            note=s["not"] or f"Toplu giriş satır {s['satir_no']}",
+            note=s["not"] or gerekce or f"Toplu giriş satır {s['satir_no']}",
             ip=ip,
         )
         yazilan += 1

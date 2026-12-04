@@ -533,7 +533,7 @@ async def tahsis_et(
                         f"'{cihaz.serial_no}' {DURUM_ETIKETLERI[cihaz.durum]}; yalnız hazır cihaz "
                         "tahsis edilir"
                     )
-                await kiralama_deposu(db, cihaz.warehouse_id, kiralama.birim)
+                await kiralama_deposu(db, cihaz.warehouse_id, kiralama.birim, kiralik_icin=True)
                 tahsis = RentalAllocation(
                     rental_id=kiralama.id,
                     rental_item_id=kalem.id,
@@ -569,7 +569,7 @@ async def tahsis_et(
                 )
                 hareket_idler.append(hareket.id)
         else:
-            depo = await kiralama_deposu(db, s.depo_id, kiralama.birim)
+            depo = await kiralama_deposu(db, s.depo_id, kiralama.birim, kiralik_icin=True)
             anahtar = (kalem.product_id, depo.id)
             serbest = await bakiye(db, kalem.product_id, depo.id, "HAZIR")
             serbest -= await rezerve_toplu(
@@ -915,7 +915,7 @@ async def iade_al(
             notlar.append({"tahsis_id": t.id, "adet": adet, "not": (s.note or "")[:200]})
             continue
         if s.sonuc == "IADE_ALINDI":
-            depo = await kiralama_deposu(db, s.depo_id, kiralama.birim)
+            depo = await kiralama_deposu(db, s.depo_id, kiralama.birim, kiralik_icin=True)
             hareket = await hareket_yaz(
                 db,
                 tur="IADE",
@@ -1043,8 +1043,12 @@ async def degisim(
             f"'{yeni_cihaz.serial_no}' {DURUM_ETIKETLERI[yeni_cihaz.durum]}; yalnız hazır cihaz "
             "sahaya gönderilir"
         )
-    iade_deposu = await kiralama_deposu(db, iade_depo_id, kiralama.birim, alan="İade deposu")
-    kaynak_depo = await kiralama_deposu(db, yeni_cihaz.warehouse_id, kiralama.birim)
+    iade_deposu = await kiralama_deposu(
+        db, iade_depo_id, kiralama.birim, alan="İade deposu", kiralik_icin=True
+    )
+    kaynak_depo = await kiralama_deposu(
+        db, yeni_cihaz.warehouse_id, kiralama.birim, kiralik_icin=True
+    )
     bugun_ = yerel_bugun(clock)
     # Yeni tahsis bugünden başlar (geçmiş tarihlere sahte rezerv yazılmaz);
     # gecikmiş kiralamada en az bir günlük aralık korunur (`bitis > baslangic`).

@@ -48,7 +48,10 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import {
+  CIKIS_KAYNAK_DURUMLARI,
+  CIKIS_NEDEN_ADLARI,
   type CihazSatiri,
+  type EnvanterSinifi,
   type EnvanterSuzgeci,
   GIRIS_DURUMLARI,
   HAREKET_ADLARI,
@@ -83,11 +86,12 @@ const ISLEM_ADLARI = {
   kontrol: "Dönüş kontrolü",
   bulundu: "Bulundu",
   hurda: "Hurdaya ayır",
+  cikis: "Envanterden çıkar (satış / yedek parça)",
 } as const;
 const zaman = (d?: string | null) => (d ? dayjs(d).format("DD.MM.YYYY HH:mm") : "—");
 const hataMesaji = (e: unknown) => (e as Error).message;
 
-function DurumEtiketi({ durum }: { durum: string | null | undefined }) {
+export function DurumEtiketi({ durum }: { durum: string | null | undefined }) {
   if (!durum) return <>—</>;
   return <Tag color={KIRALIK_DURUM_RENKLERI[durum]}>{KIRALIK_DURUM_ADLARI[durum] ?? durum}</Tag>;
 }
@@ -113,8 +117,10 @@ function suzgecYaz(s: EnvanterSuzgeci, sekme?: string | null): URLSearchParams {
   return p;
 }
 
-function useDepolar() {
-  return useQuery({ queryKey: ["kiralama-depolar"], queryFn: kiralamaApi.depolar });
+/** Kiralık Envanter yalnız kiralık (teknik servis) depolarını; Kiralama Depo
+ * sekmesi ikinci el depolarını kullanır (2026-12-04). */
+function useDepolar(sinif: EnvanterSinifi = "KIRALIK") {
+  return useQuery({ queryKey: ["kiralama-depolar", sinif], queryFn: () => kiralamaApi.depolar(sinif) });
 }
 
 function useKatalog() {
@@ -133,10 +139,12 @@ export default function KiralikEnvanterPage() {
       void qc.invalidateQueries({ queryKey: [k] });
   };
 
-  const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye"], queryFn: kiralamaApi.bakiyeler });
+  const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye", "KIRALIK"], queryFn: () => kiralamaApi.bakiyeler("KIRALIK") });
+  // 2026-12-04: sayaçlar yalnız ana cihazı (seri takipli telsiz vb.) sayar;
+  // aksesuar (toplu: batarya, klips, şarj yuvası…) adetleri dahil değildir.
   const sayac = useMemo(() => {
     const t: Record<string, number> = {};
-    for (const b of bakiyeler.data ?? []) t[b.durum] = (t[b.durum] ?? 0) + b.adet;
+    for (const b of bakiyeler.data ?? []) if (b.seri_takipli) t[b.durum] = (t[b.durum] ?? 0) + b.adet;
     return t;
   }, [bakiyeler.data]);
 
@@ -155,6 +163,12 @@ export default function KiralikEnvanterPage() {
             </Card>
           </Col>
         ))}
+        <Col span={24}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            Sayılar yalnız ana cihazlardır (seri takipli); aksesuar adetleri Depo bakiyeleri sekmesindedir. İkinci el
+            malzeme Kiralama Depo ekranındadır.
+          </Typography.Text>
+        </Col>
       </Row>
 
       <Card title="Kiralık Envanter" extra={envanterci && <EnvanterIslemleri onBitti={tazele} />}>
@@ -192,7 +206,7 @@ function CihazSekmesi({ onDegisti }: { onDegisti: () => void }) {
   const [aramaMetni, setAramaMetni] = useState(suzgec.q ?? "");
   const [secili, setSecili] = useState<CihazSatiri[]>([]);
   const [kartId, setKartId] = useState<number | null>(null);
-  const [pencere, setPencere] = useState<null | "kontrol" | "transfer" | "hurda" | "bulundu">(null);
+  const [pencere, setPencere] = useState<null | "kontrol" | "transfer" | "hurda" | "bulundu" | "cikis">(null);
   const depolar = useDepolar();
   const katalog = useKatalog();
   const envanterci = yetkili("kiralama.envanter");
@@ -296,6 +310,9 @@ function CihazSekmesi({ onDegisti }: { onDegisti: () => void }) {
             <Button size="small" danger disabled={secili.length !== 1} onClick={() => setPencere("hurda")}>
               {ISLEM_ADLARI.hurda}
             </Button>
+            <Button size="small" danger onClick={() => setPencere("cikis")}>
+              Envanterden çıkar
+            </Button>
             <Button size="small" type="link" onClick={() => setSecili([])}>
               Seçimi kaldır
             </Button>
@@ -368,11 +385,59 @@ function CihazSekmesi({ onDegisti }: { onDegisti: () => void }) {
       {pencere === "bulundu" && secili[0] && (
         <BulunduPenceresi cihaz={secili[0]} onKapat={() => setPencere(null)} onBitti={bitti} />
       )}
+      {pencere === "cikis" && <CikisPenceresi cihazlar={secili} onKapat={() => setPencere(null)} onBitti={bitti} />}
     </Space>
   );
 }
 
-function HareketTablosu({ hareketler, loading }: { hareketler: HareketOut[]; loading?: boolean }) {
+/** Hatalı envanter girişini siler (`kiralama.sil`, 2026-12-04): gerekçe sorulur. */
+function useGirisSil(onBitti: () => void) {
+  const { modal, message } = App.useApp();
+  return (h: HareketOut) => {
+    let gerekce = "";
+    modal.confirm({
+      title: "Hatalı girişi sil",
+      content: (
+        <Space orientation="vertical" style={{ width: "100%" }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            Giriş ters kayıtla geri alınır; seri cihaz listeden kalkar. Ana depodan düşülen stok kendiliğinden geri
+            yazılmaz.
+          </Typography.Text>
+          <Input.TextArea rows={2} maxLength={250} placeholder="Silme gerekçesi" onChange={(e) => (gerekce = e.target.value)} />
+        </Space>
+      ),
+      okText: "Sil",
+      okButtonProps: { danger: true },
+      cancelText: "Vazgeç",
+      onOk: async () => {
+        if (!gerekce.trim()) {
+          message.error("Silme gerekçesi zorunlu");
+          throw new Error("gerekçe");
+        }
+        try {
+          await kiralamaApi.girisSil(h.id, gerekce.trim());
+          message.success("Hatalı giriş silindi");
+          onBitti();
+        } catch (e) {
+          message.error(hataMesaji(e));
+          throw e;
+        }
+      },
+    });
+  };
+}
+
+export function HareketTablosu({
+  hareketler,
+  loading,
+  onGirisSil,
+}: {
+  hareketler: HareketOut[];
+  loading?: boolean;
+  /** Verilirse geri alınmamış GIRIS satırında "Sil" düğmesi çıkar. */
+  onGirisSil?: (h: HareketOut) => void;
+}) {
+  const geriAlinan = new Set(hareketler.map((h) => h.reverses_id).filter(Boolean));
   return (
     <Table<HareketOut>
       size="small"
@@ -417,12 +482,27 @@ function HareketTablosu({ hareketler, loading }: { hareketler: HareketOut[]; loa
           render: (v: string | null, r) => (v && r.rental_id ? <Link to={`/kiralamalar/${r.rental_id}`}>{v}</Link> : "—"),
         },
         { title: "Not", dataIndex: "note", ellipsis: true, render: (v) => v ?? "" },
+        ...(onGirisSil
+          ? [
+              {
+                title: "",
+                key: "sil",
+                width: 60,
+                render: (_: unknown, r: HareketOut) =>
+                  r.kind === "GIRIS" && !r.reverses_id && !geriAlinan.has(r.id) ? (
+                    <Button size="small" type="link" danger onClick={() => onGirisSil(r)}>
+                      Sil
+                    </Button>
+                  ) : null,
+              },
+            ]
+          : []),
       ]}
     />
   );
 }
 
-function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () => void; onDegisti: () => void }) {
+export function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () => void; onDegisti: () => void }) {
   const { yetkili } = useAuth();
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -442,6 +522,10 @@ function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () =>
       onDegisti();
     },
     onError: (e) => void message.error(hataMesaji(e)),
+  });
+  const girisSil = useGirisSil(() => {
+    onDegisti();
+    onKapat();
   });
   const c = kart.data;
   return (
@@ -496,7 +580,7 @@ function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () =>
             </Card>
           )}
           <Typography.Text strong>Hareketler</Typography.Text>
-          <HareketTablosu hareketler={c.hareketler} />
+          <HareketTablosu hareketler={c.hareketler} onGirisSil={yetkili("kiralama.sil") ? girisSil : undefined} />
         </Space>
       )}
     </Drawer>
@@ -506,7 +590,7 @@ function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () =>
 // --- Bakiyeler ve toplu hareketler ------------------------------------------------
 
 function BakiyeSekmesi() {
-  const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye"], queryFn: kiralamaApi.bakiyeler });
+  const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye", "KIRALIK"], queryFn: () => kiralamaApi.bakiyeler("KIRALIK") });
   const gruplar = useMemo(() => {
     const g = new Map<string, NonNullable<typeof bakiyeler.data>>();
     for (const b of bakiyeler.data ?? []) {
@@ -550,7 +634,12 @@ function BakiyeSekmesi() {
 }
 
 function TopluHareketSekmesi() {
-  const depolar = useDepolar();
+  const { yetkili } = useAuth();
+  const qc = useQueryClient();
+  const girisSil = useGirisSil(() => {
+    for (const k of ["kiralik-toplu-hareket", "kiralik-bakiye"]) void qc.invalidateQueries({ queryKey: [k] });
+  });
+  const depolar = useDepolar("HEPSI");
   const katalog = useKatalog();
   const [urun, setUrun] = useState<number | undefined>();
   const [depo, setDepo] = useState<number | undefined>();
@@ -589,7 +678,11 @@ function TopluHareketSekmesi() {
           options={(depolar.data ?? []).map((d) => ({ value: d.id, label: d.name }))}
         />
       </Space>
-      <HareketTablosu hareketler={liste.data?.kayitlar ?? []} loading={liste.isLoading} />
+      <HareketTablosu
+        hareketler={liste.data?.kayitlar ?? []}
+        loading={liste.isLoading}
+        onGirisSil={yetkili("kiralama.sil") ? girisSil : undefined}
+      />
       {(liste.data?.toplam ?? 0) > 100 && (
         <Space>
           <Button size="small" disabled={sayfa === 1} onClick={() => setSayfa(sayfa - 1)}>
@@ -758,7 +851,9 @@ function KatalogEklePenceresi({ onKapat, onBitti }: { onKapat: () => void; onBit
 // --- İşlemler (giriş, toplu giriş, toplu transfer/kontrol/hurda) ------------------
 
 function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
-  const [pencere, setPencere] = useState<null | "giris" | "toplu" | "transfer" | "kontrol" | "hurda" | "bulundu">(null);
+  const [pencere, setPencere] = useState<
+    null | "giris" | "toplu" | "transfer" | "kontrol" | "hurda" | "bulundu" | "cikis"
+  >(null);
   const kapat = () => setPencere(null);
   const bitti = () => {
     setPencere(null);
@@ -781,6 +876,7 @@ function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
             { key: "kontrol", label: ISLEM_ADLARI.kontrol },
             { key: "bulundu", label: ISLEM_ADLARI.bulundu },
             { key: "hurda", label: ISLEM_ADLARI.hurda, danger: true },
+            { key: "cikis", label: ISLEM_ADLARI.cikis, danger: true },
           ],
           onClick: ({ key }) => setPencere(key as keyof typeof ISLEM_ADLARI),
         }}
@@ -795,6 +891,7 @@ function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
       {pencere === "kontrol" && <KontrolPenceresi cihazlar={[]} onKapat={kapat} onBitti={bitti} />}
       {pencere === "hurda" && <HurdaPenceresi onKapat={kapat} onBitti={bitti} />}
       {pencere === "bulundu" && <BulunduPenceresi onKapat={kapat} onBitti={bitti} />}
+      {pencere === "cikis" && <CikisPenceresi cihazlar={[]} onKapat={kapat} onBitti={bitti} />}
     </Space>
   );
 }
@@ -827,13 +924,21 @@ function UrunSecici({ seri, value, onChange }: { seri?: boolean; value?: number;
   );
 }
 
-function DepoSecici({ value, onChange }: { value?: number; onChange?: (v: number) => void }) {
-  const depolar = useDepolar();
+function DepoSecici({
+  value,
+  onChange,
+  sinif = "KIRALIK",
+}: {
+  value?: number;
+  onChange?: (v: number) => void;
+  sinif?: EnvanterSinifi;
+}) {
+  const depolar = useDepolar(sinif);
   return (
     <Select
       value={value}
       onChange={onChange}
-      placeholder="Kiralama deposu"
+      placeholder={sinif === "IKINCI_EL" ? "İkinci el deposu" : "Kiralama deposu"}
       options={(depolar.data ?? []).map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` }))}
     />
   );
@@ -850,7 +955,16 @@ function sonAnaDepo(): number | undefined {
   }
 }
 
-function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: () => void }) {
+export function GirisPenceresi({
+  onKapat,
+  onBitti,
+  sinif = "KIRALIK",
+}: {
+  onKapat: () => void;
+  onBitti: () => void;
+  /** IKINCI_EL: Kiralama Depo ekranından ikinci el deposuna giriş. */
+  sinif?: EnvanterSinifi;
+}) {
   const [form] = Form.useForm<{
     product_id: number;
     depo_id: number;
@@ -868,7 +982,7 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
   const seri = katalog.data?.find((k) => k.product_id === urunId)?.seri_takipli;
   const islem = useIslem(onBitti, "Envanter girişi yapıldı");
   return (
-    <Modal open title="Envanter girişi" onCancel={onKapat} onOk={() => form.submit()} okText="Giriş yap" cancelText="Vazgeç" confirmLoading={islem.isPending} destroyOnHidden>
+    <Modal open title={sinif === "IKINCI_EL" ? "İkinci el girişi" : "Envanter girişi"} onCancel={onKapat} onOk={() => form.submit()} okText="Giriş yap" cancelText="Vazgeç" confirmLoading={islem.isPending} destroyOnHidden>
       <Form
         form={form}
         layout="vertical"
@@ -907,7 +1021,7 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
           <UrunSecici />
         </Form.Item>
         <Form.Item name="depo_id" label="Depo" rules={[{ required: true, message: "Depo seçin" }]}>
-          <DepoSecici />
+          <DepoSecici sinif={sinif} />
         </Form.Item>
         <Form.Item
           name="ana_depo_id"
@@ -935,7 +1049,12 @@ function GirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: ()
             <InputNumber min={1} precision={0} style={{ width: "100%" }} />
           </Form.Item>
         )}
-        <Form.Item name="not" label="Not">
+        <Form.Item
+          name="not"
+          label="Giriş nedeni"
+          rules={[{ required: true, whitespace: true, message: "Giriş nedeni zorunlu" }]}
+          extra="Ör. yeni alım (fatura no), müşteriden ikinci el alındı, sayım fazlası."
+        >
           <Input maxLength={300} />
         </Form.Item>
       </Form>
@@ -947,13 +1066,14 @@ function TopluGirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitt
   const { message } = App.useApp();
   const [dosya, setDosya] = useState<File | null>(null);
   const [onizleme, setOnizleme] = useState<TopluOnizleme | null>(null);
+  const [gerekce, setGerekce] = useState("");
   const onizle = useMutation({
     mutationFn: (f: File) => kiralamaApi.topluOnizleme(f),
     onSuccess: setOnizleme,
     onError: (e) => void message.error(hataMesaji(e)),
   });
   const onayla = useMutation({
-    mutationFn: () => kiralamaApi.topluOnayla(dosya!, onizleme!.sha256),
+    mutationFn: () => kiralamaApi.topluOnayla(dosya!, onizleme!.sha256, gerekce.trim()),
     onSuccess: (r) => {
       message.success(`${r.yazilan_satir} satır yazıldı (${r.toplam_adet} adet); ${r.atlanan_satir} satır atlandı`);
       onBitti();
@@ -968,7 +1088,7 @@ function TopluGirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitt
       onCancel={onKapat}
       okText={onizleme ? `${onizleme.gecerli} satırı yaz` : "Önizle"}
       cancelText="Vazgeç"
-      okButtonProps={{ disabled: !dosya || (!!onizleme && onizleme.gecerli === 0) }}
+      okButtonProps={{ disabled: !dosya || (!!onizleme && (onizleme.gecerli === 0 || !gerekce.trim())) }}
       confirmLoading={onizle.isPending || onayla.isPending}
       onOk={() => (onizleme ? onayla.mutate() : dosya && onizle.mutate(dosya))}
       destroyOnHidden
@@ -996,6 +1116,12 @@ function TopluGirisPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitt
         >
           <Button>Dosya seç</Button>
         </Upload>
+        <Input
+          maxLength={250}
+          value={gerekce}
+          onChange={(e) => setGerekce(e.target.value)}
+          placeholder="Giriş nedeni (zorunlu; satırda not yoksa nota yazılır)"
+        />
         {onizleme && (
           <>
             <Space>
@@ -1308,6 +1434,113 @@ function HurdaPenceresi({ cihaz, onKapat, onBitti }: { cihaz?: CihazSatiri; onKa
         )}
         <Form.Item name="gerekce" label="Gerekçe" rules={[{ required: true, whitespace: true, message: "Gerekçe zorunlu" }]}>
           <Input.TextArea rows={2} maxLength={300} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+/** Satılan / yedek parçaya ayrılan ürünü envanterden düşer (2026-12-04). */
+export function CikisPenceresi({
+  cihazlar,
+  onKapat,
+  onBitti,
+  sinif = "KIRALIK",
+}: {
+  cihazlar: CihazSatiri[];
+  onKapat: () => void;
+  onBitti: () => void;
+  sinif?: EnvanterSinifi;
+}) {
+  const [form] = Form.useForm<{
+    neden: string;
+    aciklama?: string;
+    product_id?: number;
+    depo_id?: number;
+    kaynak_durum?: string;
+    adet?: number;
+  }>();
+  const neden = Form.useWatch("neden", form);
+  const kaynak = Form.useWatch("kaynak_durum", form);
+  const islem = useIslem(onBitti, "Envanterden çıkarıldı");
+  const seri = cihazlar.length > 0;
+  return (
+    <Modal
+      open
+      title={seri ? `Envanterden çıkar — ${cihazlar.length} cihaz` : "Toplu ürünü envanterden çıkar"}
+      onCancel={onKapat}
+      onOk={() => form.submit()}
+      okText="Envanterden çıkar"
+      okButtonProps={{ danger: true }}
+      cancelText="Vazgeç"
+      confirmLoading={islem.isPending}
+      destroyOnHidden
+    >
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+        Kayıt silinmez; cihaz "Envanterden çıktı" olur, stoktan düşer. Kirada olan ya da kiralamaya tahsisli cihaz
+        çıkarılamaz.
+      </Typography.Paragraph>
+      {seri && (
+        <Typography.Paragraph style={{ fontSize: 12 }}>
+          {cihazlar.map((c) => c.serial_no).join(", ")}
+        </Typography.Paragraph>
+      )}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ kaynak_durum: "HAZIR" }}
+        onFinish={(v) =>
+          islem.mutate(() =>
+            kiralamaApi.cikis(
+              seri
+                ? { neden: v.neden, aciklama: v.aciklama?.trim() || null, kiralik_idler: cihazlar.map((c) => c.id) }
+                : {
+                    neden: v.neden,
+                    aciklama: v.aciklama?.trim() || null,
+                    product_id: v.product_id,
+                    depo_id: v.depo_id ?? null,
+                    kaynak_durum: v.kaynak_durum,
+                    adet: v.adet,
+                  },
+            ),
+          )
+        }
+      >
+        <Form.Item name="neden" label="Çıkış nedeni" rules={[{ required: true, message: "Neden seçin" }]}>
+          <Radio.Group
+            options={Object.entries(CIKIS_NEDEN_ADLARI).map(([k, ad]) => ({ value: k, label: ad }))}
+          />
+        </Form.Item>
+        {!seri && (
+          <>
+            <Form.Item name="product_id" label="Ürün (seri takipsiz)" rules={[{ required: true, message: "Ürün seçin" }]}>
+              <UrunSecici seri={false} />
+            </Form.Item>
+            <Row gutter={8}>
+              <Col span={12}>
+                <Form.Item name="kaynak_durum" label="Kaynak durum">
+                  <Select options={CIKIS_KAYNAK_DURUMLARI.map((d) => ({ value: d, label: KIRALIK_DURUM_ADLARI[d] }))} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="adet" label="Adet" rules={[{ required: true, message: "Adet girin" }]}>
+                  <InputNumber min={1} precision={0} style={{ width: "100%" }} />
+                </Form.Item>
+              </Col>
+            </Row>
+            {kaynak !== "KAYIP" && kaynak !== "ATOLYEDE" && (
+              <Form.Item name="depo_id" label="Depo" rules={[{ required: true, message: "Depo seçin" }]}>
+                <DepoSecici sinif={sinif} />
+              </Form.Item>
+            )}
+          </>
+        )}
+        <Form.Item
+          name="aciklama"
+          label="Açıklama"
+          rules={[{ required: neden === "DIGER", whitespace: true, message: "Diğer nedeninde açıklama zorunlu" }]}
+        >
+          <Input maxLength={250} placeholder="Ör. fatura no, alıcı, kullanıldığı iş" />
         </Form.Item>
       </Form>
     </Modal>

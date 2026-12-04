@@ -200,7 +200,12 @@ export const MENU_AGACI: MenuOgesi[] = [
     [sayfa("/yedek-parca"), sayfa("/servis-ekipman"), sayfa("/stok"), sayfa("/hatlar")],
     { ikon: DatabaseOutlined },
   ),
-  grup("kiralama", "Kiralama", [sayfa("/kiralamalar"), sayfa("/kiralik-envanter")], { ikon: InboxOutlined }),
+  grup(
+    "kiralama",
+    "Kiralama",
+    [sayfa("/kiralamalar"), sayfa("/kiralik-envanter"), sayfa("/kiralama-depo")],
+    { ikon: InboxOutlined },
+  ),
   grup(
     "raporlar",
     "Raporlar",

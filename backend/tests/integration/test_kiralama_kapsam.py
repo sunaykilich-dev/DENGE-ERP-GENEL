@@ -57,6 +57,8 @@ _PARAM_HEDEFI = {
     "kiralik_id": "kiralik",
     "katalog_id": "katalog",
     "kod": "kiralik",  # karekod etiketi: değer cihazın etiket kodu
+    # 2026-12-04: hatalı giriş silme — başka birimin giriş hareketi 404.
+    "hareket_id": "hareket",
 }
 # Kimlik yerine başka alanla adreslenen parametreler.
 _PARAM_ALANI = {"kod": "etiket_kodu"}
@@ -126,7 +128,13 @@ async def test_kapsam_disi_kimlik_404_ve_veri_degismez(ortam, db) -> None:
     katalog = await db.scalar(
         select(RentalCatalogItem).where(RentalCatalogItem.product_id == hab["seri"].id)
     )
-    hedefler = {"kiralama": kiralama, "kiralik": kiralik, "katalog": katalog}
+    hareket = await db.scalar(
+        select(RentalInventoryMovement).where(
+            RentalInventoryMovement.kind == "GIRIS",
+            RentalInventoryMovement.asset_id == kiralik.id,
+        )
+    )
+    hedefler = {"kiralama": kiralama, "kiralik": kiralik, "katalog": katalog, "hareket": hareket}
     hatalar = []
     for uc in _kiralama_uclari():
         degerler = {
@@ -219,7 +227,7 @@ async def test_kapsam_disi_birime_kiralama_ve_giris_yapilamaz(ortam, db) -> None
     # Gövdedeki başka birim ürünü (katalog öğesi) → 403.
     r = await ist.post(
         f"{URL}/envanter",
-        json={"product_id": hab["toplu"].id, "depo_id": hab["depo"].id, "adet": 1},
+        json={"product_id": hab["toplu"].id, "depo_id": hab["depo"].id, "adet": 1, "not": "T"},
     )
     assert r.status_code == 403
     # Gövdedeki kapsam dışı cihaz → 404.
@@ -243,7 +251,12 @@ async def test_rbac_izin_kumeleri(client, db, kullanici_ac, birimli_kullanici_ac
         # Teknisyende kiralama.gor yok (en az yetki): liste 403.
         assert (await tek.get(URL)).status_code == 403
         # kiralama.yaz var, kiralama.envanter yok → envanter girişi 403.
-        govde = {"product_id": urun.id, "depo_id": depo.id, "seriler": ["RB-1", "RB-2"]}
+        govde = {
+            "product_id": urun.id,
+            "depo_id": depo.id,
+            "seriler": ["RB-1", "RB-2"],
+            "not": "Test girişi",
+        }
         assert (await op.post(f"{URL}/envanter", json=govde)).status_code == 403
         assert (await depo_ist.post(f"{URL}/envanter", json=govde)).status_code == 201
         # Talep: operasyon açar; depo açamaz.

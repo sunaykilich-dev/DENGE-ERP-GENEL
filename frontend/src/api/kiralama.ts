@@ -76,6 +76,7 @@ export const KIRALIK_DURUM_ADLARI: Record<string, string> = {
   KAYIP: "Kayıp",
   ATOLYEDE: "Atölyede",
   HURDA: "Hurda",
+  CIKTI: "Envanterden çıktı",
 };
 
 export const KIRALIK_DURUM_RENKLERI: Record<string, string> = {
@@ -86,7 +87,31 @@ export const KIRALIK_DURUM_RENKLERI: Record<string, string> = {
   KAYIP: "red",
   ATOLYEDE: "purple",
   HURDA: "default",
+  CIKTI: "default",
 };
+
+/** Kalemde işaretlenen aksesuarlar (sunucu `AKSESUAR_LISTESI`); "Diğer" serbest yazılır. */
+export const AKSESUAR_LISTESI = [
+  "ADAPTÖR",
+  "YUVA",
+  "ŞARJ TAKIMI",
+  "BATARYA",
+  "ANTEN",
+  "KLİPS",
+  "KULAKLIK",
+  "TAŞIMA ÇANTASI",
+] as const;
+
+export const TESLIM_SEKLI_ADLARI: Record<string, string> = { ELDEN: "Elden", KARGO: "Kargo" };
+
+/** Envanterden nedenli çıkış (2026-12-04; sunucu `CIKIS_NEDENLERI`). */
+export const CIKIS_NEDEN_ADLARI: Record<string, string> = {
+  CIHAZ_SATISI: "Cihaz satışı",
+  YEDEK_PARCA: "Yedek parça için kullanım",
+  DIGER: "Diğer",
+};
+/** Çıkış yapılabilen durumlar (kirada olan çıkamaz). */
+export const CIKIS_KAYNAK_DURUMLARI = ["HAZIR", "HAZIR_DEGIL", "KONTROLDE", "KAYIP", "ATOLYEDE"] as const;
 
 /** Girişte seçilebilen durumlar (sunucu `GIRIS_DURUMLARI`). */
 export const GIRIS_DURUMLARI = ["HAZIR", "KONTROLDE", "HAZIR_DEGIL"] as const;
@@ -130,6 +155,7 @@ export const HAREKET_ADLARI: Record<string, string> = {
   DUZELTME: "Düzeltme (ters)",
   DEGISIM: "Değişim",
   HURDA: "Hurda",
+  CIKIS: "Çıkış",
 };
 
 export const OLAY_ADLARI: Record<string, string> = {
@@ -191,6 +217,8 @@ export interface KalemOut {
   note: string | null;
   /** Formda barkodla okutulan seriler (istenen cihazlar). */
   seriler: string[];
+  /** Kalemdeki cihazlarla giden aksesuarlar (2026-12-04). */
+  aksesuarlar: string[];
   tahsisli: number;
   sevk: number;
   iade: number;
@@ -240,6 +268,8 @@ export interface KiralamaKarti extends KiralamaSatiri {
   notes: string | null;
   iptal_gerekcesi: string | null;
   kapanis_at: string | null;
+  /** ELDEN | KARGO | null (2026-12-04). */
+  teslim_sekli: string | null;
   created_at: string;
   kalemler: KalemOut[];
   tahsisler: TahsisOut[];
@@ -319,6 +349,7 @@ export interface HareketOut {
   check_id: number | null;
   reverses_id: number | null;
   note: string | null;
+  cikis_nedeni?: string | null;
 }
 
 export interface CihazKarti extends CihazSatiri {
@@ -343,6 +374,28 @@ export interface Depo {
   code: string;
   name: string;
   birim: string | null;
+  /** İkinci el malzeme deposu (2026-12-04): Kiralık Envanter'de görünmez. */
+  ikinci_el?: boolean;
+}
+
+/** KIRALIK: teknik servis kiralık envanteri; IKINCI_EL: Kiralama Depo sekmesi. */
+export type EnvanterSinifi = "KIRALIK" | "IKINCI_EL" | "HEPSI";
+
+export interface SonGiris {
+  hareket_id: number;
+  at: string;
+  product_id: number;
+  urun_kodu: string;
+  urun_adi: string;
+  marka: string | null;
+  model: string | null;
+  seri: string | null;
+  adet: number;
+  depo_id: number;
+  depo_adi: string;
+  durum: string;
+  neden: string | null;
+  kullanici: string | null;
 }
 
 export interface BakiyeSatiri {
@@ -354,6 +407,9 @@ export interface BakiyeSatiri {
   durum: string;
   adet: number;
   seri_takipli: boolean;
+  marka?: string | null;
+  model?: string | null;
+  ikinci_el?: boolean;
 }
 
 export interface Musaitlik {
@@ -408,6 +464,7 @@ export interface KalemGirdisi {
   qty: number;
   note?: string | null;
   seriler?: string[];
+  aksesuarlar?: string[];
 }
 
 export interface IrtibatGirdisi {
@@ -428,6 +485,7 @@ export interface KiralamaGirdisi {
   notes?: string | null;
   kalemler: KalemGirdisi[];
   irtibatlar: IrtibatGirdisi[];
+  teslim_sekli?: string | null;
 }
 
 /**
@@ -472,6 +530,7 @@ export interface EnvanterSuzgeci {
   product_id?: number;
   birim?: string;
   uzun?: boolean;
+  sinif?: EnvanterSinifi;
 }
 
 export interface TahsisSatiri {
@@ -607,6 +666,9 @@ export const kiralamaApi = {
   geriAl: (id: number, g: { gerekce: string; olay_id?: number | null }) =>
     api.post<KiralamaKarti>(`${URL_}/${id}/geri-al`, g),
   iptal: (id: number, gerekce: string) => api.post<KiralamaKarti>(`${URL_}/${id}/iptal`, { gerekce }),
+  /** Hatalı kaydı siler (`kiralama.sil`, 2026-12-04). */
+  sil: (id: number, gerekce: string) =>
+    api.post<{ silindi: boolean; rental_no: string }>(`${URL_}/${id}/sil`, { gerekce }),
   kapat: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/kapat`),
   // Haberleşme akışı (2026-12-03)
   hazirla: (id: number) => api.post<KiralamaKarti>(`${URL_}/${id}/hazirla`),
@@ -623,7 +685,9 @@ export const kiralamaApi = {
     api.get<Musaitlik>(
       `${URL_}/musaitlik${sorgu({}, { product_id: productId, baslangic, bitis, haric_kiralama: haricKiralama })}`,
     ),
-  depolar: () => api.get<Depo[]>(`${URL_}/depolar`),
+  depolar: (sinif: EnvanterSinifi = "HEPSI") => api.get<Depo[]>(`${URL_}/depolar?sinif=${sinif}`),
+  ikinciElDepoAc: (g: { kod: string; ad: string; birim?: string | null }) =>
+    api.post<Depo>(`${URL_}/depolar/ikinci-el`, g),
   musteriIrtibatlari: (musteriId: number) =>
     api.get<{ id: number; ad: string; unvan: string | null }[]>(
       `${URL_}/musteri-irtibatlari?musteri_id=${musteriId}`,
@@ -644,7 +708,23 @@ export const kiralamaApi = {
     api.getSayfa<CihazSatiri>(`${URL_}/envanter${sorgu(s, { limit, offset })}`),
   envanterExcelYolu: (s: EnvanterSuzgeci) => `${URL_}/envanter/liste.xlsx${sorgu(s)}`,
   sablonYolu: () => `${URL_}/envanter/sablon.xlsx`,
-  bakiyeler: () => api.get<BakiyeSatiri[]>(`${URL_}/envanter/bakiyeler`),
+  bakiyeler: (sinif: EnvanterSinifi = "KIRALIK") =>
+    api.get<BakiyeSatiri[]>(`${URL_}/envanter/bakiyeler?sinif=${sinif}`),
+  sonGirisler: (sinif: EnvanterSinifi = "HEPSI", limit = 50) =>
+    api.get<SonGiris[]>(`${URL_}/envanter/son-girisler?sinif=${sinif}&limit=${limit}`),
+  cikis: (g: {
+    neden: string;
+    aciklama?: string | null;
+    kiralik_idler?: number[] | null;
+    product_id?: number | null;
+    depo_id?: number | null;
+    kaynak_durum?: string;
+    adet?: number | null;
+  }) => api.post<{ hareket_idler: number[]; adet: number }>(`${URL_}/envanter/cikis`, g),
+  adetDuzelt: (g: { product_id: number; depo_id: number; durum: string; yeni_adet: number; gerekce: string }) =>
+    api.post<{ hareket_id: number | null; degisti: boolean }>(`${URL_}/envanter/adet-duzelt`, g),
+  girisSil: (hareketId: number, gerekce: string) =>
+    api.post<{ ters_hareket_id: number }>(`${URL_}/envanter/giris/${hareketId}/sil`, { gerekce }),
   topluHareketler: (productId?: number, depoId?: number, limit = 100, offset = 0) =>
     api.getSayfa<HareketOut>(
       `${URL_}/envanter/hareketler${sorgu({}, { product_id: productId, depo_id: depoId, limit, offset })}`,
@@ -695,8 +775,8 @@ export const kiralamaApi = {
     adet?: number | null;
   }) => api.post<{ hareket_id: number }>(`${URL_}/envanter/hurda`, g),
   topluOnizleme: (dosya: File) => dosyaGonder<TopluOnizleme>(`${URL_}/envanter/toplu/onizleme`, dosya),
-  topluOnayla: (dosya: File, sha256: string) =>
-    dosyaGonder<TopluSonuc>(`${URL_}/envanter/toplu/onayla`, dosya, { sha256 }),
+  topluOnayla: (dosya: File, sha256: string, gerekce: string) =>
+    dosyaGonder<TopluSonuc>(`${URL_}/envanter/toplu/onayla`, dosya, { sha256, gerekce }),
 
   // Sahada cihaz değişimi (TS-195, E06-20) — `kiralama.asama`
   degisim: (
