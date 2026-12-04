@@ -18,8 +18,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from app.models.teknik_servis import CIHAZ_DURUMLARI, ServiceOrderSerial
-from app.services.normalize import normalize_seri
+from app.services.normalize import normalize_seri, tr_normkey
 from app.services.teknik_servis import gecmis
+from app.services.teknik_servis import servis_bakim_formu as sbf
 from app.services.teknik_servis.kancalar import ServisGirdiHatasi
 
 if TYPE_CHECKING:
@@ -73,6 +74,67 @@ BIRIM_CIHAZ_TIPLERI: dict[str, tuple[str, ...]] = {
     "BARIYER": ("Set bariyer", "Kollu bariyer", "Turnike", "Kontrol kartı", "Motor"),
 }
 CIHAZ_TIPI_ONERI_SINIRI = 60
+
+
+def _tr_buyuk(metin: str) -> str:
+    return metin.replace("i", "İ").replace("ı", "I").upper()
+
+
+def kisa_tip(tip: str | None) -> str | None:
+    """Listedeki "Ekipman" sütunu için kısa, büyük harfli ad (2026-12-04 sahip
+    isteği): X-Ray → X-RAY, kapı (metal) dedektörü → KMD, her türlü telsiz →
+    TELSİZ, röle → RÖLE; diğerleri adın büyük harflisi."""
+    if not tip or not tip.strip():
+        return None
+    k = tr_normkey(tip)
+    if "x-ray" in k or "xray" in k or k == "x ray":
+        return "X-RAY"
+    if k == "kmd" or ("kapi" in k and "dedektor" in k):
+        return "KMD"
+    if "role" in k or "tekrarlayici" in k:
+        return "RÖLE"
+    if "telsiz" in k and "aksesuar" not in k:
+        return "TELSİZ"
+    return _tr_buyuk(tip.strip())
+
+
+_KATALOG_MODELLERI = sorted(
+    ((tr_normkey(model), tur) for tur, _marka, model in sbf.CIHAZ_KATALOGU),
+    key=lambda x: -len(x[0]),
+)
+
+
+def cihazin_tipi(seri: ServiceOrderSerial, konu: str | None = None) -> str | None:
+    """Cihazın tipi: girilen tip; yoksa (eski kayıt) bakım formundaki cihaz
+    türü; o da yoksa model (ya da iş konusu) Güvenlik fiyat listesi
+    kataloğundaki modelle eşleşirse onun türü."""
+    if seri.cihaz_tipi:
+        return seri.cihaz_tipi
+    tur = sbf.cihaz_turu(seri.bakim_formu)
+    if tur and tur != "DIGER" and tur in sbf.CIHAZ_TURLERI:
+        return sbf.CIHAZ_TURLERI[tur]
+    for kaynak in (seri.model, konu):
+        k = tr_normkey(kaynak or "")
+        if not k:
+            continue
+        for model, tur in _KATALOG_MODELLERI:
+            if model and (k == model or model in k):
+                return sbf.CIHAZ_TURLERI[tur]
+    return None
+
+
+def ekipman_tipleri(seriler: list[ServiceOrderSerial], konu: str | None = None) -> list[str]:
+    """İşin cihazlarının kısa tip adları (tekrarsız, sırayla)."""
+    adlar = (kisa_tip(cihazin_tipi(s, konu)) for s in seriler if s.is_active)
+    sonuc = [a for a in dict.fromkeys(adlar) if a]
+    if not sonuc and not [s for s in seriler if s.is_active]:
+        # Cihaz satırı olmayan iş: konudaki modelden.
+        for model, tur in _KATALOG_MODELLERI:
+            if model and model in tr_normkey(konu or ""):
+                return [kisa_tip(sbf.CIHAZ_TURLERI[tur]) or ""]
+    return sonuc
+
+
 # 2026-12-03 sahip isteği: "Güvenlik iş kayıtlarında telsiz aksesuarları
 # olmasın." Güvenlik işinde yalnız bu türler seçilir (+ serbest metinli Diğer);
 # listede olmayan birimde bütün türler. Satırda ÖNCEDEN kayıtlı tür korunur.

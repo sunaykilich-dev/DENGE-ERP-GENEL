@@ -44,7 +44,8 @@ async def test_cihaz_tipi_her_birimde(client, db, birimli_kullanici_ac) -> None:
     assert {s["marka"] for s in detay["seriler"]} == {"Yepyeni Marka"}
 
     satir = next(x for x in (await client.get(IS)).json() if x["id"] == is_id)
-    assert satir["cihaz_tipleri"] == ["Masaüstü telsiz", "El telsizi"]
+    # Listede kısa, büyük harfle: her türlü telsiz → TELSİZ.
+    assert satir["cihaz_tipleri"] == ["TELSİZ"]
 
     # Elle yazılan tip o birimde önerilir; başka birime sızmaz.
     assert "Masaüstü telsiz" in (await client.get(f"{IS}/cihaz-tipleri?birim=HABERLESME")).json()
@@ -76,3 +77,23 @@ async def test_cihaz_tipi_her_birimde(client, db, birimli_kullanici_ac) -> None:
     assert r.status_code == 200, r.text
     detay = (await client.get(f"{IS}/{detay['id']}")).json()
     assert detay["seriler"][0]["cihaz_tipi"] == "Kapı dedektörü"
+
+
+def test_ekipman_kisa_adi() -> None:
+    """Liste "Ekipman" sütunu (2026-12-04): X-RAY, KMD, TELSİZ, RÖLE; eski
+    kayıtta tip bakım formundan ya da katalog modelinden (konu dahil) çıkar."""
+    from app.models.teknik_servis import ServiceOrderSerial
+    from app.services.teknik_servis import cihaz_notlari as cn
+
+    assert cn.kisa_tip("X-Ray") == "X-RAY"
+    assert cn.kisa_tip("Kapı dedektörü") == "KMD"
+    assert cn.kisa_tip("El telsizi") == "TELSİZ"
+    assert cn.kisa_tip("Röle / tekrarlayıcı") == "RÖLE"
+    assert cn.kisa_tip("Kamera") == "KAMERA"
+    formlu = ServiceOrderSerial(is_active=True, bakim_formu={"cihaz_turu": "XRAY"})
+    modelli = ServiceOrderSerial(is_active=True, model="PG-3000 KING")
+    bos = ServiceOrderSerial(is_active=True)
+    assert cn.ekipman_tipleri([formlu, modelli]) == ["X-RAY", "KMD"]
+    assert cn.ekipman_tipleri([bos], "1. PERİYODİK BAKIM — POWERGUARD SC5030 A (1/7)") == ["X-RAY"]
+    assert cn.ekipman_tipleri([], "Bakım — POWERGUARD PG-3000 KING") == ["KMD"]
+    assert cn.ekipman_tipleri([bos], "Telsiz arızası") == []

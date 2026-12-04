@@ -722,10 +722,9 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                 "lokasyon": lokasyonlar.get(s.address_id) if s.address_id else None,
                 "konu": s.konu,
                 "seriler": [x.seri_no for x in s.seriler if x.is_active and x.seri_no],
-                # 2026-12-04: ekipmanın yanında cihaz tipi (tekrarsız, sırayla).
-                "cihaz_tipleri": list(
-                    dict.fromkeys(x.cihaz_tipi for x in s.seriler if x.is_active and x.cihaz_tipi)
-                ),
+                # 2026-12-04: ekipman sütununda cihaz tipi, kısa ve büyük harfle
+                # (X-RAY, KMD, TELSİZ, RÖLE); eski kayıtta bakım formundan/modelden.
+                "cihaz_tipleri": cihaz_notlari.ekipman_tipleri(list(s.seriler), s.konu),
                 "talep_kanali": s.talep_kanali,
                 "reported_at": s.reported_at,
                 "created_at": s.created_at,
