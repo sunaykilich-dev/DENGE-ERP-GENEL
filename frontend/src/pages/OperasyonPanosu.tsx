@@ -37,6 +37,10 @@ import { useAuth } from "../auth/AuthContext";
 import { IsDetayCekmecesi } from "./ServisIsleriPage";
 
 const YENILEME_MS = 60_000;
+/** 2026-12-04 sahip kararı: tayin bekleme süresi ve gecikme şimdilik gösterilmez
+ * ("süreler niye hemen başladı, şimdilik gösterme"). Hesap sunucuda sürer;
+ * yeniden açmak için true yapın. */
+const TAYIN_SURESI_GOSTER = false;
 
 const DURUM_ADI: Record<EkipDurumu, string> = {
   BOSTA: "Boşta",
@@ -269,8 +273,16 @@ export default function OperasyonPanosu({
       render: (b: string) => BIRIM_ETIKETLERI[b] ?? b,
     },
     {
+      title: "Açılış",
+      key: "acilis",
+      width: 150,
+      hidden: TAYIN_SURESI_GOSTER,
+      render: (_, r) => dayjs(r.created_at).format("DD.MM.YYYY HH:mm"),
+    },
+    {
       title: "Bekliyor",
       key: "sure",
+      hidden: !TAYIN_SURESI_GOSTER,
       width: 220,
       render: (_, r) => {
         const kalan = r.esik_dk - r.bekleme_dk;
@@ -384,8 +396,12 @@ export default function OperasyonPanosu({
         <Bolum
           baslik="Tayin bekleyenler"
           sayi={o.tayin_bekleyen}
-          kirmizi={o.tayin_geciken > 0}
-          not={`Süre mesaide sayılır · eşik: kritik ${d.esikler.kritik_dk} dk, diğer ${d.esikler.diger_dk} dk`}
+          kirmizi={TAYIN_SURESI_GOSTER && o.tayin_geciken > 0}
+          not={
+            TAYIN_SURESI_GOSTER
+              ? `Süre mesaide sayılır · eşik: kritik ${d.esikler.kritik_dk} dk, diğer ${d.esikler.diger_dk} dk`
+              : undefined
+          }
         >
           <Table<TayinBekleyen>
             rowKey="id"
@@ -393,7 +409,7 @@ export default function OperasyonPanosu({
             pagination={false}
             dataSource={d.tayin_bekleyenler}
             columns={tayinSutunlari}
-            rowClassName={(r) => (r.gecikti ? "op-satir-gecikti" : "")}
+            rowClassName={(r) => (TAYIN_SURESI_GOSTER && r.gecikti ? "op-satir-gecikti" : "")}
             locale={{ emptyText: <div className="op-bos">✓ Tayin bekleyen iş yok</div> }}
           />
         </Bolum>
