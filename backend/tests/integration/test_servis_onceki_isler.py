@@ -49,6 +49,11 @@ async def test_onceki_isler_lokasyon_ve_erisim(client, db, birimli_kullanici_ac)
     assert [x["so_no"] for x in liste] == [eski["so_no"]]
     assert liste[0]["erisim"] is True
     assert liste[0]["konu"] == "X-Ray görüntü yok" and liste[0]["tur_adi"]
+    # Ayrı sayfa 200'e kadar ister; sınır dışı 422.
+    r = await client.get(f"{IS}/{yeni['id']}/onceki-isler", params={"sinir": 200})
+    assert r.status_code == 200 and len(r.json()) == 1, r.text
+    r = await client.get(f"{IS}/{yeni['id']}/onceki-isler", params={"sinir": 201})
+    assert r.status_code == 422, r.text
 
     # Teknisyen yalnız kendi işini açabilir ama önceki işi yine GÖRÜR (link yok).
     await giris(client, "oitek")

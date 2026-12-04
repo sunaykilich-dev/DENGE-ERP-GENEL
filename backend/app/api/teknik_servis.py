@@ -2811,11 +2811,17 @@ async def sonuc_gir(
 
 
 @router.get("/isler/{so_id}/onceki-isler", response_model=None)
-async def onceki_isler(so_id: int, db: DbDep, user: Okuyucu) -> list[dict[str, Any]]:
+async def onceki_isler(
+    so_id: int,
+    db: DbDep,
+    user: Okuyucu,
+    sinir: Annotated[int, Query(ge=1, le=200)] = 20,
+) -> list[dict[str, Any]]:
     """Aynı cari + lokasyondaki önceki işler (2026-12-04): işi açabilen herkese
-    hatırlatma; `erisim` false olan satır link olmadan gösterilir."""
+    hatırlatma; `erisim` false olan satır link olmadan gösterilir. Detay
+    kutusu 20 ister (sayı), ayrı sayfa 200."""
     so = await _kapsamli_is(db, so_id, user)
-    return await is_emirleri.onceki_isler(db, user, so)
+    return await is_emirleri.onceki_isler(db, user, so, sinir=sinir)
 
 
 @router.get("/isler/{so_id}/gecmis", response_model=None)

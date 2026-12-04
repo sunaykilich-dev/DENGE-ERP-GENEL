@@ -1632,7 +1632,9 @@ SONUC_ADLARI = {
 }
 
 
-async def onceki_isler(db: AsyncSession, user: User, so: ServiceOrder) -> list[dict[str, Any]]:
+async def onceki_isler(
+    db: AsyncSession, user: User, so: ServiceOrder, *, sinir: int = ONCEKI_IS_SINIRI
+) -> list[dict[str, Any]]:
     """Aynı cari + lokasyondaki ÖNCEKİ işler (2026-12-04 sahip isteği).
 
     İş detayına giren herkese (saha personeli, şef) hatırlatma: kişinin kendi iş
@@ -1654,7 +1656,7 @@ async def onceki_isler(db: AsyncSession, user: User, so: ServiceOrder) -> list[d
     if sirket is not None:
         stmt = stmt.where(ServiceOrder.birim.in_(sorted(sirket)))
     tarih = func.coalesce(ServiceOrder.reported_at, ServiceOrder.created_at)
-    stmt = stmt.order_by(tarih.desc(), ServiceOrder.id.desc()).limit(ONCEKI_IS_SINIRI)
+    stmt = stmt.order_by(tarih.desc(), ServiceOrder.id.desc()).limit(sinir)
     isler = list((await db.scalars(stmt)).all())
     if not isler:
         return []
