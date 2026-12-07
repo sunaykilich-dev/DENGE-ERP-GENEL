@@ -1412,6 +1412,12 @@ async def cikis(
     return {"hareket_idler": [h.id for h in hareketler], "adet": sum(h.qty for h in hareketler)}
 
 
+@router.get("/envanter/ayarlar")
+async def envanter_ayarlari(db: DbDep, user: Okuyucu) -> dict[str, bool]:
+    """Envanter ekranının açma/kapama ayarları (2026-12-07)."""
+    return {"adet_duzeltme_acik": await envanter_svc.adet_duzeltme_acik(db)}
+
+
 @router.post("/envanter/adet-duzelt")
 async def adet_duzelt(
     payload: AdetDuzeltIn, request: Request, db: DbDep, clock: ClockDep, user: Envanterci

@@ -1643,6 +1643,13 @@ async def giris_sil(
     return ters
 
 
+async def adet_duzeltme_acik(db: AsyncSession) -> bool:
+    """Kiralık depoda toplu adet düzeltme açık mı (2026-12-07, geçici ayar)."""
+    from app.services import settings as ayarlar
+
+    return bool(await ayarlar.get(db, "kiralama_adet_duzeltme_acik"))
+
+
 async def adet_duzelt(
     db: AsyncSession,
     user: User,
@@ -1678,6 +1685,10 @@ async def adet_duzelt(
     if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
         raise KiralamaHatasi("Bu ürün başka bir birimin kiralama kataloğunda", "YASAK")
     depo = await kiralama_deposu(db, depo_id, profil.birim)
+    if not depo.ikinci_el and not await adet_duzeltme_acik(db):
+        raise KiralamaHatasi(
+            "Kiralık depoda adet düzeltme kapalı (Parametreler → Kiralama)", "YASAK"
+        )
     await katalog_kilitle(db, [product_id])
     mevcut = await bakiye(db, product_id, depo.id, durum)
     fark = yeni_adet - mevcut

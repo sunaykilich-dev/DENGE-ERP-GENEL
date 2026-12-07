@@ -18,7 +18,6 @@ import {
   Empty,
   Form,
   Input,
-  InputNumber,
   Modal,
   Segmented,
   Select,
@@ -42,10 +41,12 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
 import {
+  AdetDuzeltPenceresi,
   CihazCekmecesi,
   CikisPenceresi,
   DurumEtiketi,
   GirisPenceresi,
+  useAdetDuzeltmeAcik,
 } from "./KiralikEnvanterPage";
 
 const SUTUN_DURUMLARI = ["HAZIR", "KONTROLDE", "HAZIR_DEGIL", "KIRADA", "ATOLYEDE", "KAYIP"] as const;
@@ -156,6 +157,7 @@ function MarkaModelSekmesi({ sinif, onDegisti }: { sinif: EnvanterSinifi; onDegi
   const satirlar = useMemo(() => markaModelGrupla(bakiyeler.data ?? []), [bakiyeler.data]);
   const [duzelt, setDuzelt] = useState<BakiyeSatiri | null>(null);
   const envanterci = yetkili("kiralama.envanter");
+  const duzeltmeAcik = useAdetDuzeltmeAcik();
   if (!bakiyeler.isLoading && satirlar.length === 0) return <Empty description="Bu sınıfta stok yok" />;
   return (
     <>
@@ -196,7 +198,10 @@ function MarkaModelSekmesi({ sinif, onDegisti }: { sinif: EnvanterSinifi; onDegi
                         key: "duzelt",
                         width: 110,
                         render: (_: unknown, r: BakiyeSatiri) =>
-                          !r.seri_takipli && r.depo_id && DEPO_DURUMLARI.includes(r.durum) ? (
+                          !r.seri_takipli &&
+                          r.depo_id &&
+                          DEPO_DURUMLARI.includes(r.durum) &&
+                          (r.ikinci_el || duzeltmeAcik) ? (
                             <Button size="small" onClick={() => setDuzelt(r)}>
                               Adet düzelt
                             </Button>
@@ -235,59 +240,6 @@ function MarkaModelSekmesi({ sinif, onDegisti }: { sinif: EnvanterSinifi; onDegi
         />
       )}
     </>
-  );
-}
-
-function AdetDuzeltPenceresi({ satir, onKapat, onBitti }: { satir: BakiyeSatiri; onKapat: () => void; onBitti: () => void }) {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<{ yeni_adet: number; gerekce: string }>();
-  const [bekliyor, setBekliyor] = useState(false);
-  return (
-    <Modal
-      open
-      title={`Adet düzelt — ${satir.urun_kodu ?? ""} ${satir.urun_adi ?? ""}`}
-      onCancel={onKapat}
-      onOk={() => form.submit()}
-      okText="Düzelt"
-      cancelText="Vazgeç"
-      confirmLoading={bekliyor}
-      destroyOnHidden
-    >
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-        {satir.depo_adi} · {KIRALIK_DURUM_ADLARI[satir.durum]} · şu an {satir.adet} adet. Fark kadar düzeltme hareketi yazılır;
-        neden kayda geçer.
-      </Typography.Paragraph>
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{ yeni_adet: satir.adet }}
-        onFinish={async (v) => {
-          setBekliyor(true);
-          try {
-            const r = await kiralamaApi.adetDuzelt({
-              product_id: satir.product_id,
-              depo_id: satir.depo_id!,
-              durum: satir.durum,
-              yeni_adet: v.yeni_adet,
-              gerekce: v.gerekce.trim(),
-            });
-            message.success(r.degisti ? "Adet düzeltildi" : "Adet aynı; değişiklik yok");
-            onBitti();
-          } catch (e) {
-            message.error(hataMesaji(e));
-          } finally {
-            setBekliyor(false);
-          }
-        }}
-      >
-        <Form.Item name="yeni_adet" label="Doğru adet" rules={[{ required: true, message: "Adet girin" }]}>
-          <InputNumber min={0} precision={0} style={{ width: "100%" }} />
-        </Form.Item>
-        <Form.Item name="gerekce" label="Neden" rules={[{ required: true, whitespace: true, message: "Neden zorunlu" }]}>
-          <Input.TextArea rows={2} maxLength={250} placeholder="Ör. sayımda eksik çıktı, kutu bulundu" />
-        </Form.Item>
-      </Form>
-    </Modal>
   );
 }
 

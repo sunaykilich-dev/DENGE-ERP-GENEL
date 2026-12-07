@@ -173,6 +173,11 @@ DEFAULTS: dict[str, Any] = {
     "atolye_tekrar_gelis_gun": 90,
     "atolye_teslim_alinmayan_uyari_gun": 30,
     "kiralama_kontrol_uyari_gun": 7,
+    # 2026-12-07 sahip kararı (GEÇİCİ): kiralık depodaki toplu ürün (aksesuar)
+    # adedi Kiralık Envanter → Depo bakiyelerinden nedenle düzeltilebilir
+    # (`kiralama.envanter` izni). Sayım oturunca kapatılır; ikinci el depoda
+    # düzeltme bu ayardan bağımsız hep açıktır.
+    "kiralama_adet_duzeltme_acik": True,
     # --- Teklif ---------------------------------------------------------------
     "teklif_oz_onay_yasak": True,
     "teklif_takip_uyari_gun": 3,
@@ -274,6 +279,7 @@ AYAR_SINIRLARI: dict[str, tuple[str, Any, Any]] = {
     "atolye_tekrar_gelis_gun": ("tam", 1, 730),
     "atolye_teslim_alinmayan_uyari_gun": ("tam", 1, 365),
     "kiralama_kontrol_uyari_gun": ("tam", 1, 365),
+    "kiralama_adet_duzeltme_acik": ("bool", None, None),
     "teklif_oz_onay_yasak": ("bool", None, None),
     "teklif_takip_uyari_gun": ("tam", 1, 90),
     "teklif_sunulacak_uyari_is_gunu": ("tam", 1, 30),

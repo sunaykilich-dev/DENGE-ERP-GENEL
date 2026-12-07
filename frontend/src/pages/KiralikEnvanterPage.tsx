@@ -64,6 +64,7 @@ import {
   KONTROL_KAYNAK_DURUMLARI,
   KONTROL_SONUC_ADLARI,
   type TopluOnizleme,
+  type BakiyeSatiri,
 } from "../api/kiralama";
 import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
 import { BIRIM_ETIKETLERI } from "../api/personel";
@@ -589,7 +590,74 @@ export function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat
 
 // --- Bakiyeler ve toplu hareketler ------------------------------------------------
 
+/** Kiralık depodaki toplu ürün adedini düzeltme açık mı (2026-12-07: geçici,
+ * Parametreler → `kiralama_adet_duzeltme_acik`; ikinci el depoda hep açık). */
+export function useAdetDuzeltmeAcik(): boolean {
+  const q = useQuery({ queryKey: ["kiralik-envanter-ayarlari"], queryFn: kiralamaApi.envanterAyarlari, staleTime: 60_000 });
+  return q.data?.adet_duzeltme_acik ?? false;
+}
+
+export function AdetDuzeltPenceresi({ satir, onKapat, onBitti }: { satir: BakiyeSatiri; onKapat: () => void; onBitti: () => void }) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ yeni_adet: number; gerekce: string }>();
+  const [bekliyor, setBekliyor] = useState(false);
+  return (
+    <Modal
+      open
+      title={`Adet düzelt — ${satir.urun_kodu ?? ""} ${satir.urun_adi ?? ""}`}
+      onCancel={onKapat}
+      onOk={() => form.submit()}
+      okText="Düzelt"
+      cancelText="Vazgeç"
+      confirmLoading={bekliyor}
+      destroyOnHidden
+    >
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+        {satir.depo_adi} · {KIRALIK_DURUM_ADLARI[satir.durum]} · şu an {satir.adet} adet. Fark kadar düzeltme hareketi yazılır;
+        neden kayda geçer.
+      </Typography.Paragraph>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ yeni_adet: satir.adet }}
+        onFinish={async (v) => {
+          setBekliyor(true);
+          try {
+            const r = await kiralamaApi.adetDuzelt({
+              product_id: satir.product_id,
+              depo_id: satir.depo_id!,
+              durum: satir.durum,
+              yeni_adet: v.yeni_adet,
+              gerekce: v.gerekce.trim(),
+            });
+            message.success(r.degisti ? "Adet düzeltildi" : "Adet aynı; değişiklik yok");
+            onBitti();
+          } catch (e) {
+            message.error(hataMesaji(e));
+          } finally {
+            setBekliyor(false);
+          }
+        }}
+      >
+        <Form.Item name="yeni_adet" label="Doğru adet" rules={[{ required: true, message: "Adet girin" }]}>
+          <InputNumber min={0} precision={0} style={{ width: "100%" }} />
+        </Form.Item>
+        <Form.Item name="gerekce" label="Neden" rules={[{ required: true, whitespace: true, message: "Neden zorunlu" }]}>
+          <Input.TextArea rows={2} maxLength={250} placeholder="Ör. sayımda eksik çıktı, kutu bulundu" />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+const DUZELTILEBILIR_DURUMLAR = ["HAZIR", "KONTROLDE", "HAZIR_DEGIL"];
+
 function BakiyeSekmesi() {
+  const { yetkili } = useAuth();
+  const qc = useQueryClient();
+  const duzeltmeAcik = useAdetDuzeltmeAcik();
+  const duzeltebilir = yetkili("kiralama.envanter") && duzeltmeAcik;
+  const [duzelt, setDuzelt] = useState<BakiyeSatiri | null>(null);
   const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye", "KIRALIK"], queryFn: () => kiralamaApi.bakiyeler("KIRALIK") });
   const gruplar = useMemo(() => {
     const g = new Map<string, NonNullable<typeof bakiyeler.data>>();
@@ -624,11 +692,38 @@ function BakiyeSekmesi() {
                 },
                 { title: "Durum", dataIndex: "durum", width: 120, render: (d: string) => <DurumEtiketi durum={d} /> },
                 { title: "Adet", dataIndex: "adet", width: 70, align: "right" },
+                ...(duzeltebilir
+                  ? [
+                      {
+                        title: "",
+                        key: "duzelt",
+                        width: 100,
+                        render: (_: unknown, r: BakiyeSatiri) =>
+                          !r.seri_takipli && r.depo_id && DUZELTILEBILIR_DURUMLAR.includes(r.durum) ? (
+                            <Button size="small" onClick={() => setDuzelt(r)}>
+                              Adet düzelt
+                            </Button>
+                          ) : null,
+                      },
+                    ]
+                  : []),
               ]}
             />
           </Card>
         </Col>
       ))}
+      {duzelt && (
+        <AdetDuzeltPenceresi
+          satir={duzelt}
+          onKapat={() => setDuzelt(null)}
+          onBitti={() => {
+            setDuzelt(null);
+            for (const k of ["kiralik-bakiye", "kiralik-toplu-hareket"]) {
+              void qc.invalidateQueries({ queryKey: [k] });
+            }
+          }}
+        />
+      )}
     </Row>
   );
 }

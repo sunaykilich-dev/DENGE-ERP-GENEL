@@ -28,6 +28,7 @@ from kiralama_ortak import (
 from sqlalchemy import select
 
 from app.models import Rental, RentalAsset
+from app.services import settings as ayarlar
 
 pytestmark = pytest.mark.integration
 
@@ -259,6 +260,17 @@ async def test_adet_duzeltme(ist, db) -> None:
         json={**govde, "product_id": seri.id, "gerekce": "Seri takipli"},
     )
     assert r.status_code == 400, r.text
+
+    # 2026-12-07: geçici ayar; kapatılınca kiralık depoda düzeltme 403.
+    assert (await ist.get(f"{URL}/envanter/ayarlar")).json() == {"adet_duzeltme_acik": True}
+    await ayarlar.set_many(db, {"kiralama_adet_duzeltme_acik": False}, None)
+    await db.commit()
+    assert (await ist.get(f"{URL}/envanter/ayarlar")).json() == {"adet_duzeltme_acik": False}
+    r = await ist.post(
+        f"{URL}/envanter/adet-duzelt", json={**govde, "yeni_adet": 3, "gerekce": "Kapalı"}
+    )
+    assert r.status_code == 403, r.text
+    assert await bakiye(db, toplu, depo, "HAZIR") == 12
 
 
 async def test_hatali_kayit_silme(ist, db, kullanici_ac) -> None:

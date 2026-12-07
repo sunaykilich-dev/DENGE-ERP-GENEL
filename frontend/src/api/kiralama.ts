@@ -721,6 +721,7 @@ export const kiralamaApi = {
     kaynak_durum?: string;
     adet?: number | null;
   }) => api.post<{ hareket_idler: number[]; adet: number }>(`${URL_}/envanter/cikis`, g),
+  envanterAyarlari: () => api.get<{ adet_duzeltme_acik: boolean }>(`${URL_}/envanter/ayarlar`),
   adetDuzelt: (g: { product_id: number; depo_id: number; durum: string; yeni_adet: number; gerekce: string }) =>
     api.post<{ hareket_id: number | null; degisti: boolean }>(`${URL_}/envanter/adet-duzelt`, g),
   girisSil: (hareketId: number, gerekce: string) =>

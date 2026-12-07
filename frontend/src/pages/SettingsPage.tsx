@@ -32,6 +32,13 @@ const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
       "Bakım işlerinde süre sayılmaz; açıldığı ayın son haftasında hâlâ tayinsizse uyarır.",
     anahtarlar: ["servis_tayin_suresi_kritik_gun", "servis_tayin_suresi_gun"],
   },
+  {
+    baslik: "Kiralama",
+    aciklama:
+      "Geçici: açıkken envanter yetkilisi Kiralık Envanter → Depo bakiyelerinde aksesuar (toplu ürün) " +
+      "adedini nedenle düzeltebilir. Sayım oturunca kapatın. İkinci el depoda düzeltme hep açıktır.",
+    anahtarlar: ["kiralama_adet_duzeltme_acik"],
+  },
   { baslik: "Cihaz ve stok", anahtarlar: ["varsayilan_garanti_ay", "bayi_stok_yaslanma_gun"] },
   {
     baslik: "Hat",
@@ -108,6 +115,7 @@ const ETIKET: Record<string, string> = {
   ofis_ag_listesi: "Ofis ağları (CIDR)",
   servis_tayin_suresi_kritik_gun: "Tayin süresi, kritik iş (mesai günü)",
   servis_tayin_suresi_gun: "Tayin süresi, diğer işler (mesai günü)",
+  kiralama_adet_duzeltme_acik: "Kiralık depoda adet düzeltme açık",
 };
 
 const GIZLI = new Set([
