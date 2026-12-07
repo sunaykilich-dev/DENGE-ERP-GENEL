@@ -97,3 +97,8 @@ def test_ekipman_kisa_adi() -> None:
     assert cn.ekipman_tipleri([bos], "1. PERİYODİK BAKIM — POWERGUARD SC5030 A (1/7)") == ["X-RAY"]
     assert cn.ekipman_tipleri([], "Bakım — POWERGUARD PG-3000 KING") == ["KMD"]
     assert cn.ekipman_tipleri([bos], "Telsiz arızası") == []
+    # İçe aktarılan cihazsız iş (2026-12-07): konudaki cihaz adı; bölünmüş satırda sondaki ad.
+    assert cn.ekipman_tipleri([], "1 ADET X-RAY CİHAZININ ARIZA TESPİTİ") == ["X-RAY"]
+    assert cn.ekipman_tipleri([], "D733-S2 KAPI DEDEKTÖRÜ KURULUMU - KAPI DEDEKTÖRÜ 2/3") == ["KMD"]
+    assert cn.ekipman_tipleri([], "5030AC X-RAY / D118 KAPI DEDEKTÖRÜ - X-RAY 1/1") == ["X-RAY"]
+    assert cn.ekipman_tipleri([], "2 ADET KROM AYAKLI SEHPA") == []

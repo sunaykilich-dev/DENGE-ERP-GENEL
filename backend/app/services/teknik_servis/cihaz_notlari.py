@@ -15,6 +15,7 @@ alanların değiştiği — olay geçmişi kişisel veri taşımaz).
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from app.models.teknik_servis import CIHAZ_DURUMLARI, ServiceOrderSerial
@@ -132,6 +133,22 @@ def ekipman_tipleri(seriler: list[ServiceOrderSerial], konu: str | None = None) 
         for model, tur in _KATALOG_MODELLERI:
             if model and model in tr_normkey(konu or ""):
                 return [kisa_tip(sbf.CIHAZ_TURLERI[tur]) or ""]
+        # Katalogda model yoksa konudaki cihaz adından (2026-12-07 sahip isteği:
+        # "seri numarası değil cihazın kendisi yazsın"; içe aktarılan işler).
+        k = tr_normkey(konu or "")
+        # Cihaz başına bölünmüş satır ("… - KAPI DEDEKTÖRÜ 2/3"): sondaki ad esas.
+        son = re.search(r"- ([a-z\- ]+?) \d+/\d+$", k)
+        if son:
+            return [kisa_tip(son.group(1)) or ""]
+        adlar = [
+            ad
+            for ad, var in (
+                ("X-RAY", "x-ray" in k or "xray" in k),
+                ("KMD", "kapi" in k and "dedektor" in k),
+            )
+            if var
+        ]
+        return adlar
     return sonuc
 
 
