@@ -1643,6 +1643,73 @@ async def giris_sil(
     return ters
 
 
+async def urun_duzelt(
+    db: AsyncSession,
+    user: User,
+    clock: Clock,
+    cihaz: RentalAsset,
+    *,
+    product_id: int,
+    gerekce: str,
+    ip: str | None = None,
+) -> RentalAsset:
+    """Yanlış ürünle (modelle) girilmiş seri cihazın ürününü düzeltir (2026-12-08, `kiralama.sil`).
+
+    Yalnız yönetici; gerekçe zorunlu. Yeni ürün aynı birimin aktif kiralama
+    kataloğunda ve seri takipli olmalı. Kiradaki/tahsisli cihaz 409; aynı seri
+    yeni üründe zaten varsa 409. Defter ekleme-yalnız: geçmiş hareketler eski
+    ürünle kalır, düzeltme yeni ürünle bir DUZENLEME hareketi olarak yazılır.
+    """
+    gerekce = (gerekce or "").strip()
+    if not gerekce:
+        raise girdi("Düzeltme gerekçesi zorunlu")
+    if product_id == cihaz.product_id:
+        raise girdi("Cihaz zaten bu ürünle kayıtlı")
+    urun = urun_dogrula(await db.get(Product, product_id))
+    if not seri_takipli_mi(urun):
+        raise girdi(f"'{urun.code}' seri takipli değil; seri cihaz bu ürüne aktarılamaz")
+    profil = await aktif_katalog(db, product_id)
+    if profil.birim != cihaz.birim:
+        raise girdi(f"'{urun.code}' başka birimin kataloğunda; cihazın birimi {cihaz.birim}")
+    if katalog_birim_yasak_mi(user, profil.birim, havuz=True):
+        raise KiralamaHatasi("Bu birimin kataloğuna erişiminiz yok", "YASAK")
+    if cihaz.durum == "KIRADA" or await aktif_tahsisi_var_mi(db, cihaz.id):
+        raise KiralamaHatasi("Tahsisli ya da kiradaki cihazın ürünü değiştirilemez")
+    if await _seri_var_mi(db, product_id, cihaz.serial_key) is not None:
+        raise KiralamaHatasi(f"'{cihaz.serial_no}' bu ürün için zaten kiralık envanterde")
+    await katalog_kilitle(db, [cihaz.product_id, product_id])
+    eski = await db.get(Product, cihaz.product_id)
+    eski_id = cihaz.product_id
+    cihaz.product_id = product_id
+    cihaz.updated_by = user.id
+    await db.flush()
+    await hareket_yaz(
+        db,
+        tur="DUZENLEME",
+        product_id=product_id,
+        qty=1,
+        clock=clock,
+        user=user,
+        asset=cihaz,
+        from_warehouse_id=cihaz.warehouse_id,
+        to_warehouse_id=cihaz.warehouse_id,
+        from_durum=cihaz.durum,
+        to_durum=cihaz.durum,
+        note=f"Ürün düzeltildi: {eski.code if eski else eski_id} → {urun.code} ({gerekce})",
+    )
+    await audit.log(
+        db,
+        ENTITY_KIRALIK,
+        "urun_duzelt",
+        entity_id=cihaz.id,
+        old_value={"product_id": eski_id},
+        new_value={"product_id": product_id, "gerekce": gerekce},
+        user_id=user.id,
+        ip=ip,
+    )
+    return cihaz
+
+
 async def adet_duzeltme_acik(db: AsyncSession) -> bool:
     """Kiralık depoda toplu adet düzeltme açık mı (2026-12-07, geçici ayar)."""
     from app.services import settings as ayarlar

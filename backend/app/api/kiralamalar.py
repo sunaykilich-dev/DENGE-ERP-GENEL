@@ -465,6 +465,14 @@ class SilIn(BaseModel):
     model_config = {"json_schema_extra": {"examples": [{"gerekce": "Yanlış girildi"}]}}
 
 
+class UrunDuzeltIn(BaseModel):
+    """Yanlış modelle girilmiş seri cihazın ürününü düzeltme (2026-12-08, yönetici)."""
+
+    version: int
+    product_id: int
+    gerekce: str = Field(max_length=250)
+
+
 # --- Çıktı ---------------------------------------------------------------------------
 
 
@@ -1746,6 +1754,36 @@ async def cihaz_guncelle(
             clock,
             c,
             payload.model_dump(exclude_unset=True, exclude={"version"}),
+            ip=client_ip(request),
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    await db.refresh(c)
+    return await _cihaz_karti(db, c, user, clock)
+
+
+@router.post("/envanter/{kiralik_id}/urun-duzelt", response_model=CihazKarti)
+async def cihaz_urun_duzelt(
+    kiralik_id: int,
+    payload: UrunDuzeltIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Silici,
+) -> CihazKarti:
+    """Yanlış ürünle girilmiş cihazın ürününü düzeltir (yalnız `kiralama.sil`)."""
+    c = await _cihaz(db, user, kiralik_id)
+    if payload.version != c.version:
+        raise HTTPException(status.HTTP_409_CONFLICT, _KILIT_MESAJI)
+    try:
+        await envanter_svc.urun_duzelt(
+            db,
+            user,
+            clock,
+            c,
+            product_id=payload.product_id,
+            gerekce=payload.gerekce,
             ip=client_ip(request),
         )
     except KiralamaHatasi as exc:

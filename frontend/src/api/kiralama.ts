@@ -731,6 +731,8 @@ export const kiralamaApi = {
       `${URL_}/envanter/hareketler${sorgu({}, { product_id: productId, depo_id: depoId, limit, offset })}`,
     ),
   cihaz: (id: number) => api.get<CihazKarti>(`${URL_}/envanter/${id}`),
+  urunDuzelt: (id: number, g: { version: number; product_id: number; gerekce: string }) =>
+    api.post<CihazKarti>(`${URL_}/envanter/${id}/urun-duzelt`, g),
   cihazGuncelle: (id: number, g: { version: number; serial_no?: string; eksik_notu?: string | null; notes?: string | null }) =>
     api.patch<CihazKarti>(`${URL_}/envanter/${id}`, g),
   giris: (g: {

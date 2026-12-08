@@ -55,6 +55,7 @@ import {
   type EnvanterSuzgeci,
   GIRIS_DURUMLARI,
   HAREKET_ADLARI,
+  type CihazKarti,
   type HareketOut,
   HURDA_KAYNAK_DURUMLARI,
   type KatalogOut,
@@ -503,6 +504,60 @@ export function HareketTablosu({
   );
 }
 
+/** Yanlış modelle girilmiş cihazın ürününü düzeltir (2026-12-08, yalnız `kiralama.sil`). */
+function UrunDuzeltDugmesi({ cihaz, onBitti }: { cihaz: CihazKarti; onBitti: (k: CihazKarti) => void }) {
+  const { message } = App.useApp();
+  const [acik, setAcik] = useState(false);
+  const [form] = Form.useForm<{ product_id: number; gerekce: string }>();
+  const katalog = useQuery({
+    queryKey: ["kiralama-katalog", cihaz.birim, true],
+    queryFn: () => kiralamaApi.katalog(cihaz.birim, true),
+    enabled: acik,
+  });
+  const duzelt = useMutation({
+    mutationFn: (v: { product_id: number; gerekce: string }) =>
+      kiralamaApi.urunDuzelt(cihaz.id, { version: cihaz.version, product_id: v.product_id, gerekce: v.gerekce.trim() }),
+    onSuccess: (k) => {
+      message.success("Ürün düzeltildi");
+      setAcik(false);
+      form.resetFields();
+      onBitti(k);
+    },
+    onError: (e) => void message.error(hataMesaji(e)),
+  });
+  const secenekler = (katalog.data ?? [])
+    .filter((k) => k.seri_takipli && k.product_id !== cihaz.product_id)
+    .map((k) => ({ value: k.product_id, label: `${k.urun_kodu ?? ""} ${k.urun_adi ?? ""}`.trim() }));
+  return (
+    <>
+      <Button onClick={() => setAcik(true)}>Ürünü düzelt</Button>
+      <Modal
+        open={acik}
+        title="Ürünü (modeli) düzelt"
+        onCancel={() => setAcik(false)}
+        onOk={() => form.submit()}
+        okText="Düzelt"
+        cancelText="Vazgeç"
+        confirmLoading={duzelt.isPending}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+          Şu an: {`${cihaz.urun_kodu ?? ""} ${cihaz.urun_adi ?? ""}`}. Cihaz depo ve durumu korunarak seçilen ürüne
+          taşınır; geçmiş hareketler olduğu gibi kalır, düzeltme hareketlere yazılır.
+        </Typography.Paragraph>
+        <Form form={form} layout="vertical" onFinish={(v) => duzelt.mutate(v)}>
+          <Form.Item name="product_id" label="Doğru ürün" rules={[{ required: true, message: "Ürün seçin" }]}>
+            <Select showSearch optionFilterProp="label" loading={katalog.isLoading} options={secenekler} />
+          </Form.Item>
+          <Form.Item name="gerekce" label="Gerekçe" rules={[{ required: true, whitespace: true, max: 250 }]}>
+            <Input.TextArea rows={2} maxLength={250} placeholder="Örn. model yanlış girilmiş" />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
 export function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat: () => void; onDegisti: () => void }) {
   const { yetkili } = useAuth();
   const { message } = App.useApp();
@@ -547,11 +602,22 @@ export function CihazCekmecesi({ id, onKapat, onDegisti }: { id: number; onKapat
               </Descriptions.Item>
             )}
           </Descriptions>
-          {yetkili("kiralama.envanter") && <KarekodEtiketiDugmesi kiralikId={c.id} />}
+          <Space wrap>
+            {yetkili("kiralama.envanter") && <KarekodEtiketiDugmesi kiralikId={c.id} />}
+            {yetkili("kiralama.sil") && c.durum !== "KIRADA" && !c.kiralama_id && (
+              <UrunDuzeltDugmesi
+                cihaz={c}
+                onBitti={(k) => {
+                  qc.setQueryData(["kiralik-kart", id], k);
+                  onDegisti();
+                }}
+              />
+            )}
+          </Space>
           {yetkili("kiralama.envanter") && (
             <Card size="small" title="Bilgileri düzenle">
               <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-                Durum, depo ve ürün buradan değişmez; transfer, kontrol, hurda işlemlerini kullanın.
+                Durum ve depo buradan değişmez; transfer, kontrol, hurda işlemlerini kullanın. Yanlış ürün için yönetici "Ürünü düzelt" kullanır.
               </Typography.Paragraph>
               <Form
                 form={form}
