@@ -92,7 +92,8 @@ _MOBILITE_ROLLERI = (
 def test_mevcut_roller_aynen_kalir_ve_servis_rolleri_eklenir():
     assert set(ROLES) == set(_MOBILITE_ROLLERI) | set(SERVIS_ROLLERI) | set(GENEL_ROLLER)
     assert len(SERVIS_ROLLERI) == 11
-    assert set(GENEL_ROLLER) == {"SATIS_DESTEK", "FINANS_YONETICI"}
+    # 2026-12-08: Kurumsal İletişim (üç şirkete görev atar).
+    assert set(GENEL_ROLLER) == {"SATIS_DESTEK", "FINANS_YONETICI", "KURUMSAL_ILETISIM"}
     assert not set(GENEL_ROLLER) & set(SERVIS_ROLLERI)
 
 

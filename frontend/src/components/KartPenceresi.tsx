@@ -17,7 +17,6 @@ import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, type Kullanici } from "../api/client";
 import {
   baglantiErisimYok,
   gorevApi,
@@ -65,13 +64,13 @@ export default function KartPenceresi({
   // ve Kaydet sessizce hiçbir şey yapmaz.
   const [yorumMetni, setYorumMetni] = useState("");
 
-  const kullanicilar = useQuery({
-    queryKey: ["kullanicilar"],
-    queryFn: () => api.get<Kullanici[]>("/api/kullanicilar"),
-    // `sistem.kullanici` izni olmayanda 403 döner; kişi kutusu boş kalır ama
-    // kartın geri kalanı çalışmaya devam etsin diye hata yutulur.
+  // Panonun şirketindeki kişiler (görev görebilen herkese açık). Eskiden
+  // `/api/kullanicilar` okunuyordu; yalnız sistem yöneticisi kişi seçebiliyordu.
+  const kisiler = useQuery({
+    queryKey: ["gorev-pano-kisileri", pano?.id],
+    queryFn: () => gorevApi.kisiler(pano!.id),
     retry: false,
-    enabled: acik,
+    enabled: acik && !!pano,
   });
   const tipler = useQuery({
     queryKey: ["gorev-kayit-tipleri"],
@@ -245,7 +244,7 @@ export default function KartPenceresi({
             showSearch
             optionFilterProp="label"
             placeholder="Kimse seçilmedi"
-            options={(kullanicilar.data ?? []).map((k) => ({ value: k.id, label: k.full_name }))}
+            options={(kisiler.data ?? []).map((k) => ({ value: k.id, label: k.ad }))}
           />
         </Form.Item>
 

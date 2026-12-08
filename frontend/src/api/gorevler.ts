@@ -118,6 +118,9 @@ export const gorevApi = {
   etiketSil: (id: number) => api.delete<void>(`/api/gorevler/etiketler/${id}`),
 
   kartlar: (panoId: number) => api.get<Kart[]>(`/api/gorevler/panolar/${panoId}/kartlar`),
+  /** Karta eklenebilecek kişiler: panonun şirketindeki aktif kullanıcılar (yalnız ad). */
+  kisiler: (panoId: number) =>
+    api.get<{ id: number; ad: string }[]>(`/api/gorevler/panolar/${panoId}/kisiler`),
   kaydinKartlari: (entity: string, entityId: number) =>
     api.get<Kart[]>(`/api/gorevler/kayit/${entity}/${entityId}`),
   kartAc: (panoId: number, govde: Record<string, unknown>) =>

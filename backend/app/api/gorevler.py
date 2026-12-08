@@ -32,6 +32,8 @@ from app.models import (
     CardComment,
     CardLabel,
     CardMember,
+    KullaniciSirketi,
+    Role,
     User,
 )
 from app.models.gorev import ONCELIKLER
@@ -325,6 +327,16 @@ async def _kartlari_zenginlestir(db, kartlar: list[Card], user: User) -> list[Ka
     return cikti
 
 
+def _sirket_kisileri(sirket_kod: str, *sutunlar):
+    """Panonun şirketinde kartı görebilecek aktif kişiler: o şirkete üye ya da
+    ADMIN (ADMIN bütün şirketleri seçer, `sirketler.uye_sirketler`)."""
+    uye = select(KullaniciSirketi.user_id).where(KullaniciSirketi.sirket_kod == sirket_kod)
+    admin = select(Role.id).where(Role.code == "ADMIN")
+    return select(*(sutunlar or (User,))).where(
+        User.is_active.is_(True), User.id.in_(uye) | User.role_id.in_(admin)
+    )
+
+
 async def _uyeleri_yaz(db, kart: Card, kimlikler: list[int]) -> None:
     """Kartın ilgili kişilerini istenen kümeye EŞİTLER.
 
@@ -332,6 +344,9 @@ async def _uyeleri_yaz(db, kart: Card, kimlikler: list[int]) -> None:
     kullanıcıyı karta yazmak, ekranda adsız bir rozet üretirdi.
     """
     istenen = set(kimlikler)
+    var_olan = set(
+        (await db.scalars(select(CardMember.user_id).where(CardMember.card_id == kart.id))).all()
+    )
     if istenen:
         bulunan = set((await db.scalars(select(User.id).where(User.id.in_(istenen)))).all())
         if eksik := istenen - bulunan:
@@ -339,9 +354,29 @@ async def _uyeleri_yaz(db, kart: Card, kimlikler: list[int]) -> None:
                 status.HTTP_400_BAD_REQUEST,
                 f"Bulunamayan kullanıcı: {', '.join(str(k) for k in sorted(eksik))}",
             )
-    var_olan = set(
-        (await db.scalars(select(CardMember.user_id).where(CardMember.card_id == kart.id))).all()
-    )
+    # YENİ eklenen kişi panonun şirketine üye olmalı (2026-12-08): pano yalnız o
+    # şirket etkinken görünür; başka şirketin kişisine atanan kart ona hiç
+    # görünmezdi. Şirketler arası görev için atayan (ör. Kurumsal İletişim) üç
+    # şirkete üye olur ve kartı kişinin şirketindeki panoda açar.
+    if yeniler := istenen - var_olan:
+        pano = await db.get(Board, kart.board_id)
+        if pano is not None and pano.sirket_kod is not None:
+            gorebilen = set(
+                (
+                    await db.scalars(
+                        _sirket_kisileri(pano.sirket_kod, User.id).where(User.id.in_(yeniler))
+                    )
+                ).all()
+            )
+            if disarida := yeniler - gorebilen:
+                adlar = (
+                    await db.scalars(select(User.full_name).where(User.id.in_(disarida)))
+                ).all()
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"{', '.join(sorted(adlar))} bu panonun şirketinde değil; kartı göremez. "
+                    "Kartı kişinin şirketindeki bir panoda açın.",
+                )
     if fazla := var_olan - istenen:
         await db.execute(
             delete(CardMember).where(CardMember.card_id == kart.id, CardMember.user_id.in_(fazla))
@@ -645,6 +680,27 @@ async def etiket_sil(label_id: int, db: DbDep, user: Yazici) -> None:
 
 
 # --- Kartlar -----------------------------------------------------------------
+
+
+class KisiOut(BaseModel):
+    id: int
+    ad: str
+
+
+@router.get("/panolar/{board_id}/kisiler", response_model=list[KisiOut])
+async def pano_kisileri(board_id: int, db: DbDep, user: Okuyucu) -> list[KisiOut]:
+    """Karta eklenebilecek kişiler: panonun şirketindeki aktif kullanıcılar.
+
+    Kart penceresi eskiden `/api/kullanicilar`'ı (yalnız `sistem.kullanici`)
+    okuyordu; yönetici olmayan görev yazarı kimseyi seçemiyordu. Yalnız ad
+    döner (KVKK en az veri)."""
+    pano = await _pano(db, board_id, user)
+    if pano.sirket_kod is None:
+        sorgu = select(User).where(User.is_active.is_(True))
+    else:
+        sorgu = _sirket_kisileri(pano.sirket_kod)
+    kisiler = (await db.scalars(sorgu.order_by(User.full_name))).all()
+    return [KisiOut(id=k.id, ad=k.full_name) for k in kisiler]
 
 
 @router.get("/panolar/{board_id}/kartlar", response_model=list[KartOut])

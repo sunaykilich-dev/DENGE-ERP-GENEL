@@ -1023,6 +1023,11 @@ for _kod, (_ad, _izinler, _kapsam) in list(ROLES.items()):
         ROLES[_kod] = (_ad, (*_izinler, "takip.gor"), _kapsam)
 del _kod, _ad, _izinler, _kapsam
 
+# 2026-12-08 sahip kararı: Kurumsal İletişim üç şirketteki herkese görev atar.
+# Görev panosu şirkete aittir: kişi üç şirkete üye yapılır (Kullanıcılar →
+# Şirketler "Hepsi") ve kartı atanan kişinin şirketindeki panoda açar.
+ROLES["KURUMSAL_ILETISIM"] = ("Kurumsal İletişim", ("gorev.gor", "gorev.yaz"), SCOPE_ALL)
+
 # Teknik servis rolleri (Dalga 0). Unit testler "mobilite finans/yazma izni
 # yok" kuralını bu küme üzerinden kilitler.
 SERVIS_ROLLERI = (
@@ -1040,7 +1045,7 @@ SERVIS_ROLLERI = (
 )
 # Şirket geneli roller (KARARLAR 2026-11-04 §3). Servis rolü DEĞİLLER: satış
 # destek birimsiz (satış) teklif de hazırlar, finans mobilite hak edişini onaylar.
-GENEL_ROLLER = ("SATIS_DESTEK", "FINANS_YONETICI")
+GENEL_ROLLER = ("SATIS_DESTEK", "FINANS_YONETICI", "KURUMSAL_ILETISIM")
 
 
 # --- Erişim yeri kısıtı (G3.8, KARARLAR 2026-10-28 §7 Faz A/8) ------------------
