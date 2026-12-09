@@ -20,7 +20,7 @@ tarih aralığında (`daterange '[)'`, bitiş = iade günü) ürün/adet bazınd
 rezervdir; TALEP hiçbir şeyi bloke etmez. Bitişi geçmiş ama cihazı hâlâ
 müşteride olan kiralama, müşterideki adet kadar rezerv sayılır.
 
-**Tamamlanma:** her AKTİF tahsiste `iade_adet + kayip_adet = sevk_adet`
+**Tamamlanma:** her AKTİF tahsiste `iade_adet + kayip_adet + satis_adet = sevk_adet`
 olunca kiralama DEPOYA_ALINDI olur; kurulum yapılmış (KURULUM_YAPILDI /
 DEVREYE_ALINDI) kiralamada son iade önce TOPLANDI ister (makinede kenar yok,
 409). Tamamen iade edilen tahsis KAPANDI olur (cihaz başka kiralamaya
@@ -86,7 +86,9 @@ SEVK_SONRASI = ("SEVK_EDILDI", "KURULUM_YAPILDI", "DEVREYE_ALINDI", "TOPLANDI")
 TAHSIS_DURUMLARI_IZINLI = REZERV_DURUMLARI
 # Ek sevk bu durumlarda (TOPLANDI'da cihaz sahadan toplanmıştır).
 EK_SEVK_DURUMLARI = ("SEVK_EDILDI", "KURULUM_YAPILDI", "DEVREYE_ALINDI")
-IADE_SONUCLARI = ("IADE_ALINDI", "MUSTERIDE", "KAYIP")
+# SATILDI (2026-12-09): dönmeyen ürün müşteriye satılır/fatura edilir; envanterden
+# "Cihaz satışı" nedeniyle çıkar (kind=CIKIS), faturalanacaklar listesine düşer.
+IADE_SONUCLARI = ("IADE_ALINDI", "MUSTERIDE", "KAYIP", "SATILDI")
 DURUM_ADLARI = {
     "TALEP": "Talep",
     "PLANLANDI": "Planlandı",
@@ -217,14 +219,14 @@ async def tahsisler(
 
 def disarida(t: RentalAllocation) -> int:
     """Tahsisin müşteride kalan adedi."""
-    return t.sevk_adet - t.iade_adet - t.kayip_adet
+    return t.sevk_adet - t.iade_adet - t.kayip_adet - t.satis_adet
 
 
 def iade_gosterimi(tahsis_listesi: list[RentalAllocation]) -> str:
     """`YOK / KISMI / TAM` — kısmi iade ayrı bir durum değildir."""
     gecerli = [t for t in tahsis_listesi if t.durum != "COZULDU"]
     sevk = sum(t.sevk_adet for t in gecerli)
-    donen = sum(t.iade_adet + t.kayip_adet for t in gecerli)
+    donen = sum(t.iade_adet + t.kayip_adet + t.satis_adet for t in gecerli)
     if sevk == 0 or donen == 0:
         return "YOK"
     return "TAM" if donen >= sevk else "KISMI"
@@ -274,6 +276,7 @@ async def musaitlik(
                     RentalAllocation.sevk_adet
                     - RentalAllocation.iade_adet
                     - RentalAllocation.kayip_adet
+                    - RentalAllocation.satis_adet
                 ),
                 0,
             )
@@ -865,7 +868,8 @@ async def iade_al(
     user: User,
     clock: Clock,
 ) -> RentalEvent:
-    """İade: IADE_ALINDI → (depo, KONTROLDE), KAYIP → KAYIP, MUSTERIDE yalnız not.
+    """İade: IADE_ALINDI → (depo, KONTROLDE), KAYIP → KAYIP, SATILDI → envanterden
+    çıkış ("Cihaz satışı", faturalanacak), MUSTERIDE yalnız not.
 
     Sevk edilmemiş tahsis reddedilir (400). Bütün AKTİF tahsislerde müşteride
     adet kalmayınca DEPOYA_ALINDI; kurulum yapılmış kiralamada önce TOPLANDI
@@ -933,6 +937,24 @@ async def iade_al(
             )
             t.iade_adet += adet
             sayaclar.append({"tahsis_id": t.id, "iade": adet})
+        elif s.sonuc == "SATILDI":
+            hareket = await hareket_yaz(
+                db,
+                tur="CIKIS",
+                product_id=t.product_id,
+                qty=adet,
+                clock=clock,
+                user=user,
+                asset=cihaz,
+                from_durum="KIRADA",
+                to_durum="CIKTI",
+                rental_id=kiralama.id,
+                allocation_id=t.id,
+                note=s.note or kiralama.rental_no,
+                cikis_nedeni="CIHAZ_SATISI",
+            )
+            t.satis_adet += adet
+            sayaclar.append({"tahsis_id": t.id, "satis": adet})
         else:
             hareket = await hareket_yaz(
                 db,

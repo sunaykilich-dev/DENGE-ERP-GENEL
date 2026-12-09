@@ -61,6 +61,7 @@ from app.services.teknik_servis import kiralama_kapanis as kapanis_svc
 from app.services.teknik_servis import kiralama_raporlar as rapor_svc
 from app.services.teknik_servis import kiralama_tahsis as tahsis_svc
 from app.services.teknik_servis import kiralik_envanter as envanter_svc
+from app.services.teknik_servis import kiralik_satis as satis_svc
 from app.services.teknik_servis import kiralik_sayim as sayim_svc
 from app.services.teknik_servis.kancalar import ServisGirdiHatasi, ServisHatasi
 from app.services.teknik_servis.kiralik_envanter import KiralamaHatasi
@@ -76,6 +77,9 @@ Asamaci = Annotated[User, Depends(require_permission("kiralama.asama"))]
 Silici = Annotated[User, Depends(require_permission("kiralama.sil"))]
 IsAcici = Annotated[User, Depends(require_permission("kiralama.yaz", "servis.yaz"))]
 Aktarici = Annotated[User, Depends(require_permission("kiralama.gor", "servis_rapor.disaaktar"))]
+# Müşteriye satılan kiralık ürünün faturaya devri (2026-12-09): Fatura Devri'yle aynı izinler.
+FaturaOkuyucu = Annotated[User, Depends(require_permission("tahsilat.gor"))]
+FaturaYazici = Annotated[User, Depends(require_permission("tahsilat.yaz"))]
 
 MAKS_DOSYA = 10 * 1024 * 1024
 EXCEL_UST_SINIR = 20_000
@@ -509,6 +513,7 @@ class KalemOut(BaseModel):
     sevk: int
     iade: int
     kayip: int
+    satis: int = 0
 
 
 class TahsisOut(BaseModel):
@@ -524,6 +529,7 @@ class TahsisOut(BaseModel):
     sevk_adet: int
     iade_adet: int
     kayip_adet: int
+    satis_adet: int = 0
     musteride: int
     durum: str
     shipped_at: datetime | None
@@ -831,6 +837,7 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
                 sevk=sum(t.sevk_adet for t in ilgili),
                 iade=sum(t.iade_adet for t in ilgili),
                 kayip=sum(t.kayip_adet for t in ilgili),
+                satis=sum(t.satis_adet for t in ilgili),
             )
         )
     tahsis_out = [
@@ -847,6 +854,7 @@ async def _kart(db: AsyncSession, k: Rental, user: User, clock) -> KiralamaKarti
             sevk_adet=t.sevk_adet,
             iade_adet=t.iade_adet,
             kayip_adet=t.kayip_adet,
+            satis_adet=t.satis_adet,
             musteride=tahsis_svc.disarida(t),
             durum=t.durum,
             shipped_at=t.shipped_at,
@@ -1177,6 +1185,70 @@ def _sinif(
 
 
 Sinif = Annotated[bool | None, Depends(_sinif)]
+
+
+# --- Müşteriye satılan kiralık ürünler: faturalanacaklar (2026-12-09) -------------------
+
+
+class SatisFaturaOut(BaseModel):
+    hareket_id: int
+    tarih: datetime
+    kiralama_id: int
+    kiralama_no: str
+    birim: str
+    musteri_id: int
+    musteri: str
+    urun_kodu: str
+    urun_adi: str
+    seri: str | None
+    adet: int
+    note: str | None
+    iletildi_at: datetime | None
+    iletildi_by: str | None
+
+
+class SatisIsaretIn(BaseModel):
+    hareket_idler: list[int] = Field(min_length=1, max_length=500)
+
+
+class SatisGeriAlIn(BaseModel):
+    gerekce: str = Field(min_length=5, max_length=300)
+
+
+@router.get("/satislar", response_model=list[SatisFaturaOut])
+async def satislar(
+    db: DbDep, user: FaturaOkuyucu, durum: Literal["BEKLEYEN", "ILETILEN"] = "BEKLEYEN"
+) -> list[SatisFaturaOut]:
+    """Kiralamada müşteriye satılan, faturalanacak (ya da iletilmiş) ürünler."""
+    return [
+        SatisFaturaOut(**{**s.__dict__, "note": s.not_})
+        for s in await satis_svc.liste(db, user, durum)
+    ]
+
+
+@router.post("/satislar/isaretle")
+async def satis_isaretle(
+    payload: SatisIsaretIn, request: Request, db: DbDep, clock: ClockDep, user: FaturaYazici
+) -> dict[str, int]:
+    try:
+        adet = await satis_svc.isaretle(
+            db, user, payload.hareket_idler, clock=clock, ip=client_ip(request)
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"isaretlenen": adet}
+
+
+@router.post("/satislar/{hareket_id}/geri-al", status_code=status.HTTP_204_NO_CONTENT)
+async def satis_isaret_geri_al(
+    hareket_id: int, payload: SatisGeriAlIn, request: Request, db: DbDep, user: FaturaYazici
+) -> None:
+    try:
+        await satis_svc.isareti_kaldir(db, user, hareket_id, payload.gerekce, ip=client_ip(request))
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
 
 
 @router.get("/depolar", response_model=list[DepoOut])

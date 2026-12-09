@@ -1025,6 +1025,13 @@ async def asama_geri_al(
     from app.models import RentalInventoryMovement
 
     hareket_idler = sorted(veri.get("hareketler") or [], reverse=True)
+    from app.services.teknik_servis.kiralik_satis import iletilmis_hareketler
+
+    if await iletilmis_hareketler(db, hareket_idler):
+        raise KiralamaHatasi(
+            "Bu işlemdeki satış faturaya iletilmiş; geri almak için önce Fatura Devri'nde "
+            "işareti kaldırın"
+        )
     for hid in hareket_idler:
         hareket = await db.get(RentalInventoryMovement, hid)
         if hareket is None:
@@ -1040,6 +1047,7 @@ async def asama_geri_al(
         t.sevk_adet -= int(s.get("sevk", 0))
         t.iade_adet -= int(s.get("iade", 0))
         t.kayip_adet -= int(s.get("kayip", 0))
+        t.satis_adet -= int(s.get("satis", 0))
         if s.get("shipped_at_bostu"):
             t.shipped_at = None
         t.updated_by = user.id
@@ -1257,7 +1265,7 @@ def _disarida_var():
     return exists().where(
         a.rental_id == Rental.id,
         a.durum == "AKTIF",
-        a.sevk_adet - a.iade_adet - a.kayip_adet > 0,
+        a.sevk_adet - a.iade_adet - a.kayip_adet - a.satis_adet > 0,
     )
 
 
@@ -1373,7 +1381,11 @@ async def satir_ekleri(db: AsyncSession, idler: list[int]) -> dict[int, dict[str
                 RentalAllocation.durum,
                 func.sum(RentalAllocation.qty),
                 func.sum(RentalAllocation.sevk_adet),
-                func.sum(RentalAllocation.iade_adet + RentalAllocation.kayip_adet),
+                func.sum(
+                    RentalAllocation.iade_adet
+                    + RentalAllocation.kayip_adet
+                    + RentalAllocation.satis_adet
+                ),
             )
             .where(RentalAllocation.rental_id.in_(idler), RentalAllocation.durum != "COZULDU")
             .group_by(RentalAllocation.rental_id, RentalAllocation.durum)
@@ -1447,6 +1459,7 @@ async def tutanak_baglami(
                 "sevk": sum(t.sevk_adet for t in ilgili),
                 "iade": sum(t.iade_adet for t in ilgili),
                 "kayip": sum(t.kayip_adet for t in ilgili),
+                "satis": sum(t.satis_adet for t in ilgili),
                 "satirlar": [
                     {
                         "seri": seriler.get(t.id),
@@ -1454,6 +1467,7 @@ async def tutanak_baglami(
                         "sevk": t.sevk_adet,
                         "iade": t.iade_adet,
                         "kayip": t.kayip_adet,
+                        "satis": t.satis_adet,
                         "musteride": tahsis_svc.disarida(t),
                     }
                     for t in ilgili
