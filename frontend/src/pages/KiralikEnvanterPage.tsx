@@ -725,17 +725,40 @@ function BakiyeSekmesi() {
   const duzeltebilir = yetkili("kiralama.envanter") && duzeltmeAcik;
   const [duzelt, setDuzelt] = useState<BakiyeSatiri | null>(null);
   const bakiyeler = useQuery({ queryKey: ["kiralik-bakiye", "KIRALIK"], queryFn: () => kiralamaApi.bakiyeler("KIRALIK") });
+  const [arama, setArama] = useState("");
   const gruplar = useMemo(() => {
+    // Kod ve adda arar; her kelime geçmeli, nokta/tire/boşluk yok sayılır
+    // ("bc08 klips" → HYTR.KLPS.BC08.001 HYTERA BC08 KLİPS, "tc508" → TC-508).
+    const sade = (s: string) => s.toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}]/gu, "");
+    const kelimeler = arama.split(/\s+/).map(sade).filter(Boolean);
     const g = new Map<string, NonNullable<typeof bakiyeler.data>>();
     for (const b of bakiyeler.data ?? []) {
+      if (kelimeler.length) {
+        const metin = sade(`${b.urun_kodu ?? ""} ${b.urun_adi ?? ""}`);
+        if (!kelimeler.every((k) => metin.includes(k))) continue;
+      }
       const ad = b.depo_adi ?? "Depo dışında (kirada / kayıp / atölyede)";
       g.set(ad, [...(g.get(ad) ?? []), b]);
     }
     return [...g.entries()];
-  }, [bakiyeler]);
-  if (!bakiyeler.isLoading && gruplar.length === 0) return <Empty description="Envanter boş" />;
+  }, [bakiyeler, arama]);
+  if (!bakiyeler.isLoading && !bakiyeler.data?.length) return <Empty description="Envanter boş" />;
   return (
     <Row gutter={[12, 12]}>
+      <Col span={24}>
+        <Input.Search
+          allowClear
+          placeholder="Ürün kodu ya da adıyla ara (ör. BC08, CH10L23, TC-508)"
+          value={arama}
+          onChange={(e) => setArama(e.target.value)}
+          style={{ maxWidth: 420 }}
+        />
+      </Col>
+      {gruplar.length === 0 && (
+        <Col span={24}>
+          <Empty description="Aramayla eşleşen ürün yok" />
+        </Col>
+      )}
       {gruplar.map(([depo, satirlar]) => (
         <Col key={depo} xs={24} lg={12}>
           <Card size="small" title={depo} extra={`${satirlar.reduce((s, r) => s + r.adet, 0)} adet`}>
