@@ -71,6 +71,10 @@ ATOLYE_DURUMLARI = (
     "PARCA_BEKLIYOR",
     "DIS_SERVISTE",
     "TEST_KONTROL",
+    # 2026-12-11: usta "Onarım bitti" der; operasyon gönderime hazırlar, muhasebe
+    # irsaliye/fatura keser (IRSALIYE_FATURA), sonra "Gönderime hazır" (TESLIME_HAZIR).
+    "ONARIM_BITTI",
+    "IRSALIYE_FATURA",
     "TESLIME_HAZIR",
     "ONARILMADAN_IADE",
     "KARGOYA_VERILDI",
@@ -330,6 +334,29 @@ class WorkshopAccessory(Base, PkMixin, TimestampMixin, ActorMixin):
     return_note: Mapped[str | None] = mapped_column(String(300))
 
 
+class AtolyeGerekliParca(Base, PkMixin, TimestampMixin, ActorMixin):
+    """Teşhiste ustanın girdiği onarım için gerekli parça (2026-12-11, teklif aşaması).
+
+    Stok hareketi DEĞİLDİR: teklife kalem olarak taşınır ("Teklif oluştur"),
+    kabul edilen teklifteki adede kadar parça talebi amir onayı istemez.
+    Kayıt başına bir parça bir kez (adet toplanır)."""
+
+    __tablename__ = "atolye_gerekli_parcalar"
+    __table_args__ = (
+        CheckConstraint("adet > 0", name="ck_atolye_gerekli_parca_adet"),
+        Index("uq_atolye_gerekli_parca", "workshop_record_id", "product_id", unique=True),
+    )
+
+    workshop_record_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("workshop_records.id", ondelete="CASCADE")
+    )
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("products.id", ondelete="RESTRICT")
+    )
+    adet: Mapped[int] = mapped_column(Integer, default=1)
+    notes: Mapped[str | None] = mapped_column(String(300))
+
+
 class AtolyeModeli(Base, PkMixin, TimestampMixin, ActorMixin):
     """Kabul ekranındaki model listesi (2026-11-24 sahip kararı).
 
@@ -350,6 +377,7 @@ class AtolyeModeli(Base, PkMixin, TimestampMixin, ActorMixin):
 
 __all__ = [
     "AKSESUAR_TURLERI",
+    "AtolyeGerekliParca",
     "AtolyeModeli",
     "ATOLYE_ACIK_OLMAYAN",
     "ATOLYE_DURUMLARI",

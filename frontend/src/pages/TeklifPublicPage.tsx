@@ -5,6 +5,7 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Input,
   Modal,
@@ -16,8 +17,8 @@ import {
   Typography,
 } from "antd";
 import dayjs from "dayjs";
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import { marka } from "../theme";
@@ -60,6 +61,9 @@ interface AcikTeklif {
   kalemler: Kalem[];
   durum: string;
   karar_verilebilir: boolean;
+  /** Birden çok cihazlı servis teklifi: cihaz bazında onay (kısmi kabul). */
+  cihazlar?: { so_id: number; ad: string }[];
+  reddedilen_isler?: number[];
 }
 
 const RED_NEDENLERI = [
@@ -93,9 +97,23 @@ export default function TeklifPublicPage() {
     enabled: !!jeton,
     retry: false,
   });
+  // E-postadaki yeşil/kırmızı düğme (`?karar=onay|red`) yalnız seçimi hazırlar;
+  // karar bu sayfada onaylanınca yazılır (posta tarayıcıları linki açabilir).
+  const [params] = useSearchParams();
+  const epostaKarari = params.get("karar");
+  const karariVerilebilir = !!teklif.data?.karar_verilebilir;
+  useEffect(() => {
+    if (epostaKarari === "red" && karariVerilebilir) setRedAcik(true);
+  }, [epostaKarari, karariVerilebilir]);
+
+  // Kısmi kabul: varsayılan tüm cihazlar onaylı; işareti kaldırılan reddedilir.
+  const [onaylananlar, setOnaylananlar] = useState<number[] | null>(null);
+  const cihazlar = teklif.data?.cihazlar ?? [];
+  const secili = onaylananlar ?? cihazlar.map((c) => c.so_id);
+  const reddedilenler = cihazlar.map((c) => c.so_id).filter((id) => !secili.includes(id));
 
   const kararVer = useMutation({
-    mutationFn: (v: { kabul: boolean; red_nedeni?: string }) =>
+    mutationFn: (v: { kabul: boolean; red_nedeni?: string; reddedilen_isler?: number[] }) =>
       api.post<AcikTeklif>(`/api/public/teklif/${jeton}/karar`, v),
     onSuccess: (yeni) => {
       qc.setQueryData(["public-teklif", jeton], yeni);
@@ -271,16 +289,38 @@ export default function TeklifPublicPage() {
                   <Typography.Text>
                     Teklifi buradan yanıtlayabilirsiniz. Yanıtınız tarih ve saatiyle kaydedilir.
                   </Typography.Text>
+                  {cihazlar.length > 1 && (
+                    <div>
+                      <Typography.Text strong>Onarımını onayladığınız cihazlar</Typography.Text>
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+                        Onarılmasını istemediğiniz cihazın işaretini kaldırın; o cihaz onarılmadan
+                        iade edilir.
+                      </Typography.Paragraph>
+                      <Checkbox.Group
+                        style={{ display: "flex", flexDirection: "column", gap: 4 }}
+                        value={secili}
+                        onChange={(v) => setOnaylananlar(v as number[])}
+                        options={cihazlar.map((c) => ({ value: c.so_id, label: c.ad }))}
+                      />
+                    </div>
+                  )}
+                  {epostaKarari === "onay" && (
+                    <Alert type="success" showIcon title="Onaylamak için aşağıdaki yeşil düğmeye basın." />
+                  )}
                   <Space wrap>
                     <Button
                       type="primary"
                       icon={<CheckOutlined />}
+                      style={{ background: "#2e7d32" }}
                       loading={kararVer.isPending}
-                      onClick={() => kararVer.mutate({ kabul: true })}
+                      disabled={cihazlar.length > 1 && secili.length === 0}
+                      onClick={() => kararVer.mutate({ kabul: true, reddedilen_isler: reddedilenler })}
                     >
-                      Teklifi kabul ediyorum
+                      {reddedilenler.length
+                        ? `Seçili ${secili.length} cihazı kabul ediyorum`
+                        : "Teklifi kabul ediyorum"}
                     </Button>
-                    <Button danger icon={<CloseOutlined />} onClick={() => setRedAcik(true)}>
+                    <Button type="primary" danger icon={<CloseOutlined />} onClick={() => setRedAcik(true)}>
                       Teklifi reddet
                     </Button>
                   </Space>
@@ -290,7 +330,11 @@ export default function TeklifPublicPage() {
               <Alert
                 type={t.durum === "KABUL" || t.durum === "SIPARISE_DONUSTU" ? "success" : "info"}
                 showIcon
-                title={DURUM_METNI[t.durum] ?? "Bu teklif şu anda yanıtlanamıyor."}
+                title={
+                  t.durum === "KABUL" && t.reddedilen_isler?.length
+                    ? `Teklif kısmen kabul edildi (${t.reddedilen_isler.length} cihaz onarılmadan iade edilecek).`
+                    : (DURUM_METNI[t.durum] ?? "Bu teklif şu anda yanıtlanamıyor.")
+                }
                 description="Sorularınız için bizimle iletişime geçebilirsiniz."
               />
             )}

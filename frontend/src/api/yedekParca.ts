@@ -348,6 +348,17 @@ export interface KartGirdisi {
   min_stok?: number | null;
 }
 
+export interface DepoAdedi {
+  id: number;
+  ad: string;
+  adet: number;
+}
+
+export interface IsParcaStogu {
+  atolye_depolari: DepoAdedi[];
+  ana_depolar: DepoAdedi[];
+}
+
 export interface SatirGirdisi {
   product_id: number;
   adet: number;
@@ -441,6 +452,9 @@ export const parcaApi = {
   acilis: (satirlar: AcilisSatiri[]) => api.post<{ yazilan: number }>(`${PARCA_ONEK}/acilis`, { satirlar }),
 
   isParcalari: (soId: number) => api.get<IsParcalari>(`${PARCA_ONEK}/isler/${soId}/parcalar`),
+  /** 2026-12-11: parçanın işin atölye (servis) depolarındaki ve ana depolardaki adedi. */
+  isParcaStogu: (soId: number, productId: number) =>
+    api.get<IsParcaStogu>(`${PARCA_ONEK}/isler/${soId}/parca-stok?product_id=${productId}`),
 
   talepler: (
     s: { durum?: string; service_order_id?: number; benim?: boolean },
@@ -484,8 +498,12 @@ export const parcaApi = {
     api.post<Talep>(`${PARCA_ONEK}/talepler/ikmal`, g),
   /** S5.4 parça fişi (aynı işlemin satırları tek fişte; fiyat yok). */
   fisYolu: (hareketId: number) => `${PARCA_ONEK}/fis.pdf?hareket_id=${hareketId}`,
-  talepTeslim: (id: number) =>
-    api.post<{ talep: Talep; hareketler: YazilanHareket[] }>(`${PARCA_ONEK}/talepler/teslim`, { talep_id: id }),
+  /** `anaDepoId`: servis deposunda eksik kalan adet bu ana depodan alınır (2026-12-11). */
+  talepTeslim: (id: number, anaDepoId?: number | null) =>
+    api.post<{ talep: Talep; hareketler: YazilanHareket[] }>(`${PARCA_ONEK}/talepler/teslim`, {
+      talep_id: id,
+      ana_depo_id: anaDepoId ?? null,
+    }),
 
   sayimlar: (durum: string | undefined, limit: number, offset: number) =>
     api.getSayfa<Sayim>(`${PARCA_ONEK}/sayimlar?${sayfali({ durum }, limit, offset)}`),

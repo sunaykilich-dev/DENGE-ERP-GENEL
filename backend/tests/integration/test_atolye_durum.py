@@ -148,16 +148,16 @@ async def test_tam_akis_bekleme_senkronu_ve_teslim(client, db, birimli_kullanici
     await duzelt(client, so_id, repair_category="PARCA_DEGISIMI")
     await gec(client, so_id, "TEST_KONTROL")
     await duzelt(client, so_id, test_result="GECTI")
+    await gec(client, so_id, "ONARIM_BITTI")
     await gec(client, so_id, "TESLIME_HAZIR")
     kayit = await _kayit(db, so_id)
     tamamlanma = kayit.completed_at
     assert tamamlanma == client.clock.now()
-    # Teslimde süre kaydı yoksa onay istenir (TS-076).
+    # 2026-12-11: atölyede süre durum geçmişinden ölçülür; teslimde sayaç
+    # kaydı aranmaz, "süre eksik" onayı sorulmaz (eski TS-076 kuralı kalktı).
     dd = await detay(client, so_id)
-    r = await gec(client, so_id, "TESLIM_EDILDI", 409, teslim=teslim_govdesi(dd))
-    assert "Süre kaydı eksik" in r.json()["detail"]
     client.clock.advance(hours=1)
-    r = await gec(client, so_id, "TESLIM_EDILDI", teslim=teslim_govdesi(dd), sure_eksik_onay=True)
+    r = await gec(client, so_id, "TESLIM_EDILDI", teslim=teslim_govdesi(dd))
     assert r.json()["uyarilar"] == []
     kayit = await _kayit(db, so_id)
     assert kayit.status == "TESLIM_EDILDI" and kayit.delivered_at == client.clock.now()
@@ -172,13 +172,13 @@ async def test_tam_akis_bekleme_senkronu_ve_teslim(client, db, birimli_kullanici
     assert (sonuc.sonuc, sonuc.cozum_kanali) == ("COZULDU", "ATOLYE")
     # Her geçerli geçiş 1 ATOLYE/DURUM olayı + 1 denetim satırı.
     durum_olaylari = await atolye_olaylari(db, so_id, "DURUM")
-    assert len(durum_olaylari) == 8
+    assert len(durum_olaylari) == 9  # ONARIM_BITTI adımı (2026-12-11 K5) dahil
     denetim = await db.scalar(
         select(func.count())
         .select_from(AuditLog)
         .where(AuditLog.entity == "workshop_records", AuditLog.action == "atolye.durum.degistir")
     )
-    assert denetim == 8
+    assert denetim == 9
     # Onaylayan ve teslim alan adı olaya YAZILMAZ.
     for o in await atolye_olaylari(db, so_id):
         metin = (o.ozet + str(o.veri)).casefold()
@@ -239,7 +239,7 @@ async def test_kaldi_testinden_sonra_teslime_hazir_409(client, db, birimli_kulla
     await duzelt(client, so_id, repair_category="LEHIM_KART_ONARIMI")
     await gec(client, so_id, "TEST_KONTROL")
     await duzelt(client, so_id, test_result="KALDI")
-    r = await gec(client, so_id, "TESLIME_HAZIR", 409)
+    r = await gec(client, so_id, "ONARIM_BITTI", 409)
     assert "Geçti" in r.json()["detail"]
     assert (await _kayit(db, so_id)).status == "TEST_KONTROL"
 

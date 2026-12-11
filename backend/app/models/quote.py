@@ -230,6 +230,10 @@ class QuoteVersion(Base, PkMixin, TimestampMixin, ActorMixin):
     reject_reason: Mapped[str | None] = mapped_column(String(300))
     # Kabul/red linkten mi geldi yoksa ekip mi işaretledi — ikisi aynı şey değil.
     decision_channel: Mapped[str | None] = mapped_column(String(10))  # LINK | ELLE
+    # Kısmi kabul (2026-12-11 K6): toplu atölye teklifinde müşterinin REDDETTİĞİ
+    # servis işleri. Boş/None = kararın tamamı tüm cihazlar için geçerli.
+    # Gelir, kota ve atölye onayı bu işleri dışarıda bırakır.
+    reddedilen_isler: Mapped[list[int] | None] = mapped_column(ARRAY(BigInteger))
 
     # Gönderilen versiyon bir daha değişmez.
     is_locked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))

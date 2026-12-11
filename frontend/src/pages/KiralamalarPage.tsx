@@ -888,7 +888,7 @@ function KiralamaCekmecesi({
     enabled: kart.isSuccess,
   });
   const [islem, setIslem] = useState<
-    null | "tahsis" | "sevk" | "iade" | "asama" | "geri" | "iptal" | "degisim" | "kontrol" | "red" | "sil"
+    null | "tahsis" | "sevk" | "iade" | "tamamla" | "asama" | "geri" | "iptal" | "degisim" | "kontrol" | "red" | "sil"
   >(null);
 
   const yaz = yetkili("kiralama.yaz");
@@ -951,43 +951,20 @@ function KiralamaCekmecesi({
       {asamaci && SEVK_SONRASI.includes(k.status) && musteride > 0 && (
         <Button onClick={() => setIslem("iade")}>İade al</Button>
       )}
+      {asamaci && SEVK_SONRASI.includes(k.status) && musteride > 0 && (
+        <Button type="primary" onClick={() => setIslem("tamamla")}>
+          Kaydı tamamla
+        </Button>
+      )}
       {asamaci &&
         DEGISIM_DURUMLARI.includes(k.status) &&
         aktifTahsisler.some((t) => t.kiralik_id && t.musteride > 0) && (
           <Button onClick={() => setIslem("degisim")}>Sahada değişim</Button>
         )}
+      {/* 2026-12-11: iade sonrası tek adım "Kaydı tamamla"; dönüş kontrolü isteğe bağlı,
+          kapanışın şartı değil. Daha önce onaya gönderilmiş kayıtlar Onayla/Reddet ile kapanır. */}
       {hab && k.status === "DEPOYA_ALINDI" && envanter && k.kontrol_bekleyen > 0 && (
-        <Button type="primary" onClick={() => setIslem("kontrol")}>
-          Dönüş kontrolü ({k.kontrol_bekleyen})
-        </Button>
-      )}
-      {hab && k.status === "DEPOYA_ALINDI" && asamaci && (
-        <Button
-          type={k.kontrol_bekleyen > 0 ? "default" : "primary"}
-          disabled={k.kontrol_bekleyen > 0}
-          title={k.kontrol_bekleyen > 0 ? "Önce dönen cihazların kontrolünü kaydedin" : undefined}
-          loading={basit.isPending}
-          onClick={() => basit.mutate(() => kiralamaApi.kontrolTamamla(k.id))}
-        >
-          Kontrol edildi
-        </Button>
-      )}
-      {hab && k.status === "KONTROL_EDILDI" && yaz && (
-        <Button
-          type="primary"
-          loading={basit.isPending}
-          onClick={() =>
-            modal.confirm({
-              title: "İş tamamlansın mı?",
-              content: "Kayıt önce birimin Saha ve Operasyon Takım Liderinin, sonra teknik servis yöneticisinin onayına gider.",
-              okText: "Onaya gönder",
-              cancelText: "Vazgeç",
-              onOk: () => basit.mutateAsync(() => kiralamaApi.onayaGonder(k.id)),
-            })
-          }
-        >
-          İşi tamamla
-        </Button>
+        <Button onClick={() => setIslem("kontrol")}>Dönüş kontrolü ({k.kontrol_bekleyen})</Button>
       )}
       {hab && k.status === "ONAY_BEKLIYOR" && k.onaylayabilir && (
         <Button type="primary" loading={basit.isPending} onClick={() => basit.mutate(() => kiralamaApi.kapanisOnay(k.id))}>
@@ -999,21 +976,21 @@ function KiralamaCekmecesi({
           Reddet
         </Button>
       )}
-      {yaz && !hab && k.status === "DEPOYA_ALINDI" && (
+      {yaz && (k.status === "DEPOYA_ALINDI" || (hab && k.status === "KONTROL_EDILDI")) && (
         <Button
           type="primary"
           loading={basit.isPending}
           onClick={() =>
             modal.confirm({
-              title: "Kiralama kapatılsın mı?",
-              content: "Kapanan kiralama geri açılamaz.",
-              okText: "Kapat",
+              title: "Kayıt tamamlansın mı?",
+              content: "Kiralama kapanır ve geri açılamaz. Dönen cihazlar depoda kalır.",
+              okText: "Kaydı tamamla",
               cancelText: "Vazgeç",
               onOk: () => basit.mutateAsync(() => kiralamaApi.kapat(k.id)),
             })
           }
         >
-          Kapat
+          Kaydı tamamla
         </Button>
       )}
       {asamaci && k.geri_alinabilir_olay_id && <Button onClick={() => setIslem("geri")}>Son aşamayı geri al</Button>}
@@ -1198,7 +1175,9 @@ function KiralamaCekmecesi({
 
       {k && islem === "tahsis" && <TahsisPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />}
       {k && islem === "sevk" && <SevkPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />}
-      {k && islem === "iade" && <IadePenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />}
+      {k && (islem === "iade" || islem === "tamamla") && (
+        <IadePenceresi k={k} tamamla={islem === "tamamla"} onKapat={() => setIslem(null)} onBitti={onDegisti} />
+      )}
       {k && islem === "asama" && <AsamaPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />}
       {k && islem === "degisim" && (
         <KiralamaDegisimPenceresi k={k} onKapat={() => setIslem(null)} onBitti={onDegisti} />
@@ -1560,13 +1539,27 @@ function SevkPenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () 
   );
 }
 
-function IadePenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () => void; onBitti: () => void }) {
+/** İade al; `tamamla` (2026-12-11): müşteride kalan her satır "İade alındı" ile dolu gelir,
+ * tek kayıtla kiralama "İade alındı" aşamasına geçer (kayıp olan satır değiştirilebilir). */
+function IadePenceresi({
+  k,
+  tamamla = false,
+  onKapat,
+  onBitti,
+}: {
+  k: KiralamaKarti;
+  tamamla?: boolean;
+  onKapat: () => void;
+  onBitti: () => void;
+}) {
   const islem = useIslem(onBitti, onKapat);
   const depolar = useQuery({ queryKey: ["kiralama-depolar", "KIRALIK"], queryFn: () => kiralamaApi.depolar("KIRALIK") });
   const disarida = k.tahsisler.filter((t) => t.durum === "AKTIF" && t.musteride > 0);
+  const varsayilanDepo = (depolar.data ?? []).find((d) => d.birim === k.birim)?.id ?? depolar.data?.[0]?.id;
   const [satirlar, setSatirlar] = useState<Record<number, { sonuc?: string; adet?: number; depo_id?: number; not?: string }>>(
-    {},
+    () => (tamamla ? Object.fromEntries(disarida.map((t) => [t.id, { sonuc: "IADE_ALINDI" }])) : {}),
   );
+  const depoOf = (id: number) => satirlar[id]?.depo_id ?? (satirlar[id]?.sonuc === "IADE_ALINDI" ? varsayilanDepo : undefined);
   const [an, setAn] = useState<Dayjs | null>(dayjs());
   const guncelle = (id: number, p: object) => setSatirlar((s) => ({ ...s, [id]: { ...s[id], ...p } }));
 
@@ -1577,16 +1570,28 @@ function IadePenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () 
         tahsis_id: Number(id),
         sonuc: s.sonuc!,
         adet: s.adet ?? null,
-        depo_id: s.sonuc === "IADE_ALINDI" ? (s.depo_id ?? null) : null,
+        depo_id: s.sonuc === "IADE_ALINDI" ? (depoOf(Number(id)) ?? null) : null,
         not: s.not?.trim() || null,
       }));
     if (!liste.length) return;
-    islem.mutate(() => kiralamaApi.iade(k.id, { at: an?.toISOString() ?? null, satirlar: liste }));
+    islem.mutate(async () => {
+      const sonuc = await kiralamaApi.iade(k.id, { at: an?.toISOString() ?? null, satirlar: liste });
+      // "Kaydı tamamla": her şey döndüyse kayıt aynı adımda kapanır (2026-12-11).
+      return tamamla && sonuc.status === "DEPOYA_ALINDI" ? kiralamaApi.kapat(k.id) : sonuc;
+    });
   };
 
   return (
-    <Modal open width={900} title="İade al" onCancel={onKapat} onOk={gonder} okText="Kaydet" cancelText="Vazgeç" confirmLoading={islem.isPending} destroyOnHidden>
+    <Modal open width={900} title={tamamla ? "Kaydı tamamla" : "İade al"} onCancel={onKapat} onOk={gonder} okText={tamamla ? "Kaydı tamamla" : "Kaydet"} cancelText="Vazgeç" confirmLoading={islem.isPending} destroyOnHidden>
       <Space orientation="vertical" style={{ width: "100%" }}>
+        {tamamla && (
+          <Alert
+            type="info"
+            showIcon
+            message={`Müşteride kalan ${disarida.reduce((a, t) => a + t.musteride, 0)} adet aşağıda "İade alındı" olarak dolduruldu.`}
+            description="Gelmeyen bir parça varsa sonucunu Kayıp yapın. Kaydedince iade alınır ve kiralama kapanır; dönen cihazlar depoda Kontrolde kalır."
+          />
+        )}
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           Depoya iade edilen cihaz "Kontrolde" olur. Kurulum yapılmış kiralamada son iadeden önce "Toplandı" aşaması
           girilmelidir. Bütün cihazlar dönünce kiralama "Depoya alındı" olur.
@@ -1641,7 +1646,7 @@ function IadePenceresi({ k, onKapat, onBitti }: { k: KiralamaKarti; onKapat: () 
                 <Select
                   style={{ width: "100%" }}
                   disabled={satirlar[t.id]?.sonuc !== "IADE_ALINDI"}
-                  value={satirlar[t.id]?.depo_id}
+                  value={depoOf(t.id)}
                   onChange={(v) => guncelle(t.id, { depo_id: v })}
                   options={(depolar.data ?? []).map((d) => ({ value: d.id, label: d.name }))}
                 />

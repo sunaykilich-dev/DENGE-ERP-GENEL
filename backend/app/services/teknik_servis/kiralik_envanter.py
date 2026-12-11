@@ -1828,6 +1828,182 @@ async def ikinci_el_depo_ac(
     return depo
 
 
+@dataclass
+class BirlestirmeSonucu:
+    kaynak: Warehouse
+    hedef: Warehouse
+    seri_adet: int = 0
+    toplu_adet: int = 0
+    tasinan_tahsis: int = 0
+    hareketler: list[RentalInventoryMovement] = field(default_factory=list)
+
+
+async def depo_birlestir(
+    db: AsyncSession,
+    user: User,
+    clock: Clock,
+    *,
+    kaynak_depo_id: int,
+    hedef_depo_id: int,
+    gerekce: str,
+    ip: str | None = None,
+) -> BirlestirmeSonucu:
+    """İki kiralama deposunu birleştirir (2026-12-11, yalnız `kiralama.sil`).
+
+    Defter ekleme-yalnız: geçmiş hareketler eski depoyla kalır. Kaynakta duran
+    her seri cihaz ve her toplu bakiye (Hazır / Kontrolde / Hazır değil) hedefe
+    bir TRANSFER hareketiyle taşınır; sevk edilmemiş aktif tahsislerin çıkış
+    deposu hedefe çevrilir; kaynak depo pasife alınır (adı korunur, listelerden
+    düşer). Kiradaki cihaz kaynakta kalmaz: iadede hedef depo seçilir.
+
+    İki depo da aktif kiralama deposu, aynı sınıf (kiralık / ikinci el) ve aynı
+    birim olmalı (400); kaynakta açık sayım varsa 409.
+    """
+    gerekce = (gerekce or "").strip()
+    if not gerekce:
+        raise girdi("Birleştirme gerekçesi zorunlu")
+    if kaynak_depo_id == hedef_depo_id:
+        raise girdi("Kaynak ve hedef depo aynı")
+    kaynak = await db.get(Warehouse, kaynak_depo_id, with_for_update=True)
+    hedef = await db.get(Warehouse, hedef_depo_id)
+    for ad, d in (("Kaynak depo", kaynak), ("Hedef depo", hedef)):
+        if d is None or not d.is_active or not d.kiralama_deposu:
+            raise girdi(f"{ad} aktif bir kiralama deposu değil")
+        if d.birim is not None and birim_disinda_mi(user, d.birim, birimsiz_gorunur=True):
+            raise bulunamadi(f"{ad} bulunamadı")
+    if kaynak.birim != hedef.birim:
+        raise girdi("Yalnız aynı birimin kiralama depoları birleştirilir")
+    if kaynak.ikinci_el != hedef.ikinci_el:
+        raise girdi("İkinci el deposu kiralık envanter deposuyla birleştirilemez")
+    from app.models import RentalCount
+
+    acik_sayim = await db.scalar(
+        select(RentalCount.id).where(
+            RentalCount.warehouse_id == kaynak.id,
+            RentalCount.durum == "ACIK",
+            RentalCount.is_deleted.is_(False),
+        )
+    )
+    if acik_sayim is not None:
+        raise KiralamaHatasi(f"{kaynak.name} deposunda açık sayım var; önce sayımı bitirin")
+
+    sonuc = BirlestirmeSonucu(kaynak=kaynak, hedef=hedef)
+    not_ = f"Depo birleştirme: {kaynak.code} → {hedef.code}. {gerekce}"[:300]
+    # Seri cihazlar: depodaki (Hazır/Kontrolde/Hazır değil) her cihaz bir TRANSFER.
+    cihaz_idler = list(
+        (
+            await db.scalars(
+                select(RentalAsset.id).where(
+                    RentalAsset.warehouse_id == kaynak.id,
+                    RentalAsset.durum.in_(DEPO_DURUMLARI),
+                    RentalAsset.is_deleted.is_(False),
+                )
+            )
+        ).all()
+    )
+    toplu = (
+        await db.execute(
+            select(
+                RentalInventoryMovement.product_id,
+                RentalInventoryMovement.to_durum,
+            )
+            .where(
+                RentalInventoryMovement.asset_id.is_(None),
+                RentalInventoryMovement.to_warehouse_id == kaynak.id,
+                RentalInventoryMovement.to_durum.in_(DEPO_DURUMLARI),
+            )
+            .distinct()
+        )
+    ).all()
+    urunler = {p for p, _ in toplu}
+    if cihaz_idler:
+        urunler |= set(
+            (
+                await db.scalars(
+                    select(RentalAsset.product_id).where(RentalAsset.id.in_(cihaz_idler))
+                )
+            ).all()
+        )
+    await katalog_kilitle(db, urunler)
+    cihazlar = await cihazlari_kilitle(db, cihaz_idler)
+    for cid in sorted(cihazlar):
+        c = cihazlar[cid]
+        sonuc.hareketler.append(
+            await hareket_yaz(
+                db,
+                tur="TRANSFER",
+                product_id=c.product_id,
+                qty=1,
+                clock=clock,
+                user=user,
+                asset=c,
+                from_warehouse_id=kaynak.id,
+                to_warehouse_id=hedef.id,
+                from_durum=c.durum,
+                to_durum=c.durum,
+                note=not_,
+            )
+        )
+        sonuc.seri_adet += 1
+    for product_id, durum in sorted(toplu):
+        adet = await bakiye(db, product_id, kaynak.id, durum)
+        if adet <= 0:
+            continue
+        sonuc.hareketler.append(
+            await hareket_yaz(
+                db,
+                tur="TRANSFER",
+                product_id=product_id,
+                qty=adet,
+                clock=clock,
+                user=user,
+                from_warehouse_id=kaynak.id,
+                to_warehouse_id=hedef.id,
+                from_durum=durum,
+                to_durum=durum,
+                note=not_,
+            )
+        )
+        sonuc.toplu_adet += adet
+    # Sevk bekleyen tahsisler hedef depodan çıkacak (tahsis tablosu defter değildir).
+    bekleyen = (
+        await db.scalars(
+            select(RentalAllocation)
+            .where(
+                RentalAllocation.from_warehouse_id == kaynak.id,
+                RentalAllocation.durum == "AKTIF",
+                RentalAllocation.sevk_adet < RentalAllocation.qty,
+            )
+            .with_for_update()
+        )
+    ).all()
+    for t in bekleyen:
+        t.from_warehouse_id = hedef.id
+        t.updated_by = user.id
+        sonuc.tasinan_tahsis += 1
+    kaynak.is_active = False
+    await db.flush()
+    await audit.log(
+        db,
+        "warehouses",
+        "kiralama_depo_birlestir",
+        entity_id=kaynak.id,
+        old_value={"code": kaynak.code, "is_active": True},
+        new_value={
+            "hedef_depo_id": hedef.id,
+            "hedef_kod": hedef.code,
+            "seri_adet": sonuc.seri_adet,
+            "toplu_adet": sonuc.toplu_adet,
+            "tasinan_tahsis": sonuc.tasinan_tahsis,
+            "hareketler": [h.id for h in sonuc.hareketler],
+            "gerekce": gerekce,
+        },
+        user_id=user.id,
+        ip=ip,
+    )
+    return sonuc
+
+
 async def son_girisler(
     db: AsyncSession, user: User, *, ikinci_el: bool | None = None, sinir: int = 50
 ) -> list[dict[str, Any]]:

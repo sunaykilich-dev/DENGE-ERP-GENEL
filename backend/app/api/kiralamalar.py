@@ -459,6 +459,12 @@ class IkinciElDepoIn(BaseModel):
     birim: str | None = Field(default=None, max_length=20)
 
 
+class DepoBirlestirIn(BaseModel):
+    kaynak_depo_id: int
+    hedef_depo_id: int
+    gerekce: str = Field(min_length=1, max_length=300)
+
+
 class SilIn(BaseModel):
     gerekce: str = Field(max_length=250)
 
@@ -1206,6 +1212,38 @@ async def ikinci_el_depo_ac(
         raise _hata(exc) from exc
     await db.commit()
     return DepoOut(id=d.id, code=d.code, name=d.name, birim=d.birim, ikinci_el=True)
+
+
+@router.post("/depolar/birlestir")
+async def depo_birlestir(
+    payload: DepoBirlestirIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Silici,
+) -> dict[str, Any]:
+    """Kaynak depoyu hedefe birleştirir (yalnız `kiralama.sil`): stok TRANSFER'le taşınır,
+    kaynak pasife alınır."""
+    try:
+        s = await envanter_svc.depo_birlestir(
+            db,
+            user,
+            clock,
+            kaynak_depo_id=payload.kaynak_depo_id,
+            hedef_depo_id=payload.hedef_depo_id,
+            gerekce=payload.gerekce,
+            ip=client_ip(request),
+        )
+    except KiralamaHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {
+        "kaynak": s.kaynak.code,
+        "hedef": s.hedef.code,
+        "seri_adet": s.seri_adet,
+        "toplu_adet": s.toplu_adet,
+        "tasinan_tahsis": s.tasinan_tahsis,
+    }
 
 
 @router.get("/musteri-irtibatlari")

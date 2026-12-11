@@ -66,7 +66,12 @@ from app.models.rbac import (
 )
 from app.models.satis_takip import SatisIsBagi
 from app.models.service import RmaCase
-from app.models.servis_atolye import AtolyeModeli, WorkshopAccessory, WorkshopRecord
+from app.models.servis_atolye import (
+    AtolyeGerekliParca,
+    AtolyeModeli,
+    WorkshopAccessory,
+    WorkshopRecord,
+)
 from app.models.servis_bakim import (
     MaintenanceContract,
     MaintenanceContractItem,
@@ -286,6 +291,7 @@ __all__ = [
     "TrainingObservationRating",
     "TrainingPlan",
     "TrainingSession",
+    "AtolyeGerekliParca",
     "AtolyeModeli",
     "WorkshopAccessory",
     "WorkshopRecord",

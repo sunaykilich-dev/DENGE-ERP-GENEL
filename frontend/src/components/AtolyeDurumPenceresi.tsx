@@ -112,7 +112,12 @@ export default function AtolyeDurumPenceresi({
     onSuccess: (d) => {
       message.success(`Durum: ${hedef?.ad}`);
       if (d.uyarilar?.length) {
-        modal.warning({ title: "Uyarı", content: d.uyarilar.join("\n") });
+        // Onarım bitti sonrası otomatik yönlendirme (2026-12-11 K9) bilgidir, uyarı değil.
+        const bilgi = d.uyarilar.every((u) => u.startsWith("Otomatik olarak"));
+        (bilgi ? modal.info : modal.warning)({
+          title: bilgi ? "Sonraki adım" : "Uyarı",
+          content: d.uyarilar.join("\n"),
+        });
       }
       bitti(d);
     },

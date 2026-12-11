@@ -10,7 +10,7 @@
  *
  * Durum yalnız durum penceresinden değişir; seçenekler ve engel metinleri
  * sunucudan gelir. Tamir bedeli yalnız `maliyet.gor` sahibine gösterilir
- * (anahtar yoksa alan hiç çizilmez). Parça ve süre bölümü salt okunurdur.
+ * (anahtar yoksa alan hiç çizilmez). Durum süreleri Geçmiş sekmesindedir.
  */
 import {
   ClockCircleOutlined,
@@ -71,8 +71,10 @@ import {
   type AtolyeSatiri,
   type AtolyeSuzgeci,
   type FormVerileri,
+  type GerekliParca,
   type SonrakiDurum,
 } from "../api/atolye";
+import { parcaApi } from "../api/yedekParca";
 import { api } from "../api/client";
 import { BIRIM_ETIKETLERI, BIRIM_KODLARI, personelApi } from "../api/personel";
 import { TIP_ETIKETLERI } from "../api/servisEkipman";
@@ -81,6 +83,7 @@ import AtolyeDurumPenceresi from "../components/AtolyeDurumPenceresi";
 import AtolyeKabulPenceresi from "../components/AtolyeKabulPenceresi";
 import AtolyeKpiRaporu from "../components/AtolyeKpiRaporu";
 import EkYukleyici from "../components/EkYukleyici";
+import { ParcaSecici } from "../components/ParcaHareketPenceresi";
 import ServisParcalari from "../components/ServisParcalari";
 import { TAYIN, durumGrubuBul } from "../fiori/etiketler";
 import {
@@ -109,7 +112,6 @@ const BOS_EKIP: { id: number; lead: boolean }[] = [];
 
 const tarih = (d?: string | null) => (d ? dayjs(d).format("DD.MM.YYYY") : "—");
 const zaman = (d?: string | null) => (d ? dayjs(d).format("DD.MM.YYYY HH:mm") : "—");
-const dk = (n: number) => `${Math.floor(n / 60)} sa ${n % 60} dk`;
 
 function suzgecOku(p: URLSearchParams): AtolyeSuzgeci {
   const sayi = (k: string) => (p.get(k) ? Number(p.get(k)) : undefined);
@@ -357,6 +359,124 @@ function bilgiDegerleri(d: AtolyeDetay): BilgiFormu {
     physical_condition: d.physical_condition,
     notes: d.notes,
   };
+}
+
+/**
+ * Teşhiste "onarım için gerekli parçalar" (2026-12-11 teklif aşaması): stok hareketi
+ * değildir; operasyon uzmanının toplu teklifinde seri no ile kalem olur. Kabul
+ * edilen teklifteki adede kadar parça talebi amir onayı istemez.
+ */
+function GerekliParcalar({
+  d,
+  yazabilir,
+  guncellendi,
+}: {
+  d: AtolyeDetay;
+  yazabilir: boolean;
+  guncellendi: (d: AtolyeDetay) => void;
+}) {
+  const { message } = App.useApp();
+  const [urun, setUrun] = useState<number | undefined>();
+  const [adet, setAdet] = useState(1);
+  const duzenlenebilir = yazabilir && !["TESLIM_EDILDI", "KARGOYA_VERILDI", "IPTAL"].includes(d.status);
+  const stok = useQuery({
+    queryKey: ["parca", "is-stok", d.so_id, urun],
+    queryFn: () => parcaApi.isParcaStogu(d.so_id, urun!),
+    enabled: !!urun,
+  });
+  const kaydet = useMutation({
+    mutationFn: (satirlar: GerekliParca[]) =>
+      atolyeApi.gerekliParcalar(
+        d.so_id,
+        satirlar.map((s) => ({ product_id: s.product_id, adet: s.adet, notes: s.notes })),
+      ),
+    onSuccess: (yeni) => {
+      guncellendi(yeni);
+      setUrun(undefined);
+      setAdet(1);
+      void message.success("Gerekli parçalar kaydedildi");
+    },
+    onError: (e) => void message.error(e instanceof Error ? e.message : "Kaydedilemedi"),
+  });
+  const atolyede = (stok.data?.atolye_depolari ?? []).reduce((t, x) => t + Math.max(x.adet, 0), 0);
+  const anada = (stok.data?.ana_depolar ?? []).reduce((t, x) => t + Math.max(x.adet, 0), 0);
+  return (
+    <div>
+      <Typography.Title level={5} style={{ marginTop: 8 }}>
+        Onarım için gerekli parçalar
+      </Typography.Title>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+        Teklife kalem olarak gider; stoktan düşmez. Parçayı kullanırken Parça sekmesinden alın.
+      </Typography.Paragraph>
+      <Table<GerekliParca>
+        size="small"
+        rowKey="product_id"
+        pagination={false}
+        dataSource={d.gerekli_parcalar}
+        locale={{ emptyText: "Gerekli parça girilmedi" }}
+        columns={[
+          { title: "Kod", dataIndex: "kod", width: 130 },
+          { title: "Parça", dataIndex: "ad" },
+          { title: "Adet", dataIndex: "adet", width: 70, align: "right" },
+          ...(duzenlenebilir
+            ? [
+                {
+                  title: "",
+                  key: "sil",
+                  width: 60,
+                  render: (_: unknown, s: GerekliParca) => (
+                    <Button
+                      size="small"
+                      type="link"
+                      danger
+                      loading={kaydet.isPending}
+                      onClick={() => kaydet.mutate(d.gerekli_parcalar.filter((x) => x.product_id !== s.product_id))}
+                    >
+                      Sil
+                    </Button>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
+      {duzenlenebilir && (
+        <Space wrap style={{ marginTop: 8 }} align="start">
+          <div style={{ width: 320 }}>
+            <ParcaSecici value={urun} onChange={setUrun} />
+          </div>
+          <InputNumber min={1} max={10000} precision={0} value={adet} onChange={(v) => setAdet(v ?? 1)} />
+          <Button
+            type="primary"
+            disabled={!urun}
+            loading={kaydet.isPending}
+            onClick={() =>
+              urun &&
+              kaydet.mutate([
+                ...d.gerekli_parcalar,
+                { product_id: urun, adet, kod: "", ad: "", notes: null },
+              ])
+            }
+          >
+            Ekle
+          </Button>
+          {urun && stok.data && (
+            <Tag color={atolyede >= adet ? "green" : anada >= adet ? "gold" : "red"}>
+              Atölye deposu {atolyede} · Ana depo {anada}
+            </Tag>
+          )}
+        </Space>
+      )}
+    </div>
+  );
+}
+
+/** Gönderim adımlarında düğme adı işi anlatsın (durum adı yerine). */
+function gecisAdi(onceki: string, hedef: string, ad: string): string {
+  if (onceki === "ONARIM_BITTI" && hedef === "IRSALIYE_FATURA") return "Gönderime hazırla (irsaliye/fatura)";
+  if (onceki === "ONARIM_BITTI" && hedef === "TESLIME_HAZIR") return "Faturasız gönderime hazır";
+  if (onceki === "IRSALIYE_FATURA" && hedef === "TESLIME_HAZIR") return "İrsaliye ve fatura hazır";
+  return ad;
 }
 
 function KayitBilgileri({
@@ -808,6 +928,9 @@ function AtolyeDetayi({
   const [atamaAcik, setAtamaAcik] = useState(false);
   const [ekipmanAcik, setEkipmanAcik] = useState(false);
   const yazabilir = yetkili("atolye.yaz");
+  // 2026-12-11: operasyon gönderime hazırlar (`atolye.kabul`), muhasebe irsaliye/fatura
+  // (`atolye.fatura`); onlara yalnız kendi geçişleri gösterilir (kalabalık olmasın).
+  const durumGorur = yazabilir || yetkili("atolye.kabul") || yetkili("atolye.fatura");
   const atayabilir = yetkili("atolye.yaz", "servis.planla");
   const bedelGorur = !!kullanici?.sees_cost;
 
@@ -895,9 +1018,9 @@ function AtolyeDetayi({
               title={`Servis işi beklemede: ${d.bekleme.neden_adi} (${zaman(d.bekleme.started_at)})`}
             />
           )}
-          {yazabilir && d.sonraki_durumlar.length > 0 && (
+          {durumGorur && d.sonraki_durumlar.some((s) => yazabilir || s.yetkili) && (
             <Space wrap>
-              {d.sonraki_durumlar.map((s) => (
+              {d.sonraki_durumlar.filter((s) => yazabilir || s.yetkili).map((s) => (
                 <Tooltip
                   key={s.hedef}
                   title={!s.yetkili ? "Bu geçiş için yetkiniz yok (servis.kapat)" : s.engel || undefined}
@@ -910,7 +1033,7 @@ function AtolyeDetayi({
                     disabled={!s.yetkili || !!s.engel}
                     onClick={() => setHedef(s)}
                   >
-                    {s.geri_alma ? `Geri al: ${s.ad}` : s.ad}
+                    {s.geri_alma ? `Geri al: ${s.ad}` : gecisAdi(d.status, s.hedef, s.ad)}
                   </Button>
                 </Tooltip>
               ))}
@@ -1016,13 +1139,16 @@ function AtolyeDetayi({
                 key: "bilgi",
                 label: "Teşhis / onarım",
                 children: (
-                  <KayitBilgileri
-                    d={d}
-                    sozluk={sozluk}
-                    yazabilir={yazabilir}
-                    bedelGorur={bedelGorur}
-                    guncellendi={guncellendi}
-                  />
+                  <Space orientation="vertical" style={{ width: "100%" }}>
+                    <KayitBilgileri
+                      d={d}
+                      sozluk={sozluk}
+                      yazabilir={yazabilir}
+                      bedelGorur={bedelGorur}
+                      guncellendi={guncellendi}
+                    />
+                    <GerekliParcalar d={d} yazabilir={yazabilir} guncellendi={guncellendi} />
+                  </Space>
                 ),
               },
               {
@@ -1032,41 +1158,18 @@ function AtolyeDetayi({
               },
               {
                 key: "parca",
-                label: "Parça ve süre",
-                children: (
-                  <Space orientation="vertical" style={{ width: "100%" }}>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      Salt okunur: parça hareketleri yedek parça ekranından, süre kayıtları sayaçtan
-                      girilir.
-                    </Typography.Text>
-                    {/* TS-099: servis işi ve PB formuyla aynı parça bileşeni (TS-133), salt okunur. */}
-                    <ServisParcalari soId={d.so_id} saltOkunur baslik="Kullanılan parçalar" />
-                    <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }}>
-                      <Descriptions.Item label="Kişi-saat">{dk(d.sure.kisi_saat_dk)}</Descriptions.Item>
-                      <Descriptions.Item label="Süre durumu">
-                        {d.sure.sure_durumu}
-                        {d.sure.sure_eksik && (
-                          <Tag color="gold" style={{ marginLeft: 4 }}>
-                            eksik
-                          </Tag>
-                        )}
-                      </Descriptions.Item>
-                      <Descriptions.Item label="Mola">{dk(d.sure.mola_dk)}</Descriptions.Item>
-                      <Descriptions.Item label="Açık sayaç">{d.sure.acik_bolum_sayisi}</Descriptions.Item>
-                      {Object.entries(d.sure.faaliyet_kirilimi).map(([k, v]) => (
-                        <Descriptions.Item key={k} label={k}>
-                          {dk(v)}
-                        </Descriptions.Item>
-                      ))}
-                    </Descriptions>
-                  </Space>
-                ),
+                label: "Parça",
+                // 2026-12-11: "Parça kullan" ile atölye deposundan al ya da depodan iste.
+                // Süreler Geçmiş sekmesinde (durum değişikliklerinden kendiliğinden).
+                children: <ServisParcalari soId={d.so_id} atolye baslik="Kullanılan parçalar" />,
               },
               {
                 key: "gecmis",
                 label: "Geçmiş",
                 children: (
                   <Space orientation="vertical" style={{ width: "100%" }}>
+                    <DurumSureleri s={d.durum_sureleri} />
+                    <Typography.Title level={5}>Olaylar</Typography.Title>
                     <Timeline
                       items={d.olaylar
                         .slice()
@@ -1167,6 +1270,7 @@ function AtolyeDetayi({
 export default function AtolyePage() {
   const { yetkili, kullanici } = useAuth();
   const qc = useQueryClient();
+  const { message, modal } = App.useApp();
   const git = useNavigate();
   const { id } = useParams();
   const [arama, setArama] = useSearchParams();
@@ -1414,6 +1518,35 @@ export default function AtolyePage() {
     else if (k === "yenile") void liste.refetch();
   };
   const acikSecili = seciliSatirlar.filter((r) => r.acik);
+  // 2026-12-11 teklif aşaması: aynı müşterinin teşhisi biten cihazları toplu teklife.
+  const teklifYazar = yetkili("teklif.yaz");
+  const teklifeUygun =
+    seciliSatirlar.length > 0 &&
+    seciliSatirlar.every((r) => ["TESHISTE", "ONAY_BEKLIYOR"].includes(r.status)) &&
+    new Set(seciliSatirlar.map((r) => r.musteri?.id)).size === 1;
+  const teklifOlustur = useMutation({
+    mutationFn: () => atolyeApi.teklifOlustur(seciliSatirlar.map((r) => r.so_id)),
+    onSuccess: (s) => {
+      setSecili([]);
+      void qc.invalidateQueries({ queryKey: ["atolye"] });
+      const git_ = () => git(`/teklifler?ac=${s.quote_id}`);
+      if (s.uyarilar.length)
+        modal.warning({
+          title: `${s.quote_no} taslak teklif açıldı`,
+          content: (
+            <ul style={{ paddingLeft: 18, margin: 0 }}>
+              {s.uyarilar.map((u) => (
+                <li key={u}>{u}</li>
+              ))}
+            </ul>
+          ),
+          okText: "Teklife git (fiyat gir)",
+          onOk: git_,
+        });
+      else git_();
+    },
+    onError: (e) => void message.error(e instanceof Error ? e.message : "Teklif oluşturulamadı"),
+  });
 
   const eylemler: FioriEylem[] = [
     { anahtar: "liste", ad: "Liste", menu: listeMenusu, onMenu: listeMenusuTikla },
@@ -1440,6 +1573,18 @@ export default function AtolyePage() {
             : TAYIN.tayinEt,
       devreDisi: !secili.length || acikSecili.length !== secili.length,
       onClick: () => setTopluAtaAcik(true),
+    },
+    {
+      anahtar: "teklif",
+      ad: "Teklif oluştur",
+      kisalt: true,
+      gizli: !teklifYazar,
+      devreDisi: !teklifeUygun,
+      yukleniyor: teklifOlustur.isPending,
+      ipucu: teklifeUygun
+        ? `${seciliSatirlar.length} cihaz için taslak teklif (parçalar seri no ile gelir, fiyatı siz girersiniz)`
+        : "Aynı müşterinin teşhiste ya da onay bekleyen cihazlarını seçin",
+      onClick: () => teklifOlustur.mutate(),
     },
     {
       anahtar: "duzenle",
@@ -1690,6 +1835,64 @@ export default function AtolyePage() {
           setSecili([]);
           tazele();
         }}
+      />
+    </Space>
+  );
+}
+
+/** "2 g 3 sa", "3 sa 10 dk", "5 dk" — atölye süreleri günlere yayılır. */
+function sureYaz(n: number): string {
+  const g = Math.floor(n / 1440);
+  const sa = Math.floor((n % 1440) / 60);
+  const d = n % 60;
+  if (g) return `${g} g ${sa} sa`;
+  if (sa) return `${sa} sa ${d} dk`;
+  return `${d} dk`;
+}
+
+/**
+ * Durum süreleri (2026-12-11): teknisyen sayaç tutmaz; her durum değişikliği
+ * kullanıcı ve sunucu saatiyle kaydedilir, her durumda geçen süre buradan
+ * görünür. Müşteri kaynaklı bekleyişler (onay, teslim alınmayı bekleme,
+ * kargoda) net atölye süresine katılmaz.
+ */
+function DurumSureleri({ s }: { s: AtolyeDetay["durum_sureleri"] }) {
+  return (
+    <Space orientation="vertical" style={{ width: "100%" }}>
+      <Descriptions size="small" bordered column={{ xs: 1, sm: 3 }}>
+        <Descriptions.Item label={s.bitti ? "Toplam süre" : "Kabulden bu yana"}>
+          {sureYaz(s.toplam_dk)}
+        </Descriptions.Item>
+        <Descriptions.Item label="Müşteri kaynaklı bekleme">{sureYaz(s.musteri_bekleme_dk)}</Descriptions.Item>
+        <Descriptions.Item label="Net atölye süresi">
+          <Typography.Text strong>{sureYaz(s.net_atolye_dk)}</Typography.Text>
+        </Descriptions.Item>
+      </Descriptions>
+      <Table
+        size="small"
+        rowKey={(r) => `${r.durum}-${r.baslangic}`}
+        pagination={false}
+        dataSource={s.dilimler}
+        columns={[
+          {
+            title: "Durum",
+            dataIndex: "durum_adi",
+            render: (ad: string, r) => (
+              <Space size={4}>
+                <Tag color={DURUM_RENKLERI[r.durum]}>{ad}</Tag>
+                {r.musteri_kaynakli && <Tag>müşteri</Tag>}
+              </Space>
+            ),
+          },
+          { title: "Başlangıç", dataIndex: "baslangic", render: (v: string) => dayjs(v).format("DD.MM.YYYY HH:mm") },
+          {
+            title: "Bitiş",
+            dataIndex: "bitis",
+            render: (v: string | null) => (v ? dayjs(v).format("DD.MM.YYYY HH:mm") : <Tag color="processing">sürüyor</Tag>),
+          },
+          { title: "Süre", dataIndex: "sure_dk", render: (v: number) => sureYaz(v) },
+          { title: "Geçiren", dataIndex: "baslatan", render: (v: string | null) => v ?? "—" },
+        ]}
       />
     </Space>
   );

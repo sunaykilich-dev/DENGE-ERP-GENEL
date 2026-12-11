@@ -628,9 +628,11 @@ async def _kalem_isleri(db: AsyncSession, t: Quote) -> list[tuple[int, Decimal]]
     if v.currency != "TRY":
         kur = Decimal(str(v.fx_rate)) if v.fx_rate is not None else Decimal("1")
     sonuc = []
+    # Kısmi kabul (2026-12-11 K6): müşterinin reddettiği cihazlara gelir düşmez.
+    reddedilen = set(v.reddedilen_isler or ())
     for k in (await db.scalars(select(QuoteLine).where(QuoteLine.version_id == v.id))).all():
         so_id = k.service_order_id or t.service_order_id
-        if so_id is not None:
+        if so_id is not None and so_id not in reddedilen:
             sonuc.append((so_id, Decimal(str(k.line_total)) * kur))
     return sonuc
 

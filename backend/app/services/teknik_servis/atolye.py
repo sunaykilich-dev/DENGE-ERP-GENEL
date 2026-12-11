@@ -54,7 +54,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy import update as sa_update
 
 from app.models import (
@@ -95,7 +95,6 @@ from app.services.teknik_servis import (
     kancalar,
     kapsam,
     sonuc,
-    zaman,
 )
 from app.services.teknik_servis.ana_veri import AnaVeriHatasi, lokasyon_dogrula
 from app.services.teknik_servis.atolye_rapor import DURUM_ADLARI, SERVIS_TURU_ADLARI
@@ -143,6 +142,8 @@ SERVIS_DURUMU: dict[str, str] = {
     "PARCA_BEKLIYOR": "BEKLEMEDE",
     "DIS_SERVISTE": "BEKLEMEDE",
     "TEST_KONTROL": "ATOLYEDE",
+    "ONARIM_BITTI": "ATOLYEDE",
+    "IRSALIYE_FATURA": "ATOLYEDE",
     "TESLIME_HAZIR": "ATOLYEDE",
     "ONARILMADAN_IADE": "ATOLYEDE",
     "KARGOYA_VERILDI": "ATOLYEDE",
@@ -159,15 +160,35 @@ BEKLEME_NEDENI: dict[str, str] = {
 GERI_ALMALAR: frozenset[tuple[str, str]] = frozenset(
     {
         ("TESLIME_HAZIR", "ONARIMDA"),
+        ("ONARIM_BITTI", "ONARIMDA"),
         ("ONARILMADAN_IADE", "TESHISTE"),
         ("KARGOYA_VERILDI", "TESLIME_HAZIR"),
     }
 )
 # Onarılamaz / reddedilmiş kayıtta gidilemeyen hedefler.
 ONARIM_HEDEFLERI = frozenset(
-    {"ONAY_BEKLIYOR", "ONARIMDA", "PARCA_BEKLIYOR", "DIS_SERVISTE", "TEST_KONTROL", "TESLIME_HAZIR"}
+    {
+        "ONAY_BEKLIYOR",
+        "ONARIMDA",
+        "PARCA_BEKLIYOR",
+        "DIS_SERVISTE",
+        "TEST_KONTROL",
+        "ONARIM_BITTI",
+        "IRSALIYE_FATURA",
+        "TESLIME_HAZIR",
+    }
 )
-TAMAMLANMA_DURUMLARI = frozenset({"TESLIME_HAZIR", "ONARILMADAN_IADE"})
+TAMAMLANMA_DURUMLARI = frozenset({"ONARIM_BITTI", "TESLIME_HAZIR", "ONARILMADAN_IADE"})
+# 2026-12-11 geçiş izinleri: onarım sonrası gönderim hazırlığı operasyonda
+# (`atolye.kabul`), irsaliye/fatura muhasebede (`atolye.fatura`). Diğerleri `atolye.yaz`.
+OPERASYON_GECISLERI: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("ONARIM_BITTI", "IRSALIYE_FATURA"),
+        ("ONARIM_BITTI", "TESLIME_HAZIR"),
+        ("IRSALIYE_FATURA", "ONARIM_BITTI"),
+    }
+)
+FATURA_GECISLERI: frozenset[tuple[str, str]] = frozenset({("IRSALIYE_FATURA", "TESLIME_HAZIR")})
 
 ONARIM_ADLARI: dict[str, str] = {
     "PARCA_DEGISIMI": "Parça değişimi",
@@ -1174,13 +1195,24 @@ async def ekipman_duzelt(
 
 
 async def _bagli_teklif_kabul_mu(db: AsyncSession, so: ServiceOrder) -> bool:
+    """Başlıkta ya da (toplu atölye teklifinde) güncel sürüm kaleminde bu işe
+    bağlı kabul edilmiş teklif var mı."""
+    from app.models import QuoteLine, QuoteVersion
+
+    kalemde = select(QuoteLine.version_id).where(QuoteLine.service_order_id == so.id)
     return (
         await db.scalar(
             select(Quote.id)
+            .outerjoin(QuoteVersion, QuoteVersion.id == Quote.current_version_id)
             .where(
-                Quote.service_order_id == so.id,
+                or_(Quote.service_order_id == so.id, Quote.current_version_id.in_(kalemde)),
                 Quote.status == "KABUL",
                 Quote.is_deleted.is_(False),
+                # Kısmi kabulde reddedilen cihaz (K6) kabul sayılmaz.
+                or_(
+                    QuoteVersion.reddedilen_isler.is_(None),
+                    ~QuoteVersion.reddedilen_isler.any(so.id),
+                ),
             )
             .limit(1)
         )
@@ -1220,18 +1252,28 @@ async def gecis_engeli(
                     "(onaylandı / onay gerekmez ya da kabul edilmiş teklif)",
                     False,
                 )
-    if hedef == "TESLIME_HAZIR":
+    if hedef in ("ONARIM_BITTI", "TESLIME_HAZIR"):
         if kayit.test_result != "GECTI":
-            return "Test sonucu 'Geçti' olmadan teslime hazır yapılamaz", False
+            return "Test sonucu 'Geçti' olmadan onarım bitti / teslime hazır yapılamaz", False
         if not kayit.repair_category:
-            return "Onarım kategorisi girilmeden teslime hazır yapılamaz", False
+            return "Onarım kategorisi girilmeden onarım bitti / teslime hazır yapılamaz", False
     if hedef == "DIS_SERVISTE" and (kayit.external_vendor_id is None or not kayit.external_sent_at):
         return "Dış servise göndermek için firma ve gönderim tarihi girilmeli", True
     return None
 
 
+def gecis_izni_var_mi(user: User, onceki: str, hedef: str) -> bool:
+    """Geçişin temel izni (2026-12-11): gönderim hazırlığı operasyon, irsaliye/fatura
+    muhasebe; geri kalan her şey usta (`atolye.yaz`)."""
+    if (onceki, hedef) in FATURA_GECISLERI:
+        return user.has("atolye.fatura")
+    if (onceki, hedef) in OPERASYON_GECISLERI:
+        return user.has("atolye.kabul") or user.has("atolye.yaz")
+    return user.has("atolye.yaz")
+
+
 def _yetkili_mi(user: User, onceki: str, hedef: str) -> bool:
-    if not user.has("atolye.yaz"):
+    if not gecis_izni_var_mi(user, onceki, hedef):
         return False
     return not _gerekce_gerekli(onceki, hedef) or user.has("servis.kapat")
 
@@ -1296,7 +1338,7 @@ async def _servis_isini_esle(
 
 async def _onarilarak_mi(db: AsyncSession, so: ServiceOrder, kayit: WorkshopRecord) -> bool:
     """Teslim edilen cihaz onarıldı mı: son TESLIME_HAZIR/ONARILMADAN_IADE girişi hangisi."""
-    if kayit.status == "TESLIME_HAZIR":
+    if kayit.status in ("ONARIM_BITTI", "IRSALIYE_FATURA", "TESLIME_HAZIR"):
         return True
     if kayit.status == "ONARILMADAN_IADE":
         return False
@@ -1311,7 +1353,7 @@ async def _onarilarak_mi(db: AsyncSession, so: ServiceOrder, kayit: WorkshopReco
         .order_by(ServiceOrderEvent.olusma_zamani.desc(), ServiceOrderEvent.id.desc())
         .limit(1)
     )
-    return son == "TESLIME_HAZIR"
+    return son in ("ONARIM_BITTI", "TESLIME_HAZIR")
 
 
 async def _teslim_uygula(
@@ -1443,8 +1485,12 @@ async def durum_degistir(
     teslim: TeslimGirdisi | None = None,
     sure_eksik_onay: bool = False,
     ip: str | None = None,
+    sistem: bool = False,
 ) -> list[str]:
     """ATOLYE makinesi + iş kuralları + servis işi eşlemesi (kaynak='atolye').
+
+    `sistem=True`: geçişi kullanıcı değil bir kayıt (ör. teklif reddi) tetikler;
+    rol izni aranmaz, makine ve iş kuralları aynen işler.
 
     Hata sırası (hiçbiri yazmadan önce değil; API commit etmediği için yarım
     iş kalmaz): bilinmeyen hedef 400 → makine 409 (izinli liste) → izin 403
@@ -1467,6 +1513,8 @@ async def durum_degistir(
             veri={"izinli": [d for d in ATOLYE_DURUMLARI if d in ATOLYE.sonraki(onceki)]},
         ) from None
     so = await db.get(ServiceOrder, kayit.service_order_id)
+    if not sistem and not gecis_izni_var_mi(user, onceki, hedef):
+        raise AtolyeYetkiHatasi("Bu durum değişikliği için yetkiniz yok")
     if _gerekce_gerekli(onceki, hedef) and not user.has("servis.kapat"):
         raise AtolyeYetkiHatasi("Bu işlem için yetkiniz yok (servis.kapat)")
     gerekce = _bos(gerekce)
@@ -1485,7 +1533,7 @@ async def durum_degistir(
     if hedef in ("KARGOYA_VERILDI", "TESLIM_EDILDI"):
         ek, uyarilar = await _teslim_uygula(db, so, kayit, hedef, teslim, user=user, clock=clock)
         denetim_yeni.update(ek)
-    if (onceki, hedef) == ("TESLIME_HAZIR", "ONARIMDA"):
+    if (onceki, hedef) in (("TESLIME_HAZIR", "ONARIMDA"), ("ONARIM_BITTI", "ONARIMDA")):
         # Geri alma = yeniden onarım: eski "Geçti" yeni bir test olmadan geçerli sayılmaz.
         kayit.test_result, kayit.tested_by, kayit.tested_at = None, None, None
     if hedef in TAMAMLANMA_DURUMLARI and kayit.completed_at is None:
@@ -1513,7 +1561,8 @@ async def durum_degistir(
             )
         except gecmis.KisiselVeriHatasi as exc:
             raise ServisGirdiHatasi("Onarım notuna irtibat adı/telefonu yazılamaz") from exc
-        await zaman.sure_eksik_kapanis_dogrula(db, so, onay=sure_eksik_onay, user=user, clock=clock)
+        # Atölyede süre teknisyen sayacından değil durum geçmişinden ölçülür
+        # (`durum_sureleri`, 2026-12-11): teslimde "süre eksik" onayı sorulmaz.
     kayit.status = hedef
     kayit.updated_by = user.id
     await db.flush()
@@ -1551,7 +1600,115 @@ async def durum_degistir(
     if hedef == "TESLIM_EDILDI":
         for fn in TESLIM_KANCALARI:
             await fn(db, kayit, user, clock)
+    if hedef == "ONARIM_BITTI":
+        uyarilar += await onarim_bitti_yonlendir(db, kayit, user=user, clock=clock, ip=ip)
     return uyarilar
+
+
+async def onarim_bitti_yonlendir(
+    db: AsyncSession, kayit: WorkshopRecord, *, user: User, clock: Clock, ip: str | None = None
+) -> list[str]:
+    """Onarım bitti → sonraki adımı sistem seçer (2026-12-11 K9, el değişimi azalsın):
+
+    - kabul edilmiş teklif (ücretli iş) → İrsaliye/fatura (muhasebe kuyruğu);
+    - teklifsiz garanti içi / onarım garantili cihaz → Gönderime hazır;
+    - diğerleri Onarım bitti'de kalır; operasyon karar verir (uyarı düşer).
+    Hata olursa geçiş yapılmaz, kayıt Onarım bitti'de kalır (uyarı döner).
+    """
+    so = await db.get(ServiceOrder, kayit.service_order_id)
+    if so is None:
+        return []
+    if await _bagli_teklif_kabul_mu(db, so):
+        hedef, neden = "IRSALIYE_FATURA", "kabul edilen teklif var (ücretli)"
+    elif kayit.warranty_status in ("GARANTI_ICI", "ONARIM_GARANTISI"):
+        hedef, neden = "TESLIME_HAZIR", "garanti kapsamında, teklif yok (ücretsiz)"
+    else:
+        return ["Ücret durumu belirsiz: operasyon gönderime hazırlayacak"]
+    try:
+        await durum_degistir(
+            db,
+            kayit,
+            hedef,
+            user=user,
+            clock=clock,
+            gerekce=f"Otomatik: {neden}",
+            ip=ip,
+            sistem=True,
+        )
+    except ServisHatasi as exc:
+        return [f"Otomatik yönlendirme yapılamadı: {exc}"]
+    ad = "İrsaliye/fatura (muhasebe)" if hedef == "IRSALIYE_FATURA" else "Gönderime hazır"
+    return [f"Otomatik olarak {ad} adımına geçti: {neden}"]
+
+
+# --- Durum süreleri (2026-12-11) ------------------------------------------------------------
+#
+# Kullanıcı kararı: atölyede süreyi teknisyen sayaçla tutmaz; her durum
+# değişikliği zaten değiştirilemez olay kaydına (kullanıcı + sunucu saati)
+# yazılıyor. Her durumda geçen süre bu kayıttan hesaplanır, ayrı tablo yok.
+# Müşteri kaynaklı bekleyişler (onay, teslim alınmayı bekleme, kargoda) net
+# atölye süresinden düşülür ("müşteri tarafı kaynaklıysa sayaç durmalı").
+# Süreler takvim süresidir (mesai saati değil).
+
+MUSTERI_KAYNAKLI_DURUMLAR = frozenset({"ONAY_BEKLIYOR", "TESLIME_HAZIR", "KARGOYA_VERILDI"})
+_BITIS_DURUMLARI = frozenset({"TESLIM_EDILDI", "IPTAL"})
+
+
+@dataclass
+class DurumDilimi:
+    durum: str
+    baslangic: datetime
+    bitis: datetime | None  # None: hâlâ bu durumda
+    sure_dk: int
+    baslatan_id: int | None
+
+
+@dataclass
+class DurumSureleri:
+    dilimler: list[DurumDilimi]
+    durum_toplam_dk: dict[str, int]
+    toplam_dk: int
+    musteri_bekleme_dk: int
+    net_atolye_dk: int
+    bitti: bool
+
+
+def _dk(bas: datetime, son: datetime) -> int:
+    return max(0, int((son - bas).total_seconds() // 60))
+
+
+async def durum_sureleri(db: AsyncSession, kayit: WorkshopRecord, *, clock: Clock) -> DurumSureleri:
+    """Kabulden bugüne her durumda geçen süre (DURUM olaylarından)."""
+    olaylar = (
+        await db.execute(
+            select(
+                ServiceOrderEvent.veri["yeni"].astext,
+                ServiceOrderEvent.olusma_zamani,
+                ServiceOrderEvent.user_id,
+            )
+            .where(
+                ServiceOrderEvent.service_order_id == kayit.service_order_id,
+                ServiceOrderEvent.olay_turu == "ATOLYE",
+                ServiceOrderEvent.veri["alt_tur"].astext == "DURUM",
+            )
+            .order_by(ServiceOrderEvent.olusma_zamani, ServiceOrderEvent.id)
+        )
+    ).all()
+    simdi = clock.now()
+    dilimler: list[DurumDilimi] = []
+    durum, bas, kim = "KABUL_EDILDI", kayit.received_at, kayit.received_by
+    for yeni, zaman_, kullanici in olaylar:
+        dilimler.append(DurumDilimi(durum, bas, zaman_, _dk(bas, zaman_), kim))
+        durum, bas, kim = yeni, zaman_, kullanici
+    bitti = durum in _BITIS_DURUMLARI
+    if not bitti:
+        dilimler.append(DurumDilimi(durum, bas, None, _dk(bas, simdi), kim))
+    toplam: dict[str, int] = {}
+    for d in dilimler:
+        toplam[d.durum] = toplam.get(d.durum, 0) + d.sure_dk
+    genel = _dk(kayit.received_at, bas if bitti else simdi)
+    musteri = sum(v for k, v in toplam.items() if k in MUSTERI_KAYNAKLI_DURUMLAR)
+    return DurumSureleri(dilimler, toplam, genel, musteri, max(0, genel - musteri), bitti)
 
 
 # --- Atama (TS-091/100) ---------------------------------------------------------------------
@@ -1729,12 +1886,23 @@ async def parcalar(
 
 async def teklifler(db: AsyncSession, so: ServiceOrder) -> list[dict[str, Any]]:
     """Bağlı teklifler (numara + durum; tutar YOK — teklif ekranı ayrıca yetkilidir)."""
+    from app.models import QuoteLine
+
     return [
         {"id": q.id, "quote_no": q.quote_no, "status": q.status}
         for q in (
             await db.scalars(
                 select(Quote)
-                .where(Quote.service_order_id == so.id, Quote.is_deleted.is_(False))
+                .where(
+                    or_(
+                        Quote.service_order_id == so.id,
+                        # Toplu atölye teklifi: iş, güncel sürüm kaleminde bağlı.
+                        Quote.current_version_id.in_(
+                            select(QuoteLine.version_id).where(QuoteLine.service_order_id == so.id)
+                        ),
+                    ),
+                    Quote.is_deleted.is_(False),
+                )
                 .order_by(Quote.id)
             )
         ).all()

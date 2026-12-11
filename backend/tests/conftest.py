@@ -159,6 +159,21 @@ def _saha_ulasim_varsayilan(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _teklif_onay_esigi_varsayilan(request, monkeypatch):
+    """Servis teklifi onay eşiği (2026-12-11 K7) varsayılan testlerde KAPALI (0).
+
+    Var olan teklif testleri küçük tutarlı teklifi onaya gönderip yöneticiye
+    onaylatıyor; eşik açıkken bu teklifler kendiliğinden onaylanırdı. Kural
+    kendi testinde `@pytest.mark.teklif_onay_esigi` ile gerçek varsayılanla sınanır.
+    """
+    if request.node.get_closest_marker("teklif_onay_esigi") is not None:
+        return
+    from app.services import settings as ayarlar
+
+    monkeypatch.setitem(ayarlar.DEFAULTS, "servis_teklif_onay_esigi", 0)
+
+
+@pytest.fixture(autouse=True)
 def _seri_okutma_varsayilan(request, monkeypatch):
     """Cihazlı işte açılış/kapanış seri okutması (2026-11-23) varsayılan testlerde KAPALI.
 

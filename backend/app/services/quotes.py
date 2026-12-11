@@ -403,8 +403,12 @@ async def karar_ver(
     kanal: str,
     red_nedeni: str | None = None,
     kayip_kod: str | None = None,
+    reddedilen_isler: list[int] | None = None,
 ) -> Quote:
     """Kabul veya red kaydeder.
+
+    `reddedilen_isler` (yalnız kabulde, önceden `kismi_kabul_dogrula`):
+    toplu atölye teklifinde müşterinin onaylamadığı cihazların servis işleri.
 
     `kanal` LİNK ise müşteri kendi tıkladı, ELLE ise ekip işaretledi — ikisi
     aynı kanıt değeri taşımaz, bu yüzden ayrı tutulur. Redde kaybedilme nedeni
@@ -414,6 +418,7 @@ async def karar_ver(
     teklif = await db.get(Quote, versiyon.quote_id)
     if kabul:
         versiyon.accepted_at = simdi
+        versiyon.reddedilen_isler = sorted(set(reddedilen_isler)) if reddedilen_isler else None
         teklif.status = "KABUL"
     else:
         kod, metin = kayip_nedeni_dogrula(kayip_kod, red_nedeni)
@@ -431,6 +436,49 @@ async def karar_ver(
 
 def public_url(taban: str, token: str) -> str:
     return f"{taban.rstrip('/')}/teklif/{token}"
+
+
+def teklif_eposta_html(
+    *,
+    musteri: str,
+    no: str,
+    mesaj: str | None,
+    gecerlilik: date | None,
+    toplam: str,
+    link: str,
+) -> str:
+    """Teklif e-postasının HTML'i: altta yeşil ONAYLA / kırmızı REDDET düğmesi
+    (2026-12-11). Düğmeler karar YAZMAZ: müşteri sayfasını seçim hazır açar,
+    karar orada onaylanır (posta tarayıcıları linkleri kendiliğinden açabilir)."""
+    from html import escape
+
+    def dugme(etiket: str, renk: str, karar: str) -> str:
+        return (
+            f'<a href="{escape(link)}?karar={karar}" style="display:inline-block;'
+            f"padding:12px 22px;margin:0 8px 8px 0;border-radius:6px;background:{renk};"
+            f'color:#fff;text-decoration:none;font-weight:bold">{etiket}</a>'
+        )
+
+    satirlar = [f"<p>Sayın {escape(musteri)},</p>"]
+    if mesaj:
+        satirlar.append(f"<p>{escape(mesaj).replace(chr(10), '<br>')}</p>")
+    satirlar.append(f"<p><b>{escape(no)}</b> numaralı teklifimiz ektedir.</p>")
+    if gecerlilik:
+        satirlar.append(f"<p>Geçerlilik: {gecerlilik:%d.%m.%Y}</p>")
+    satirlar.append(f"<p>Genel toplam: <b>{escape(toplam)}</b></p>")
+    satirlar.append(
+        "<p>"
+        + dugme("Teklifi onayla", "#2e7d32", "onay")
+        + dugme("Teklifi reddet", "#c62828", "red")
+        + "</p>"
+    )
+    satirlar.append(
+        f'<p style="color:#666;font-size:12px">Düğmeler çalışmazsa: {escape(link)}</p>'
+        "<p>Denge Mobilite</p>"
+    )
+    return (
+        '<div style="font-family:Arial,sans-serif;font-size:14px">' + "".join(satirlar) + "</div>"
+    )
 
 
 # =====================================================================================
@@ -857,11 +905,35 @@ async def onaya_gonder(
     if await _kalem_sayisi(db, v) == 0:
         raise TeklifGirdiHatasi("Kalemsiz teklif onaya gönderilemez")
     await _gecerlilik_dogrula(v, clock)
+    await _sifir_fiyat_dogrula(db, v)
     await gecis(db, t, "ONAY_BEKLIYOR", user_id=user.id, ip=ip)
     t.submitted_by = user.id
     t.submitted_at = clock.now()
     await db.flush()
-    return await bekleme_bagla(db, t, user=user, clock=clock, beklet=beklet)
+    uyarilar: list[str] = []
+    # 2026-12-11 K7: eşik altı servis teklifi iç onaya düşmez (fazla onay adımı
+    # olmasın, G1.9). İskonto limiti aşılmışsa kural değişmez: onaya düşer.
+    esik = Decimal(str(await ayar_svc.get(db, "servis_teklif_onay_esigi") or 0))
+    if esik > 0 and _tl_net(v) < esik and not await onay_gerekiyor_mu(db, v):
+        await gecis(
+            db, t, "ONAYLANDI", user_id=user.id, neden="Onay eşiği altında (otomatik)", ip=ip
+        )
+        v.approved_at = clock.now()
+        await db.flush()
+        await audit.log(
+            db,
+            "quotes",
+            "esik_alti_otomatik_onay",
+            entity_id=t.id,
+            new_value={"net_tl": str(_tl_net(v)), "esik": str(esik)},
+            user_id=user.id,
+            ip=ip,
+        )
+        uyarilar.append(
+            f"Tutar onay eşiğinin ({f'{esik:,.0f}'.replace(',', '.')} TL) altında; "
+            "teklif onaylandı, gönderilebilir."
+        )
+    return uyarilar + await bekleme_bagla(db, t, user=user, clock=clock, beklet=beklet)
 
 
 async def onayla(
@@ -944,6 +1016,81 @@ async def _gecerlilik_dogrula(v: QuoteVersion, clock: Clock) -> None:
         raise TeklifGirdiHatasi("Geçerlilik tarihi geçmiş; tarihi güncelleyin")
 
 
+async def kalem_isleri(db: AsyncSession, v: QuoteVersion) -> list[int]:
+    """Sürüm kalemlerinin bağlı olduğu servis işleri (sıralı, tekrarsız)."""
+    return sorted(
+        set(
+            (
+                await db.scalars(
+                    select(QuoteLine.service_order_id).where(
+                        QuoteLine.version_id == v.id, QuoteLine.service_order_id.is_not(None)
+                    )
+                )
+            ).all()
+        )
+    )
+
+
+async def kismi_kabul_dogrula(
+    db: AsyncSession, t: Quote, v: QuoteVersion, reddedilen: list[int] | None
+) -> list[int]:
+    """Kısmi kabul (2026-12-11 K6): reddedilen işler teklifin kalem işlerinden
+    olmalı ve en az bir cihaz kabul edilmeli (hepsi reddedilecekse teklif reddedilir)."""
+    secim = sorted(set(reddedilen or []))
+    if not secim:
+        return []
+    if not birimli_mi(t):
+        raise TeklifGirdiHatasi("Kısmi kabul yalnız servis teklifinde yapılır")
+    isler = await kalem_isleri(db, v)
+    yabanci = set(secim) - set(isler)
+    if yabanci:
+        raise TeklifGirdiHatasi("Reddedilen cihaz bu teklifte yok")
+    if len(secim) >= len(isler):
+        raise TeklifGirdiHatasi("Tüm cihazlar reddediliyorsa teklifi reddedin")
+    return secim
+
+
+async def _atolye_teklifi_mi(db: AsyncSession, v: QuoteVersion) -> bool:
+    """Kalemlerinden biri atölye işine bağlı mı (toplu atölye teklifi)."""
+    return (
+        await db.scalar(
+            select(QuoteLine.id)
+            .join(ServiceOrder, ServiceOrder.id == QuoteLine.service_order_id)
+            .where(QuoteLine.version_id == v.id, ServiceOrder.tur == "ATOLYE")
+            .limit(1)
+        )
+    ) is not None
+
+
+async def _sifir_fiyat_dogrula(db: AsyncSession, v: QuoteVersion) -> None:
+    """Atölye teklifi 0 TL kalemle gönderilemez (2026-12-11 K8): fiyat girilmeli
+    ya da ücretsizse kalem silinmeli / %100 iskonto yazılmalı."""
+    if not await _atolye_teklifi_mi(db, v):
+        return
+    sifir = (
+        await db.scalars(
+            select(QuoteLine.description).where(
+                QuoteLine.version_id == v.id,
+                QuoteLine.unit_price <= 0,
+                QuoteLine.discount_pct < 100,
+            )
+        )
+    ).all()
+    if sifir:
+        ornek = sifir[0][:60]
+        raise TeklifGirdiHatasi(
+            f"{len(sifir)} kalemin fiyatı 0 ({ornek}…). Fiyat girin; ücretsizse kalemi silin "
+            "ya da %100 iskonto yazın."
+        )
+
+
+def _tl_net(v: QuoteVersion) -> Decimal:
+    net = Decimal(str(v.subtotal or 0)) - Decimal(str(v.discount_total or 0))
+    if v.currency != "TRY" and v.fx_rate is not None:
+        net *= Decimal(str(v.fx_rate))
+    return net
+
+
 def karar_dogrula(t: Quote, v: QuoteVersion, bugun: date, *, kabul: bool) -> None:
     """Birimli teklifte elle/link kararı: makine + süresi dolmamış (TS-141)."""
     hedef = "KABUL" if kabul else "RED"
@@ -985,6 +1132,10 @@ async def kabul_sonrasi(
     uyarilar += await maliyet.duzeltici_isleri_ac(db, t, user=user, clock=clock)
     uyarilar += await maliyet.gelir_aktar(db, t, user=user, clock=clock)
     uyarilar += await bekleme_kapat(db, t, user=user, clock=clock, sonuc="KABUL")
+    # 2026-12-11 atölye teklif aşaması: bağlı atölye kayıtları "Onaylandı (Teklif)".
+    from app.services.teknik_servis import atolye_teklif
+
+    uyarilar += await atolye_teklif.karari_isle(db, t, kabul=True, user=user, clock=clock)
     return uyarilar
 
 
@@ -1039,7 +1190,11 @@ async def kabulde_is_ac(
 async def ret_sonrasi(db: AsyncSession, t: Quote, *, user: User | None, clock: Clock) -> list[str]:
     if not birimli_mi(t):
         return []
-    return await bekleme_kapat(db, t, user=user, clock=clock, sonuc="RED")
+    from app.services.teknik_servis import atolye_teklif
+
+    uyarilar = await bekleme_kapat(db, t, user=user, clock=clock, sonuc="RED")
+    # 2026-12-11: red → bağlı atölye kayıtları Onarılmadan iade.
+    return uyarilar + await atolye_teklif.karari_isle(db, t, kabul=False, user=user, clock=clock)
 
 
 # --- Servis işi köprüsü (TS-147) -------------------------------------------------------

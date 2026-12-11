@@ -79,6 +79,8 @@ interface Versiyon {
   rejected_at: string | null;
   reject_reason: string | null;
   decision_channel: string | null;
+  /** Kısmi kabulde müşterinin onaylamadığı servis işleri (2026-12-11 K6). */
+  reddedilen_isler?: number[] | null;
   is_locked: boolean;
   approved_at?: string | null;
   sent_channel?: string | null;
@@ -361,7 +363,8 @@ export default function TekliflerPage() {
   const [arama, setArama] = useState("");
   const [sayfa, setSayfa] = useState(1);
   const [sekme, setSekme] = useState(servisIsiParam ? "yeni" : "liste");
-  const [secili, setSecili] = useState<number | null>(null);
+  // `?ac=<id>`: atölyede "Teklif oluştur" sonrası teklif doğrudan açılır (fiyat girişi).
+  const [secili, setSecili] = useState<number | null>(params.get("ac") ? Number(params.get("ac")) : null);
   const [revizeAcik, setRevizeAcik] = useState<null | "revize" | "duzenle">(null);
   const [gonderAcik, setGonderAcik] = useState(false);
   const [elleAcik, setElleAcik] = useState(false);
@@ -433,7 +436,8 @@ export default function TekliflerPage() {
   };
   const hata = (e: ApiError) => void message.error(e.message);
   const sonuc = (mesaj: string) => (t: Teklif) => {
-    message.success(mesaj);
+    // Eşik altı servis teklifi onaya gönderilince doğrudan onaylanır (K7).
+    message.success(mesaj === "Teklif onaya gönderildi" && t?.status === "ONAYLANDI" ? "Teklif onaylandı" : mesaj);
     for (const u of t?.uyarilar ?? []) message.warning(u);
     yenile();
   };
@@ -529,11 +533,56 @@ export default function TekliflerPage() {
           {teklif.so_no} işini "teklif bekleniyor" beklemesine al
         </Checkbox>
       ) : (
-        "Teklif servis yöneticisinin onayına gönderilecek."
+        "Teklif servis yöneticisinin onayına gönderilecek; tutarı onay eşiğinin altındaysa doğrudan onaylanır."
       ),
       okText: "Onaya gönder",
       cancelText: "Vazgeç",
       onOk: () => onayaGonder.mutateAsync({ id: teklif.id, beklet }),
+    });
+  }
+
+  /** Birden çok cihazlı servis teklifinde kabul cihaz bazında (kısmi kabul, K6). */
+  function kabulSor(teklif: Teklif, surum: Versiyon) {
+    const cihazlar = new Map<number, string>();
+    for (const k of surum.kalemler) {
+      if (k.service_order_id == null) continue;
+      const ad = k.item_type === "ISCILIK" ? k.description.split(" — ").slice(1).join(" — ") : "";
+      if (!cihazlar.has(k.service_order_id) || ad) cihazlar.set(k.service_order_id, ad || k.description);
+    }
+    if (cihazlar.size < 2) {
+      karar.mutate({ id: teklif.id, kabul: true });
+      return;
+    }
+    let onaylanan = [...cihazlar.keys()];
+    modal.confirm({
+      title: "Müşterinin onayladığı cihazlar",
+      width: 640,
+      content: (
+        <Space orientation="vertical" style={{ width: "100%" }}>
+          <Typography.Text type="secondary">
+            İşareti kaldırılan cihaz onarılmadan iade edilir; geliri ve parça kotası düşmez.
+          </Typography.Text>
+          <Checkbox.Group
+            style={{ display: "flex", flexDirection: "column", gap: 4 }}
+            defaultValue={onaylanan}
+            onChange={(x) => (onaylanan = x as number[])}
+            options={[...cihazlar].map(([id, ad]) => ({ value: id, label: ad }))}
+          />
+        </Space>
+      ),
+      okText: "Kabul edildi",
+      cancelText: "Vazgeç",
+      onOk: () => {
+        if (!onaylanan.length) {
+          message.error("Hiçbir cihaz onaylanmadıysa teklifi reddedin");
+          return Promise.reject();
+        }
+        return karar.mutateAsync({
+          id: teklif.id,
+          kabul: true,
+          reddedilen_isler: [...cihazlar.keys()].filter((x) => !onaylanan.includes(x)),
+        });
+      },
     });
   }
 
@@ -939,6 +988,7 @@ export default function TekliflerPage() {
                     ? `Red · ${dayjs(v.rejected_at).format("DD.MM.YYYY")}`
                     : "—"}
                 {v.decision_channel ? ` (${v.decision_channel.toLowerCase()})` : ""}
+                {v.reddedilen_isler?.length ? ` · kısmi: ${v.reddedilen_isler.length} cihaz reddedildi` : ""}
               </Descriptions.Item>
               {(t.lost_reason_adi || v.reject_reason) && (
                 <Descriptions.Item label="Kaybedilme nedeni" span={2}>
@@ -999,7 +1049,7 @@ export default function TekliflerPage() {
                     <Button
                       type="primary"
                       loading={karar.isPending}
-                      onClick={() => karar.mutate({ id: t.id, kabul: true })}
+                      onClick={() => kabulSor(t, v)}
                     >
                       Kabul edildi
                     </Button>

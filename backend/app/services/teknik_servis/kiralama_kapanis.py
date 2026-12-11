@@ -65,7 +65,8 @@ def onayli_kapanis_mi(kiralama: Rental) -> bool:
 
 # Makinede ortak duran ama yalnız bir akışa ait kenarlar (kartta gösterilmez).
 _YALNIZ_HABERLESME = {("TALEP", "HAZIRLANIYOR"), ("DEPOYA_ALINDI", "KONTROL_EDILDI")}
-_HABERLESMEDE_YOK = {("TALEP", "PLANLANDI"), ("DEPOYA_ALINDI", "KAPANDI")}
+_YALNIZ_HABERLESME |= {("KONTROL_EDILDI", "KAPANDI")}  # 2026-12-11: tek adımda kapanış
+_HABERLESMEDE_YOK = {("TALEP", "PLANLANDI")}
 
 
 def sonraki_durumlar(kiralama: Rental) -> list[str]:

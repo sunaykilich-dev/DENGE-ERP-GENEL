@@ -620,12 +620,18 @@ async def _talepleri_degerlendir(
             biten_beklemeler.add(talep.hold_id)
     await db.flush()
     await _beklemeleri_bitir(
-        db, so, biten_beklemeler, clock=clock, not_="Talep edilen parça karşılandı"
+        db, so, biten_beklemeler, clock=clock, not_="Talep edilen parça karşılandı", user=user
     )
 
 
 async def _beklemeleri_bitir(
-    db: AsyncSession, so: ServiceOrder, hold_idler: Iterable[int], *, clock: Clock, not_: str
+    db: AsyncSession,
+    so: ServiceOrder,
+    hold_idler: Iterable[int],
+    *,
+    clock: Clock,
+    not_: str,
+    user: User | None = None,
 ) -> None:
     """Bağlı MALZEME beklemesinde başka AÇIK (onay bekleyen ya da onaylı) talep
     kalmadıysa bekleme biter."""
@@ -643,6 +649,11 @@ async def _beklemeleri_bitir(
             )
         )
         if baska_acik:
+            continue
+        if so.tur == "ATOLYE":
+            # Atölye işinin durumu yalnız atölye makinesinden değişir: kayıt
+            # PARCA_BEKLIYOR → ONARIMDA (bekleme bu geçişte biter).
+            await _atolye_parca_geldi(db, so, user=user, clock=clock, not_=not_)
             continue
         # Sistem kapatır (user=None): beklemeyi açan izin (servis.yaz) çıkışı
         # yapan depo sorumlusunda olmayabilir; karşılanma olgusu kişiye bağlı değil.
@@ -771,7 +782,9 @@ async def talep_ac(
     ):
         raise ParcaHatasi(f"Bu işte {urun.code} için zaten açık bir talep var.")
     hold_id: int | None = None
-    if isi_beklet:
+    if isi_beklet and so.tur == "ATOLYE":
+        hold_id = await _atolye_parca_bekle(db, so, user=user, clock=clock)
+    elif isi_beklet:
         aktif = await bekletme.aktif_bekleme(db, so)
         if aktif is not None:
             if aktif.neden != "MALZEME":
@@ -788,6 +801,12 @@ async def talep_ac(
             )
             hold_id = bekleme.id
     kendi_onayi = user.has("parca.talep_onay")
+    if not kendi_onayi and so.tur == "ATOLYE":
+        # 2026-12-11 teklif aşaması: kabul edilen teklifteki adede kadar talep
+        # amir onayı istemez (doğrudan depoya); fazlası birim şefi onayına düşer.
+        from app.services.teknik_servis import atolye_teklif
+
+        kendi_onayi = await atolye_teklif.teklif_kotasi_kalan(db, so.id, urun.id) >= adet
     talep = ServicePartRequest(
         service_order_id=so.id,
         product_id=urun.id,
@@ -828,18 +847,64 @@ async def talep_iptal(
     talep.iptal_nedeni = neden_
     talep.updated_by = user.id
     await db.flush()
-    await _talep_beklemesini_degerlendir(db, talep, clock=clock, not_="Parça talebi iptal edildi")
+    await _talep_beklemesini_degerlendir(
+        db, talep, clock=clock, not_="Parça talebi iptal edildi", user=user
+    )
     return talep
 
 
 async def _talep_beklemesini_degerlendir(
-    db: AsyncSession, talep: ServicePartRequest, *, clock: Clock, not_: str
+    db: AsyncSession, talep: ServicePartRequest, *, clock: Clock, not_: str, user: User | None
 ) -> None:
     if talep.hold_id is None:
         return
     so = await db.get(ServiceOrder, talep.service_order_id)
     if so is not None:
-        await _beklemeleri_bitir(db, so, [talep.hold_id], clock=clock, not_=not_)
+        await _beklemeleri_bitir(db, so, [talep.hold_id], clock=clock, not_=not_, user=user)
+
+
+async def _atolye_parca_bekle(
+    db: AsyncSession, so: ServiceOrder, *, user: User, clock: Clock
+) -> int:
+    """Atölye işinde "işi beklet": kayıt PARCA_BEKLIYOR'a atölye makinesiyle geçer
+    (genel bekleme ucu atölye işinde kilitli, 409 verirdi). Kayıt zaten parça
+    bekliyorsa açık MALZEME beklemesine bağlanır. Dönen: bekleme id."""
+    from app.services.teknik_servis import atolye, bekletme
+
+    kayit = await atolye.kayit_getir(db, so.id)
+    if kayit is None:
+        raise ParcaHatasi("Atölye kaydı bulunamadı.")
+    if kayit.status != "PARCA_BEKLIYOR":
+        if kayit.status not in ("TESHISTE", "ONARIMDA"):
+            raise ParcaHatasi(
+                "Atölye kaydı yalnız teşhiste ya da onarımdayken parça beklemeye alınır."
+            )
+        await atolye.durum_degistir(
+            db, kayit, "PARCA_BEKLIYOR", user=user, clock=clock, sistem=True
+        )
+    aktif = await bekletme.aktif_bekleme(db, so)
+    if aktif is None or aktif.neden != "MALZEME":
+        raise ParcaHatasi("Atölye işinde malzeme beklemesi bulunamadı.")
+    return aktif.id
+
+
+async def _atolye_parca_geldi(
+    db: AsyncSession, so: ServiceOrder, *, user: User | None, clock: Clock, not_: str
+) -> None:
+    """Bağlı talepler kapandı: atölye kaydı hâlâ parça bekliyorsa ONARIMDA'ya döner.
+    İşlemi yapan (depo teslimi, iptal, red) olaya kullanıcı olarak yazılır."""
+    from app.services.teknik_servis import atolye
+
+    kayit = await atolye.kayit_getir(db, so.id)
+    if kayit is None or kayit.status != "PARCA_BEKLIYOR" or user is None:
+        return
+    # Sistem geçişi: depo teslimi/iptal/red yapan kullanıcının atölye geçiş izni aranmaz.
+    await atolye.durum_degistir(
+        db, kayit, "ONARIMDA", user=user, clock=clock, gerekce=None, sistem=True
+    )
+    await gecmis.olay_yaz(
+        db, so, "PARCA", f"Atölye: {not_}", user=user, clock=clock, veri={"alt_tur": "ATOLYE_PARCA"}
+    )
 
 
 async def talep_onayla(
@@ -891,7 +956,9 @@ async def talep_reddet(
     talep.onay_at = clock.now()
     talep.updated_by = user.id
     await db.flush()
-    await _talep_beklemesini_degerlendir(db, talep, clock=clock, not_="Parça talebi reddedildi")
+    await _talep_beklemesini_degerlendir(
+        db, talep, clock=clock, not_="Parça talebi reddedildi", user=user
+    )
     return talep
 
 
@@ -915,10 +982,15 @@ async def talep_teslim(
     depo: Warehouse,
     user: User,
     clock: Clock,
+    ana_depo_id: int | None = None,
 ) -> list[StockMovement]:
     """Depo onaylı talebi teslim eder: talep deposundan işe kalan adet kadar
     çıkış (`cikis_yap`; talebe bağlanır ve KARSILANDI olur). Stok yetersizse
-    409 ve hiçbir şey yazılmaz."""
+    409 ve hiçbir şey yazılmaz.
+
+    `ana_depo_id` (2026-12-11): servis deposunda eksik kalan adet önce o ana
+    (stok) depodan servis deposuna alınır (`ana_depodan_takviye`), sonra işe
+    çıkılır. Ana depoda da yoksa 409, hiçbir şey yazılmaz."""
     if talep.durum != "ACIK":
         raise ParcaHatasi("Yalnız onaylı (depoda bekleyen) talep teslim edilir.")
     if talep.service_order_id is None:
@@ -947,6 +1019,19 @@ async def talep_teslim(
     kalan = await talep_kalani(db, talep)
     if kalan <= 0:
         raise ParcaHatasi("Talep zaten karşılanmış.")
+    if ana_depo_id is not None:
+        eksik = kalan - await bakiye(db, talep.product_id, depo.id)
+        if eksik > 0:
+            await ana_depodan_takviye(
+                db,
+                servis_depo=depo,
+                ana_depo_id=ana_depo_id,
+                product_id=talep.product_id,
+                adet=eksik,
+                user=user,
+                clock=clock,
+                notes=f"Parça talebi #{talep.id} için ana depodan",
+            )
     return await cikis_yap(
         db,
         so=so,
@@ -955,6 +1040,84 @@ async def talep_teslim(
         user=user,
         clock=clock,
         notes=f"Parça talebi #{talep.id} teslimi",
+    )
+
+
+def ana_depo_kosulu() -> ColumnElement[bool]:
+    """Ana (stok) depo: servis ve kiralama deposu olmayan aktif depo. Şirket
+    kapsamı çağıranda (`sirket_kapsami`) uygulanır."""
+    return and_(
+        Warehouse.is_active.is_(True),
+        Warehouse.servis_deposu.is_(False),
+        Warehouse.kiralama_deposu.is_(False),
+    )
+
+
+async def ana_depo_bakiyesi(db: AsyncSession, product_id: int, depo_id: int) -> int:
+    """Ana depodaki adet = stok hareketleri toplamı (servis türü ayrımı yok)."""
+    return int(
+        await db.scalar(
+            select(func.coalesce(func.sum(StockMovement.qty), 0)).where(
+                StockMovement.product_id == product_id, StockMovement.warehouse_id == depo_id
+            )
+        )
+        or 0
+    )
+
+
+async def ana_depodan_takviye(
+    db: AsyncSession,
+    *,
+    servis_depo: Warehouse,
+    ana_depo_id: int,
+    product_id: int,
+    adet: int,
+    user: User,
+    clock: Clock,
+    notes: str | None = None,
+) -> list[StockMovement]:
+    """Ana (stok) depodan servis deposuna parça alır (2026-12-11 atölye kararı).
+
+    Ana depoda ÇIKIŞ (`stock.stok_hareketi`, belge `SERVIS-TALEP`) + servis
+    deposunda GIRIS (`hareket_yaz`). Ana depo eksiye inmez: eldeki adet
+    yetmezse 409 ve hiçbir şey yazılmaz.
+    """
+    from app.services import stock as stok_svc
+
+    ana = await db.get(Warehouse, ana_depo_id)
+    if ana is None or not ana.is_active:
+        raise ParcaBulunamadi("Ana depo bulunamadı")
+    if ana.servis_deposu or ana.kiralama_deposu:
+        raise ServisGirdiHatasi(f"'{ana.name}' bir ana (stok) depo değil")
+    adet = _adet_dogrula(adet)
+    urunler = await _urunleri_kilitle(db, [product_id])
+    urun = _parca_dogrula(urunler.get(product_id), "GIRIS", product_id)
+    eldeki = await ana_depo_bakiyesi(db, urun.id, ana.id)
+    if eldeki < adet:
+        raise ParcaHatasi(
+            f"Ana depoda yetersiz: {ana.name} deposunda {urun.code} için {max(eldeki, 0)} adet "
+            f"var, {adet} gerekli."
+        )
+    not_metni = (notes or "Servis deposuna alındı")[:NOT_UZUNLUGU]
+    await stok_svc.stok_hareketi(
+        db,
+        product_id=urun.id,
+        qty=-adet,
+        reason="CIKIS",
+        warehouse_id=ana.id,
+        document_no="SERVIS-TALEP",
+        notes=f"{not_metni} → {servis_depo.name}"[:500],
+        user_id=user.id,
+    )
+    return await hareket_yaz(
+        db,
+        tur="GIRIS",
+        satirlar=[Satir(urun.id, adet)],
+        user=user,
+        clock=clock,
+        warehouse_id=servis_depo.id,
+        document_no="ANA-DEPO",
+        notes=f"{ana.name} deposundan: {not_metni}",
     )
 
 

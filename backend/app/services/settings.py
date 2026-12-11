@@ -184,6 +184,13 @@ DEFAULTS: dict[str, Any] = {
     "teklif_sunulacak_uyari_is_gunu": 2,
     # Kullanıcı başına dakikada en çok e-posta teklif gönderimi (TS-215, E07-25).
     "teklif_gonderim_dakika_limiti": 10,
+    # 2026-12-11 K7: servis (birimli) teklifi KDV hariç net tutarı bu eşiğin
+    # (TL) altındaysa iç onaya düşmez, onaya gönderilince doğrudan onaylanır
+    # (iskonto limiti aşılmışsa yine onaya düşer). 0 = her teklif onaya düşer.
+    "servis_teklif_onay_esigi": 50000,
+    # 2026-12-11 K8: atölye toplu teklifinde cihaz tipine göre işçilik birim
+    # fiyatı (TL, KDV hariç). DIGER = tabloda olmayan tip. Boş = elle girilir.
+    "atolye_iscilik_ucretleri": {},
     # --- Ekler (TS-218) -------------------------------------------------------
     # Canlı türlerde (hesap, cihaz, ürün, RMA...) içerik/magic-byte denetimi.
     # Kapalı = KURU KOŞU: uyuşmazlık reddedilmez, denetim satırı yazılır;
@@ -228,6 +235,7 @@ DEFAULTS: dict[str, Any] = {
 #   "zaman" → ISO 8601 saat dilimli zaman ya da None/boş (kapalı)
 #   "rol_limitleri" → {rol kodu: yüzde}; değer [alt, ust], kod büyük harf
 #                  (DIGER = tabloda olmayan roller); kanonik: sayı, 2 hane
+#   "kod_tutarlari" → {büyük harf kod: tutar}; boş tablo geçerli; kanonik 2 hane
 #   "cidr_liste" → IPv4/IPv6 ağ listesi ("10.0.0.0/8", tek adres "1.2.3.4");
 #                  kanonik biçime çevrilir, tekrarlar atılır
 # Süre sınırları (15–1440 dk plan, 18 saat zaman bölümü, 62 gün takvim)
@@ -284,6 +292,8 @@ AYAR_SINIRLARI: dict[str, tuple[str, Any, Any]] = {
     "teklif_takip_uyari_gun": ("tam", 1, 90),
     "teklif_sunulacak_uyari_is_gunu": ("tam", 1, 30),
     "teklif_gonderim_dakika_limiti": ("tam", 1, 100),
+    "servis_teklif_onay_esigi": ("tam", 0, 100_000_000),
+    "atolye_iscilik_ucretleri": ("kod_tutarlari", 0, 10_000_000),
     "iskonto_rol_limitleri": ("rol_limitleri", 0, 100),
     "ek_icerik_denetimi_canli_turler": ("bool", None, None),
     "erisim_girissiz_gun": ("tam", 7, 365),
@@ -376,6 +386,19 @@ def ayar_dogrula(key: str, value: Any) -> Any:
                 raise AyarHatasi(f"{key}: {rol} limiti {alt} ile {ust} arasında olmalı")
             tablo[rol] = round(float(oran), 2)
         return tablo
+    if tip == "kod_tutarlari":
+        if not isinstance(value, dict):
+            raise AyarHatasi(f"{key}: koda göre tutar tablosu olmalı")
+        tutarlar: dict[str, float] = {}
+        for kod, tutar in value.items():
+            if not isinstance(kod, str) or not _ROL_KALIBI.match(kod):
+                raise AyarHatasi(f"{key}: geçersiz kod '{kod}'")
+            if isinstance(tutar, bool) or not isinstance(tutar, int | float):
+                raise AyarHatasi(f"{key}: {kod} için tutar sayı olmalı")
+            if not alt <= tutar <= ust:
+                raise AyarHatasi(f"{key}: {kod} tutarı {alt} ile {ust} arasında olmalı")
+            tutarlar[kod] = round(float(tutar), 2)
+        return tutarlar
     if tip == "cidr_liste":
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise AyarHatasi(f"{key}: ağ (CIDR) listesi olmalı")

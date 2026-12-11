@@ -911,18 +911,13 @@ async def sil(
 async def kapat(
     db: AsyncSession, kiralama: Rental, *, user: User, clock: Clock, ip: str | None = None
 ) -> Rental:
-    """DEPOYA_ALINDI → KAPANDI. Müşteride cihaz varsa 409; sevk edilmemiş kalan
-    tahsisler otomatik çözülür (olay kaydıyla).
+    """DEPOYA_ALINDI (Haberleşmede KONTROL_EDILDI de) → KAPANDI. Müşteride cihaz
+    varsa 409; sevk edilmemiş kalan tahsisler otomatik çözülür (olay kaydıyla).
 
-    Haberleşme kiralaması doğrudan kapatılamaz (2026-12-03): Kontrol edildi →
-    İşi tamamla → takım lideri + TS yöneticisi onayı (`kiralama_kapanis`)."""
-    from app.services.teknik_servis.kiralama_kapanis import onayli_kapanis_mi
-
-    if onayli_kapanis_mi(kiralama):
-        raise KiralamaHatasi(
-            "Haberleşme kiralaması doğrudan kapatılmaz: önce dönüş kontrolünü tamamlayıp "
-            "'İşi tamamla' ile onaya gönderin"
-        )
+    2026-12-11 (kullanıcı kararı): Haberleşme kiralaması da iade alındıktan sonra
+    "Kaydı tamamla" ile doğrudan kapanır; dönüş kontrolü ve iki onay kapanışın
+    şartı değildir. Dönen cihazlar depoda "Kontrolde" kalır, kontrolleri Kiralık
+    Envanter'de yapılır. Önceden onaya gönderilmiş kayıtlar eski yolla kapanır."""
     tahsis_listesi = await tahsis_svc.tahsisler(db, kiralama.id, kilit=True)
     disarida = sum(tahsis_svc.disarida(t) for t in tahsis_listesi if t.durum == "AKTIF")
     if disarida > 0:

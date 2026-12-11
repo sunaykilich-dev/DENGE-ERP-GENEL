@@ -39,6 +39,10 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "hakedis.onayla": ("Hak Ediş", "Ay sonu dökümünü onaylar"),
     "hakedis.ode": ("Hak Ediş", "Ödeme kaydı girer, dökümü ÖDENDİ'ye çeker"),
     # Teklif
+    "atolye.fatura": (
+        "Atölye",
+        "Onarımı biten atölye cihazının irsaliye/faturasını hazırlandı işaretler (muhasebe)",
+    ),
     "teklif.gor": ("Teklif", "Teklifleri görür"),
     "teklif.yaz": ("Teklif", "Teklif hazırlar, revize eder, gönderir"),
     "teklif.iskonto_onayla": ("Teklif", "Eşik üstü iskontoyu onaylar"),
@@ -647,6 +651,9 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "tahsilat.yaz",
             "rapor.gor",
             "rapor.disaaktar",
+            # 2026-12-11: atölye irsaliye/fatura adımı muhasebede.
+            "atolye.gor",
+            "atolye.fatura",
         ),
         SCOPE_ALL,
     ),
@@ -789,6 +796,10 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "atolye.gor",
             "atolye.kabul",
             "atolye.model_ekle",
+            # 2026-12-11 atölye teklif aşaması: toplu teklifi operasyon uzmanı hazırlar
+            # (fiyat girer, PDF/proforma, gönderir); iç onay yöneticide kalır.
+            "teklif.gor",
+            "teklif.yaz",
             "urun.gor",
             "cihaz.gor",
             "kiralama.gor",
@@ -999,6 +1010,8 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "servis_rapor.disaaktar",
             "gorev.gor",
             "gorev.yaz",
+            "atolye.gor",
+            "atolye.fatura",
         ),
         SCOPE_ALL,
     ),

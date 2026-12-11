@@ -634,9 +634,15 @@ function TalepSekmesi() {
     },
     onError: (e) => void message.error(parcaHatasi(e).mesaj),
   });
+  const [teslimAcik, setTeslimAcik] = useState(false);
+  const [anaDepo, setAnaDepo] = useState<number | null>(null);
   const teslim = useMutation({
-    mutationFn: (id: number) => parcaApi.talepTeslim(id),
-    onSuccess: () => tazele("Parça teslim edildi; stoktan çıkış yapıldı"),
+    mutationFn: ({ id, ana }: { id: number; ana?: number | null }) => parcaApi.talepTeslim(id, ana),
+    onSuccess: async () => {
+      setTeslimAcik(false);
+      setAnaDepo(null);
+      await tazele("Parça teslim edildi; stoktan çıkış yapıldı");
+    },
     onError: (e) => void message.error(parcaHatasi(e).mesaj),
   });
   const kayitlar = liste.data?.kayitlar ?? [];
@@ -787,7 +793,12 @@ function TalepSekmesi() {
             gizli: !depocu,
             devreDisi: !tek || tek.durum !== "ACIK" || tek.depo_id == null,
             yukleniyor: teslim.isPending,
-            onClick: () => tek && teslim.mutate(tek.id),
+            // 2026-12-11: işe bağlı talepte stok penceresi (gerekirse ana depodan getir).
+            onClick: () => {
+              if (!tek) return;
+              if (tek.service_order_id) setTeslimAcik(true);
+              else teslim.mutate({ id: tek.id });
+            },
           },
           {
             anahtar: "iptal",
@@ -802,6 +813,19 @@ function TalepSekmesi() {
           },
         ]}
       />
+      {teslimAcik && tek && (
+        <TeslimPenceresi
+          talep={tek}
+          anaDepo={anaDepo}
+          setAnaDepo={setAnaDepo}
+          yukleniyor={teslim.isPending}
+          onKapat={() => {
+            setTeslimAcik(false);
+            setAnaDepo(null);
+          }}
+          onTeslim={() => teslim.mutate({ id: tek.id, ana: anaDepo })}
+        />
+      )}
       <Modal
         open={redAcik}
         title="Talebi reddet"
@@ -822,6 +846,78 @@ function TalepSekmesi() {
         />
       </Modal>
     </>
+  );
+}
+
+/**
+ * Talep teslimi (2026-12-11): talep deposundaki (atölye/servis deposu) adet
+ * yetmiyorsa depocu eksiği bir ana (stok) depodan getirerek teslim eder —
+ * ana depoda çıkış + servis deposuna giriş + işe çıkış tek işlemde.
+ */
+function TeslimPenceresi({
+  talep,
+  anaDepo,
+  setAnaDepo,
+  yukleniyor,
+  onKapat,
+  onTeslim,
+}: {
+  talep: Talep;
+  anaDepo: number | null;
+  setAnaDepo: (v: number | null) => void;
+  yukleniyor: boolean;
+  onKapat: () => void;
+  onTeslim: () => void;
+}) {
+  const stok = useQuery({
+    queryKey: ["parca", "is-stok", talep.service_order_id, talep.product_id],
+    queryFn: () => parcaApi.isParcaStogu(talep.service_order_id, talep.product_id),
+  });
+  const depodaki = stok.data?.atolye_depolari.find((d) => d.id === talep.depo_id)?.adet ?? 0;
+  const eksik = Math.max(talep.adet - depodaki, 0);
+  const uygunAna = (stok.data?.ana_depolar ?? []).filter((d) => d.adet >= eksik);
+  return (
+    <Modal
+      open
+      title={`Teslim et: ${talep.kod} × ${talep.adet}`}
+      okText={eksik > 0 ? "Ana depodan getir ve teslim et" : "Teslim et"}
+      cancelText="Vazgeç"
+      okButtonProps={{ disabled: stok.isLoading || (eksik > 0 && anaDepo == null) }}
+      confirmLoading={yukleniyor}
+      onCancel={onKapat}
+      onOk={onTeslim}
+      destroyOnHidden
+    >
+      <Space orientation="vertical" style={{ width: "100%" }}>
+        <Typography.Text>
+          {talep.depo_adi ?? "Depo"}: <b>{depodaki}</b> adet var, talep {talep.adet} adet.
+        </Typography.Text>
+        {eksik > 0 && (
+          <>
+            <Alert
+              type="warning"
+              showIcon
+              message={`${eksik} adet eksik: ana depodan getirilecek`}
+              description="Seçilen ana depodan çıkış, atölye deposuna giriş ve işe teslim birlikte yazılır."
+            />
+            <Select
+              style={{ width: "100%" }}
+              placeholder="Ana depo seçin"
+              value={anaDepo ?? undefined}
+              onChange={(v) => setAnaDepo(v)}
+              options={(stok.data?.ana_depolar ?? []).map((d) => ({
+                value: d.id,
+                label: `${d.ad} — ${Math.max(d.adet, 0)} adet`,
+                disabled: d.adet < eksik,
+              }))}
+            />
+            {stok.data && uygunAna.length === 0 && (
+              <Alert type="error" showIcon message="Hiçbir ana depoda yeterli stok yok; satın alma gerekir." />
+            )}
+          </>
+        )}
+      </Space>
+    </Modal>
   );
 }
 

@@ -27,6 +27,8 @@ export const DURUM_RENKLERI: Record<string, string> = {
   PARCA_BEKLIYOR: "orange",
   DIS_SERVISTE: "purple",
   TEST_KONTROL: "cyan",
+  ONARIM_BITTI: "green",
+  IRSALIYE_FATURA: "magenta",
   TESLIME_HAZIR: "green",
   ONARILMADAN_IADE: "volcano",
   KARGOYA_VERILDI: "lime",
@@ -169,6 +171,14 @@ export interface ParcaSatiri {
   birim_maliyet?: string | null;
 }
 
+export interface GerekliParca {
+  product_id: number;
+  kod: string;
+  ad: string;
+  adet: number;
+  notes: string | null;
+}
+
 export interface AtolyeDetay extends AtolyeSatiri {
   customer_id: number | null;
   address_id: number | null;
@@ -222,6 +232,25 @@ export interface AtolyeDetay extends AtolyeSatiri {
     acik_bolum_sayisi: number;
   };
   teklifler: { id: number; quote_no: string; status: string }[];
+  /** Teşhiste girilen onarım için gerekli parçalar (teklife kalem olur; stok hareketi değil). */
+  gerekli_parcalar: GerekliParca[];
+  /** Her durumda geçen süre; durum değişikliği kayıtlarından sunucu hesaplar. */
+  durum_sureleri: {
+    dilimler: {
+      durum: string;
+      durum_adi: string;
+      baslangic: string;
+      bitis: string | null;
+      sure_dk: number;
+      musteri_kaynakli: boolean;
+      baslatan: string | null;
+    }[];
+    durum_toplam_dk: Record<string, number>;
+    toplam_dk: number;
+    musteri_bekleme_dk: number;
+    net_atolye_dk: number;
+    bitti: boolean;
+  };
   tekrar_gelis: boolean;
   sonraki_durumlar: SonrakiDurum[];
   updated_at: string;
@@ -523,6 +552,14 @@ export const atolyeApi = {
     soId: number,
     g: { marka?: string | null; model?: string | null; seri?: string | null; gerekce: string },
   ) => detayli<AtolyeDetay>(`${URL_}/${soId}/ekipman`, "PUT", g),
+  /** Listenin tamamını değiştirir (2026-12-11 teklif aşaması). */
+  gerekliParcalar: (soId: number, satirlar: { product_id: number; adet: number; notes?: string | null }[]) =>
+    api.put<AtolyeDetay>(`${URL_}/${soId}/gerekli-parcalar`, { satirlar }),
+  /** Seçili cihazlardan TASLAK servis teklifi; stok yetmeyen parça `uyarilar`da. */
+  teklifOlustur: (soIds: number[]) =>
+    api.post<{ quote_id: number; quote_no: string; uyarilar: string[] }>(`${URL_}/teklif-olustur`, {
+      so_ids: soIds,
+    }),
   durum: (soId: number, g: DurumGirdisi) =>
     detayli<AtolyeDetay>(`${URL_}/${soId}/durum`, "POST", g),
   ata: (

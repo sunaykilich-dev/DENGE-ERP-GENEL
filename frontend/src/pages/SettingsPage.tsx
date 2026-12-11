@@ -3,6 +3,7 @@ import { Alert, App, Button, Card, Form, Input, InputNumber, Select, Space, Swit
 import { useEffect } from "react";
 
 import { api, type ApiError } from "../api/client";
+import AtolyeIscilikUcretleri from "../components/AtolyeIscilikUcretleri";
 import IskontoLimitleri from "../components/IskontoLimitleri";
 
 /** Anahtarları kullanıcıya anlamlı başlıklar altında toplar. */
@@ -21,8 +22,11 @@ const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
   },
   {
     baslik: "Satış ve teklif",
-    aciklama: "İskonto limitleri sayfanın altındaki \"İskonto yetkisi\" kartından ayrıca kaydedilir.",
-    anahtarlar: ["teklif_varsayilan_gecerlilik_gun"],
+    aciklama:
+      "İskonto limitleri sayfanın altındaki \"İskonto yetkisi\" kartından ayrıca kaydedilir. " +
+      "Servis teklifi onay eşiği: KDV hariç tutarı bunun altındaki servis teklifi yönetici onayına " +
+      "düşmez (iskonto limiti aşılmışsa yine düşer). 0 = her servis teklifi onaya düşer.",
+    anahtarlar: ["teklif_varsayilan_gecerlilik_gun", "servis_teklif_onay_esigi"],
   },
   {
     baslik: "Servis operasyonu",
@@ -91,6 +95,7 @@ const ETIKET: Record<string, string> = {
   damga_vergisi_oran: "Damga vergisi oranı",
   stopaj_gider_pusulasi_oran: "Gider pusulası stopaj oranı",
   teklif_varsayilan_gecerlilik_gun: "Teklif geçerlilik süresi (gün)",
+  servis_teklif_onay_esigi: "Servis teklifi onay eşiği (TL, KDV hariç)",
   varsayilan_garanti_ay: "Varsayılan garanti süresi (ay)",
   bayi_stok_yaslanma_gun: "Bayi stok yaşlanma uyarısı (gün)",
   kota_uyari_yuzde_1: "Kota uyarısı 1 (%)",
@@ -206,6 +211,7 @@ export default function SettingsPage() {
           Kaydet
         </Button>
         <IskontoLimitleri />
+        <AtolyeIscilikUcretleri />
       </Space>
     </Form>
   );

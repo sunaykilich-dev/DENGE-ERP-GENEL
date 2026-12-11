@@ -43,6 +43,7 @@ markers = [
     "kapsam_taramasi: {id} yollu teknik servis uclarinda kapsam disi 404 taramasi (TS-013)",
     "slow: buyuk veriyle performans olcumu (ornegin takvim/liste < 1 sn); -m 'not slow' ile atlanir",
     "saha_ulasim: saha ulasim/km zorunlulugu ACIK (varsayilan testlerde kapali)",
+    "teklif_onay_esigi: servis teklifi onay esigi ACIK (varsayilan testlerde 0 = kapali)",
     "sirket_ayrimi: sirket suzgeci ve mobilite kapisi GERCEK calisir (varsayilan testlerde notr)",
     "seri_okutma: servis isi seri okutma zorunlulugu ACIK (varsayilan testlerde kapali)",
 ]

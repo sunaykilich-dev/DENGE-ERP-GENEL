@@ -35,7 +35,7 @@ import {
   Typography,
 } from "antd";
 import dayjs from "dayjs";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   type IsParcaHareketi,
@@ -68,18 +68,25 @@ export interface ServisParcalariProps {
   baslik?: string;
   /** Yalnız görüntüleme (ör. salt okunur atölye görünümü). */
   saltOkunur?: boolean;
+  /**
+   * Atölye kartı (2026-12-11): çıkış ve talep yerine tek "Parça kullan"
+   * penceresi — atölye deposundan hemen al ya da depodan iste.
+   */
+  atolye?: boolean;
 }
 
 export default function ServisParcalari({
   soId,
   baslik = "Kullanılan Parçalar",
   saltOkunur = false,
+  atolye = false,
 }: ServisParcalariProps) {
   const { yetkili } = useAuth();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
   const [pencere, setPencere] = useState<ParcaHareketTuru | null>(null);
   const [talepAcik, setTalepAcik] = useState(false);
+  const [kullanAcik, setKullanAcik] = useState(false);
   const [sokulenAcik, setSokulenAcik] = useState(false);
   const sokulenler = useQuery({
     queryKey: ["parca", "sokulen", soId],
@@ -246,7 +253,12 @@ export default function ServisParcalari({
       extra={
         kullanabilir && veri ? (
           <Space wrap>
-            {veri.acik && (
+            {atolye && veri.acik && (
+              <Button type="primary" size="small" onClick={() => setKullanAcik(true)}>
+                Parça kullan
+              </Button>
+            )}
+            {!atolye && veri.acik && (
               <Button type="primary" size="small" onClick={() => setPencere("CIKIS")}>
                 Parça çıkışı
               </Button>
@@ -256,7 +268,7 @@ export default function ServisParcalari({
                 İade
               </Button>
             )}
-            {veri.acik && (
+            {!atolye && veri.acik && (
               <Button size="small" onClick={() => setTalepAcik(true)}>
                 Parça talebi
               </Button>
@@ -406,6 +418,7 @@ export default function ServisParcalari({
         birim={veri?.is_birimi}
         parcaSecenekleri={iadeSecenekleri}
       />
+      {atolye && <ParcaKullanPenceresi acik={kullanAcik} soId={soId} onKapat={() => setKullanAcik(false)} />}
       <TalepPenceresi acik={talepAcik} soId={soId} birim={veri?.is_birimi} onKapat={() => setTalepAcik(false)} />
       <SokulenPenceresi
         acik={sokulenAcik}
@@ -535,6 +548,154 @@ export function SokulenPenceresi({
  * düşer. Birimde tek depo varsa depo alanı çizilmez (sunucu o depoyu seçer);
  * birden çoksa tek seçim istenir. Araç depoları listelenmez.
  */
+/**
+ * Atölye "Parça kullan" (2026-12-11 kullanıcı isteği): parça seçilince işin
+ * biriminin atölye (servis) deposundaki ve ana depolardaki adedi görünür.
+ * - "Atölye deposundan al": stok yeterliyse hemen işe çıkış.
+ * - "Depodan iste": atölye deposuna parça talebi (amir onayı → depocu teslim;
+ *   atölyede yoksa depocu ana depodan getirerek teslim eder). İş isteğe bağlı
+ *   "Parça bekliyor"a alınır, teslimde kendiliğinden Onarımda'ya döner.
+ */
+export function ParcaKullanPenceresi({
+  acik,
+  soId,
+  onKapat,
+}: {
+  acik: boolean;
+  soId: number;
+  onKapat: () => void;
+}) {
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const [form] = Form.useForm<{
+    product_id: number;
+    adet: number;
+    kaynak: "ATOLYE" | "DEPO";
+    isi_beklet?: boolean;
+    notes?: string;
+  }>();
+  const [hata, setHata] = useState<string | null>(null);
+  const urunId = Form.useWatch("product_id", form);
+  const adet = Form.useWatch("adet", form) ?? 1;
+  const kaynak = Form.useWatch("kaynak", form);
+  const stok = useQuery({
+    queryKey: ["parca", "is-stok", soId, urunId],
+    queryFn: () => parcaApi.isParcaStogu(soId, urunId!),
+    enabled: acik && !!urunId,
+  });
+  const atolyeDeposu = (stok.data?.atolye_depolari ?? []).slice().sort((a, b) => b.adet - a.adet)[0];
+  const atolyedeVar = !!atolyeDeposu && atolyeDeposu.adet >= adet;
+  const anaToplam = (stok.data?.ana_depolar ?? []).reduce((t, d) => t + Math.max(d.adet, 0), 0);
+
+  const kaydet = useMutation({
+    mutationFn: async (d: { product_id: number; adet: number; kaynak: string; isi_beklet?: boolean; notes?: string }) => {
+      if (!atolyeDeposu) throw new Error("Bu birimin atölye deposu tanımlı değil");
+      if (d.kaynak === "ATOLYE") {
+        await parcaApi.cikis({
+          service_order_id: soId,
+          depo_id: atolyeDeposu.id,
+          notes: d.notes?.trim() || null,
+          satirlar: [{ product_id: d.product_id, adet: d.adet }],
+        });
+        return "Parça atölye deposundan işe çıkıldı";
+      }
+      const t = await parcaApi.talepAc({
+        service_order_id: soId,
+        product_id: d.product_id,
+        adet: d.adet,
+        depo_id: atolyeDeposu.id,
+        isi_beklet: d.isi_beklet,
+        notes: d.notes?.trim() || null,
+      });
+      return t.durum === "ONAY_BEKLIYOR"
+        ? "Talep amir onayına gönderildi; onaylanınca depo hazırlayıp teslim edecek"
+        : "Talep depoya iletildi";
+    },
+    onSuccess: async (mesaj) => {
+      message.success(mesaj);
+      await qc.invalidateQueries({ queryKey: ["parca"] });
+      await qc.invalidateQueries({ queryKey: ["atolye-detay", soId] });
+      form.resetFields();
+      setHata(null);
+      onKapat();
+    },
+    onError: (e) => setHata(parcaHatasi(e).mesaj),
+  });
+  // Atölye deposunda yetmiyorsa seçenek kendiliğinden "Depodan iste" olur.
+  useEffect(() => {
+    if (stok.data && !atolyedeVar && form.getFieldValue("kaynak") === "ATOLYE") {
+      form.setFieldValue("kaynak", "DEPO");
+    }
+  }, [stok.data, atolyedeVar, form]);
+
+  return (
+    <Modal
+      open={acik}
+      title="Parça kullan"
+      onCancel={() => {
+        setHata(null);
+        onKapat();
+      }}
+      onOk={() => form.submit()}
+      okText={kaynak === "DEPO" ? "Depodan iste" : "Atölye deposundan al"}
+      cancelText="Vazgeç"
+      confirmLoading={kaydet.isPending}
+      destroyOnHidden
+    >
+      {hata && <Alert type="error" showIcon message={hata} style={{ marginBottom: 12 }} />}
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ adet: 1, kaynak: "ATOLYE", isi_beklet: true }}
+        onFinish={(d) => kaydet.mutate(d)}
+      >
+        <Form.Item name="product_id" label="Parça" rules={[{ required: true, message: "Parça seçin" }]}>
+          <ParcaSecici />
+        </Form.Item>
+        <Form.Item name="adet" label="Adet" rules={[{ required: true }]}>
+          <InputNumber min={1} max={1_000_000} precision={0} />
+        </Form.Item>
+        {urunId && stok.data && (
+          <Alert
+            style={{ marginBottom: 12 }}
+            type={atolyedeVar ? "success" : "warning"}
+            showIcon
+            message={
+              atolyeDeposu
+                ? `${atolyeDeposu.ad}: ${atolyeDeposu.adet} adet`
+                : "Bu birimin atölye deposu tanımlı değil"
+            }
+            description={
+              stok.data.ana_depolar.length > 0
+                ? `Ana depo: ${stok.data.ana_depolar.map((d) => `${d.ad} ${Math.max(d.adet, 0)}`).join(", ")}` +
+                  (atolyedeVar ? "" : anaToplam >= adet ? " — depodan isteyin, depo ana depodan getirir." : "")
+                : undefined
+            }
+          />
+        )}
+        <Form.Item name="kaynak" label="Parça nereden?">
+          <Radio.Group>
+            <Space orientation="vertical">
+              <Radio value="ATOLYE" disabled={!!urunId && !!stok.data && !atolyedeVar}>
+                Atölye deposundan al (hemen işe çıkılır)
+              </Radio>
+              <Radio value="DEPO">Depodan iste (talep depoya gider, depo teslim eder)</Radio>
+            </Space>
+          </Radio.Group>
+        </Form.Item>
+        {kaynak === "DEPO" && (
+          <Form.Item name="isi_beklet" valuePropName="checked">
+            <Checkbox>İşi "Parça bekliyor"a al (parça teslim edilince Onarımda'ya döner)</Checkbox>
+          </Form.Item>
+        )}
+        <Form.Item name="notes" label="Not" rules={[{ max: 300 }]}>
+          <Input.TextArea rows={2} maxLength={300} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
 export function TalepPenceresi({
   acik,
   soId,

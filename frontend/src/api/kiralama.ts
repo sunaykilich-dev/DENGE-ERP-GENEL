@@ -688,6 +688,11 @@ export const kiralamaApi = {
   depolar: (sinif: EnvanterSinifi = "HEPSI") => api.get<Depo[]>(`${URL_}/depolar?sinif=${sinif}`),
   ikinciElDepoAc: (g: { kod: string; ad: string; birim?: string | null }) =>
     api.post<Depo>(`${URL_}/depolar/ikinci-el`, g),
+  depoBirlestir: (g: { kaynak_depo_id: number; hedef_depo_id: number; gerekce: string }) =>
+    api.post<{ kaynak: string; hedef: string; seri_adet: number; toplu_adet: number; tasinan_tahsis: number }>(
+      `${URL_}/depolar/birlestir`,
+      g,
+    ),
   musteriIrtibatlari: (musteriId: number) =>
     api.get<{ id: number; ad: string; unvan: string | null }[]>(
       `${URL_}/musteri-irtibatlari?musteri_id=${musteriId}`,

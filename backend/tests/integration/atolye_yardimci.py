@@ -94,7 +94,11 @@ async def teslime_hazirla(client, db, so_id: int) -> None:
     await duzelt(client, so_id, repair_category="PARCA_DEGISIMI", repair_note="Kart değişti")
     await gec(client, so_id, "TEST_KONTROL")
     await duzelt(client, so_id, test_result="GECTI")
-    await gec(client, so_id, "TESLIME_HAZIR")
+    # 2026-12-11: usta "Onarım bitti"; gönderime hazırlık ayrı adım.
+    await gec(client, so_id, "ONARIM_BITTI")
+    # Garanti içi cihaz Onarım bitti'den kendiliğinden gönderime hazır olur (K9).
+    if (await detay(client, so_id))["status"] != "TESLIME_HAZIR":
+        await gec(client, so_id, "TESLIME_HAZIR")
 
 
 def teslim_govdesi(d: dict[str, Any], *, eksik: bool = False, **kw: Any) -> dict[str, Any]:

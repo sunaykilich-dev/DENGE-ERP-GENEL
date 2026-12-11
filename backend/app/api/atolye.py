@@ -25,7 +25,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -73,6 +73,7 @@ from app.services.teknik_servis import (
     atama,
     atolye,
     atolye_rapor,
+    atolye_teklif,
     bekletme,
     gecmis,
     is_emirleri,
@@ -91,6 +92,11 @@ Yazici = Annotated[User, Depends(require_permission("atolye.yaz"))]
 # Kabul (tekli/toplu): atölye ustası (`atolye.yaz`) ya da yalnız kabul yetkili
 # operasyon (`atolye.kabul`, rol testi B4). Teşhis/onarım/teslim Yazici'da kalır.
 Kabulcu = Annotated[User, Depends(require_any_permission("atolye.yaz", "atolye.kabul"))]
+# Durum ucu: usta, operasyon (gönderim hazırlığı) ve muhasebe (irsaliye/fatura); geçişe
+# özgü izin serviste (`atolye.gecis_izni_var_mi`).
+Durumcu = Annotated[
+    User, Depends(require_any_permission("atolye.yaz", "atolye.kabul", "atolye.fatura"))
+]
 Atayici = Annotated[User, Depends(require_permission("atolye.yaz", "servis.planla"))]
 Aktarici = Annotated[User, Depends(require_permission("atolye.gor", "servis_rapor.disaaktar"))]
 
@@ -535,7 +541,11 @@ async def _detay(db, so: ServiceOrder, kayit: WorkshopRecord, user: User, clock)
                 "faaliyet_kirilimi": ozet.faaliyet_kirilimi,
                 "acik_bolum_sayisi": ozet.acik_bolum_sayisi,
             },
+            "durum_sureleri": _durum_sureleri_json(
+                await atolye.durum_sureleri(db, kayit, clock=clock), adlar_=adlar
+            ),
             "teklifler": await atolye.teklifler(db, so),
+            "gerekli_parcalar": (await atolye_teklif.gerekli_parcalar(db, [kayit.id]))[kayit.id],
             "tekrar_gelis": (
                 await atolye.son_onarim(db, kayit.equipment_id, clock, haric_id=kayit.id)
             )
@@ -545,6 +555,28 @@ async def _detay(db, so: ServiceOrder, kayit: WorkshopRecord, user: User, clock)
         }
     )
     return satir
+
+
+def _durum_sureleri_json(ds: atolye.DurumSureleri, *, adlar_: dict) -> dict[str, Any]:
+    return {
+        "dilimler": [
+            {
+                "durum": d.durum,
+                "durum_adi": atolye_rapor.DURUM_ADLARI.get(d.durum, d.durum),
+                "baslangic": d.baslangic,
+                "bitis": d.bitis,
+                "sure_dk": d.sure_dk,
+                "musteri_kaynakli": d.durum in atolye.MUSTERI_KAYNAKLI_DURUMLAR,
+                "baslatan": adlar_.get(d.baslatan_id),
+            }
+            for d in ds.dilimler
+        ],
+        "durum_toplam_dk": ds.durum_toplam_dk,
+        "toplam_dk": ds.toplam_dk,
+        "musteri_bekleme_dk": ds.musteri_bekleme_dk,
+        "net_atolye_dk": ds.net_atolye_dk,
+        "bitti": ds.bitti,
+    }
 
 
 # --- Liste, özet, Excel ------------------------------------------------------------------
@@ -1157,6 +1189,94 @@ async def aksesuarlar(
     return await _detay(db, so, kayit, user, clock)
 
 
+class GerekliParcaIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: int
+    adet: int = Field(ge=1, le=10_000)
+    notes: str | None = Field(default=None, max_length=300)
+
+
+class GerekliParcalarIn(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"satirlar": [{"product_id": 1, "adet": 1}]}]},
+    )
+
+    satirlar: list[GerekliParcaIn] = Field(
+        default_factory=list, max_length=atolye_teklif.GEREKLI_PARCA_UST_SINIR
+    )
+
+
+@router.put("/{so_id}/gerekli-parcalar", response_model=None)
+async def gerekli_parcalar(
+    so_id: int,
+    payload: GerekliParcalarIn,
+    db: DbDep,
+    clock: ClockDep,
+    user: Yazici,
+) -> dict[str, Any]:
+    """Teşhiste onarım için gerekli parçalar (teklife kalem olur; stok hareketi
+    değil). Listenin tamamını değiştirir; teslim/iptal sonrası 409."""
+    so, kayit = await _kapsamli(db, user, so_id)
+    try:
+        await atolye_teklif.gerekli_parcalari_yaz(
+            db,
+            kayit,
+            so,
+            [atolye_teklif.GerekliSatir(s.product_id, s.adet, s.notes) for s in payload.satirlar],
+            user=user,
+            clock=clock,
+        )
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return await _detay(db, so, kayit, user, clock)
+
+
+class TopluTeklifIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"so_ids": [1, 2]}]})
+
+    so_ids: list[int] = Field(min_length=1, max_length=atolye_teklif.TEKLIF_CIHAZ_UST_SINIR)
+
+
+TeklifHazirlayici = Annotated[User, Depends(require_permission("atolye.gor", "teklif.yaz"))]
+
+
+@router.post("/teklif-olustur", response_model=None, status_code=status.HTTP_201_CREATED)
+async def teklif_olustur(
+    payload: TopluTeklifIn, db: DbDep, clock: ClockDep, user: TeklifHazirlayici
+) -> dict[str, Any]:
+    """Seçilen atölye cihazlarından TASLAK servis teklifi (2026-12-11): her cihaz
+    için işçilik + gerekli parçalar seri no / proje ile kalem olur, tutar 0 gelir.
+    Atölye + ana depo stoğu yetmeyen parça `uyarilar`da döner. Farklı müşteri /
+    birim, teşhisi bitmemiş ya da zaten teklifte olan cihaz 409."""
+    from app.services import quotes as teklif_svc
+    from app.services import sirket_kapsami as sirket_kapsam
+
+    try:
+        teklif, uyarilar = await atolye_teklif.teklif_olustur(
+            db,
+            user,
+            payload.so_ids,
+            clock=clock,
+            kapsamli_kayit=lambda so_id: _kapsamli(db, user, so_id),
+            ana_depo_kosulu=sirket_kapsam.depo_kosulu(user),
+        )
+    except teklif_svc.TeklifGirdiHatasi as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    except teklif_svc.TeklifYetkiHatasi as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    except teklif_svc.TeklifKapsamDisi as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except teklif_svc.TeklifKuralHatasi as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"quote_id": teklif.id, "quote_no": teklif.quote_no, "uyarilar": uyarilar}
+
+
 @router.put("/{so_id}/ekipman", response_model=None)
 async def ekipman_duzelt(
     so_id: int,
@@ -1189,7 +1309,7 @@ async def ekipman_duzelt(
 
 @router.post("/{so_id}/durum", response_model=None)
 async def durum(
-    so_id: int, payload: DurumIn, request: Request, db: DbDep, clock: ClockDep, user: Yazici
+    so_id: int, payload: DurumIn, request: Request, db: DbDep, clock: ClockDep, user: Durumcu
 ) -> dict[str, Any]:
     """Tek atölye durum ucu. Yanıt: güncel detay + `uyarilar` (ör. eksik aksesuar)."""
     so, kayit = await _kapsamli(db, user, so_id)

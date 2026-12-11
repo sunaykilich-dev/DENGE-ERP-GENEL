@@ -75,6 +75,7 @@ async def _iki_kayit(client, db, birimli_kullanici_ac):
     await duzelt(client, k2["so_id"], external_returned_at="2026-01-07")
     await gec(client, k2["so_id"], "TEST_KONTROL")
     await duzelt(client, k2["so_id"], test_result="GECTI")
+    await gec(client, k2["so_id"], "ONARIM_BITTI")
     await gec(client, k2["so_id"], "TESLIME_HAZIR")
     await _sure_ekle(db, k1["so_id"], sef_u.id, 60)
     return k1, k2, tedarikci

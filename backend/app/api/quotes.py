@@ -161,6 +161,7 @@ class VersiyonOut(BaseModel):
     rejected_at: datetime | None
     reject_reason: str | None
     decision_channel: str | None
+    reddedilen_isler: list[int] | None = None
     is_locked: bool
     approved_at: datetime | None = None
     approved_by: int | None = None
@@ -986,6 +987,14 @@ async def gonder(
                 "Denge Mobilite"
             ),
             ekler=[(f"{no}.pdf", pdf, "application/pdf")],
+            html=svc.teklif_eposta_html(
+                musteri=musteri.title if musteri else "",
+                no=no,
+                mesaj=payload.mesaj,
+                gecerlilik=v.valid_until,
+                toplam=f"{v.grand_total} {v.currency}",
+                link=link,
+            ),
         )
     except mail.MailKapali as exc:
         # Başarısız deneme görünür olsun: günlük satırı commit edilir, teklif
@@ -1173,6 +1182,9 @@ class KararIn(BaseModel):
     # Kaybedilme nedeni kodu (S2.1, `KAYIP_NEDENLERI`); DIGER'de açıklama
     # (`red_nedeni`) zorunlu. Kodsuz ret DIGER + açıklama sayılır.
     kayip_nedeni_kod: str | None = Field(default=None, max_length=20)
+    # Kısmi kabul (2026-12-11 K6): kabulde müşterinin onaylamadığı cihazların
+    # servis işleri; bunlar onarılmadan iadeye gider, gelir/kota dışında kalır.
+    reddedilen_isler: list[int] = Field(default_factory=list, max_length=200)
 
 
 @router.post("/{teklif_id}/karar", response_model=TeklifOut)
@@ -1200,6 +1212,11 @@ async def karar(
             svc.karar_dogrula(t, v, svc.bugun_yerel(clock), kabul=payload.kabul)
             if payload.kabul:
                 await maliyet.fatura_kilidi_dogrula(db, t)
+        reddedilen = (
+            await svc.kismi_kabul_dogrula(db, t, v, payload.reddedilen_isler)
+            if payload.kabul
+            else []
+        )
         await svc.karar_ver(
             db,
             v,
@@ -1208,6 +1225,7 @@ async def karar(
             kanal="ELLE",
             red_nedeni=payload.red_nedeni,
             kayip_kod=payload.kayip_nedeni_kod,
+            reddedilen_isler=reddedilen,
         )
         if payload.kabul:
             uyarilar = await svc.kabul_sonrasi(db, t, user=user, clock=clock)
@@ -1223,6 +1241,7 @@ async def karar(
             "kanal": "ELLE",
             "neden": payload.red_nedeni,
             "kayip_kod": t.lost_reason_kod if not payload.kabul else None,
+            "reddedilen_isler": v.reddedilen_isler,
         },
         user_id=user.id,
         ip=client_ip(request),

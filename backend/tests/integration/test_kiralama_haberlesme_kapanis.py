@@ -115,8 +115,7 @@ async def test_alti_asama_ve_iki_onayli_kapanis(kisiler, db) -> None:
     k = h["k"]
     yol = f"{URL}/{k['id']}"
 
-    # Haberleşme doğrudan kapatılmaz; kontrolsüz cihaz varken Kontrol edildi'ye geçilmez.
-    assert (await depo_ist.post(f"{yol}/kapat")).status_code == 409
+    # Kontrolsüz cihaz varken Kontrol edildi'ye geçilmez (eski onaylı yol hâlâ çalışır).
     assert k["kontrol_bekleyen"] == 5
     bekleyen = (await depo_ist.get(f"{yol}/kontrol-bekleyen")).json()
     assert sorted(c["id"] for c in bekleyen) == sorted(h["cihazlar"])
@@ -267,3 +266,16 @@ async def test_envanter_girisi_ana_depodan_duser_stok_yoksa_yine_girer(kisiler, 
         },
     )
     assert r.status_code == 400
+
+
+async def test_iade_sonrasi_kaydi_tamamla_dogrudan_kapatir(kisiler, db) -> None:
+    """2026-12-11: iade alınan Haberleşme kiralaması tek adımda kapanır; kontrol ve
+    onay şartı yok, dönen cihazlar depoda Kontrolde kalır."""
+    depo_ist = kisiler["hab_depo"]
+    h = await _iade_alinmis(db, depo_ist, "KT")
+    assert h["k"]["status"] == "DEPOYA_ALINDI"
+    assert "KAPANDI" in h["k"]["sonraki_durumlar"]
+    r = await depo_ist.post(f"{URL}/{h['k']['id']}/kapat")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "KAPANDI"
+    assert (await cihaz_durumlari(db, h["seri"])).get("KONTROLDE") == len(h["cihazlar"])

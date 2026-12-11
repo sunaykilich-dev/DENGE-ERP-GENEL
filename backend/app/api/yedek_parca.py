@@ -270,6 +270,16 @@ class TalepKimlikIn(_Kati):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"talep_id": 1}]})
 
 
+class TalepTeslimIn(_Kati):
+    talep_id: int
+    # 2026-12-11: servis deposunda eksik kalan adet bu ana (stok) depodan alınır.
+    ana_depo_id: int | None = None
+
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra={"examples": [{"talep_id": 1, "ana_depo_id": None}]}
+    )
+
+
 class TalepRedIn(_Kati):
     talep_id: int
     neden: str = Field(min_length=3, max_length=200)
@@ -1296,6 +1306,57 @@ async def acilis(
 # --- Servis işinin parçaları (TS-133) ----------------------------------------------------------
 
 
+async def _ana_depo(db: DbDep, user: User, depo_id: int) -> Warehouse:
+    """Şirket kapsamındaki aktif ana (stok) depo; yoksa 404."""
+    from app.services import sirket_kapsami as sirket_kapsam
+
+    stmt = select(Warehouse).where(Warehouse.id == depo_id, svc.ana_depo_kosulu())
+    depo = await db.scalar(sirket_kapsam.uygula(stmt, sirket_kapsam.depo_kosulu(user)))
+    if depo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ana depo bulunamadı")
+    return depo
+
+
+@router.get("/isler/{so_id}/parca-stok")
+async def is_parca_stogu(so_id: int, product_id: int, db: DbDep, user: IsOkuyucu) -> dict[str, Any]:
+    """Atölye/servis işinde "Parça kullan" penceresi (2026-12-11): seçilen
+    parçanın işin biriminin servis (atölye) depolarındaki ve ana (stok)
+    depolardaki adedi. Araç depoları gösterilmez. Kapsam dışı iş 404."""
+    from app.services import sirket_kapsami as sirket_kapsam
+
+    so = await _is(db, user, so_id)
+    servis = (
+        await db.scalars(
+            select(Warehouse)
+            .where(
+                Warehouse.servis_deposu.is_(True),
+                Warehouse.is_active.is_(True),
+                Warehouse.location_type != "TEKNISYEN",
+                Warehouse.birim == so.birim,
+            )
+            .order_by(Warehouse.name)
+        )
+    ).all()
+    ana = (
+        await db.scalars(
+            sirket_kapsam.uygula(
+                select(Warehouse).where(svc.ana_depo_kosulu()).order_by(Warehouse.name),
+                sirket_kapsam.depo_kosulu(user),
+            )
+        )
+    ).all()
+    return {
+        "atolye_depolari": [
+            {"id": d.id, "ad": d.name, "adet": await svc.bakiye(db, product_id, d.id)}
+            for d in servis
+        ],
+        "ana_depolar": [
+            {"id": d.id, "ad": d.name, "adet": await svc.ana_depo_bakiyesi(db, product_id, d.id)}
+            for d in ana
+        ],
+    }
+
+
 @router.get("/isler/{so_id}/parcalar")
 async def is_parcalari(so_id: int, db: DbDep, user: IsOkuyucu) -> dict[str, Any]:
     """Servis işi / PB formu / atölye detayındaki "Kullanılan Parçalar" (aynı
@@ -1417,7 +1478,8 @@ async def talepler(
     response: Response,
     db: DbDep,
     user: Okuyucu,
-    durum: Annotated[str | None, Query(max_length=12)] = None,
+    # 20: "ONAY_BEKLIYOR" 13 karakter; 12 sınırı "Onay bekliyor" süzgecini 422 ile düşürüyordu.
+    durum: Annotated[str | None, Query(max_length=20)] = None,
     service_order_id: int | None = None,
     benim: bool = False,
     limit: int = Query(default=50, ge=1, le=500),
@@ -1631,7 +1693,7 @@ async def talep_reddet(
 
 @router.post("/talepler/teslim")
 async def talep_teslim(
-    payload: TalepKimlikIn,
+    payload: TalepTeslimIn,
     request: Request,
     db: DbDep,
     clock: ClockDep,
@@ -1639,18 +1701,33 @@ async def talep_teslim(
 ) -> dict[str, Any]:
     """Depo teslimi (`parca.yonet`): onaylı talebin deposundan işe kalan adet
     kadar çıkış; talep KARSILANDI. Talep/depo kapsam dışı 404; onaysız talep,
-    depo bilgisi olmayan eski talep ya da yetersiz stok 409."""
+    depo bilgisi olmayan eski talep ya da yetersiz stok 409.
+
+    `ana_depo_id` verilirse servis deposunda eksik kalan adet önce o ana depodan
+    alınır (ana depo şirket kapsamı dışıysa 404, eksiye inmez → 409)."""
     talep = await _talep_getir(db, user, payload.talep_id)
     if talep.warehouse_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Talepte depo yok; parçayı Çıkış ile verin")
     depo = await _depo(db, user, talep.warehouse_id)
+    if payload.ana_depo_id is not None:
+        await _ana_depo(db, user, payload.ana_depo_id)
     try:
-        hareketler = await svc.talep_teslim(db, talep, depo=depo, user=user, clock=clock)
+        hareketler = await svc.talep_teslim(
+            db, talep, depo=depo, user=user, clock=clock, ana_depo_id=payload.ana_depo_id
+        )
     except _HATALAR as exc:
         raise _hata(exc) from exc
     so = await db.get(ServiceOrder, talep.service_order_id) if talep.service_order_id else None
     eylem = "cikis" if so is not None else "transfer"
-    await _denetim(db, request, user, eylem, hareketler, so_no=so.so_no if so else None)
+    await _denetim(
+        db,
+        request,
+        user,
+        eylem,
+        hareketler,
+        so_no=so.so_no if so else None,
+        ana_depo_id=payload.ana_depo_id,
+    )
     await db.commit()
     await db.refresh(talep)
     return {

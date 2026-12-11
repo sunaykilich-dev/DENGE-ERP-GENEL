@@ -89,6 +89,7 @@ const ISLEM_ADLARI = {
   bulundu: "Bulundu",
   hurda: "Hurdaya ayır",
   cikis: "Envanterden çıkar (satış / yedek parça)",
+  birlestir: "Depoları birleştir",
 } as const;
 const zaman = (d?: string | null) => (d ? dayjs(d).format("DD.MM.YYYY HH:mm") : "—");
 const hataMesaji = (e: unknown) => (e as Error).message;
@@ -1035,8 +1036,9 @@ function KatalogEklePenceresi({ onKapat, onBitti }: { onKapat: () => void; onBit
 // --- İşlemler (giriş, toplu giriş, toplu transfer/kontrol/hurda) ------------------
 
 function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
+  const { yetkili } = useAuth();
   const [pencere, setPencere] = useState<
-    null | "giris" | "toplu" | "transfer" | "kontrol" | "hurda" | "bulundu" | "cikis"
+    null | "giris" | "toplu" | "transfer" | "kontrol" | "hurda" | "bulundu" | "cikis" | "birlestir"
   >(null);
   const kapat = () => setPencere(null);
   const bitti = () => {
@@ -1061,6 +1063,9 @@ function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
             { key: "bulundu", label: ISLEM_ADLARI.bulundu },
             { key: "hurda", label: ISLEM_ADLARI.hurda, danger: true },
             { key: "cikis", label: ISLEM_ADLARI.cikis, danger: true },
+            ...(yetkili("kiralama.sil")
+              ? [{ type: "divider" as const }, { key: "birlestir", label: ISLEM_ADLARI.birlestir }]
+              : []),
           ],
           onClick: ({ key }) => setPencere(key as keyof typeof ISLEM_ADLARI),
         }}
@@ -1076,6 +1081,7 @@ function EnvanterIslemleri({ onBitti }: { onBitti: () => void }) {
       {pencere === "hurda" && <HurdaPenceresi onKapat={kapat} onBitti={bitti} />}
       {pencere === "bulundu" && <BulunduPenceresi onKapat={kapat} onBitti={bitti} />}
       {pencere === "cikis" && <CikisPenceresi cihazlar={[]} onKapat={kapat} onBitti={bitti} />}
+      {pencere === "birlestir" && <BirlestirPenceresi onKapat={kapat} onBitti={bitti} />}
     </Space>
   );
 }
@@ -1568,6 +1574,46 @@ export function KontrolPenceresi({
           </Form.Item>
         </Form>
       )}
+    </Modal>
+  );
+}
+
+/** İki kiralama deposunu birleştirir (2026-12-11, yalnız `kiralama.sil`). */
+function BirlestirPenceresi({ onKapat, onBitti }: { onKapat: () => void; onBitti: () => void }) {
+  const [form] = Form.useForm<{ kaynak: number; hedef: number; gerekce: string }>();
+  const islem = useIslem(onBitti, "Depolar birleştirildi");
+  return (
+    <Modal open title="Depoları birleştir" onCancel={onKapat} onOk={() => form.submit()} okText="Birleştir" cancelText="Vazgeç" confirmLoading={islem.isPending} destroyOnHidden>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+        Kaldırılacak depodaki bütün cihazlar ve adetler (Hazır, Kontrolde, Hazır değil) kalacak depoya transfer
+        hareketiyle taşınır, bekleyen tahsisler de oraya geçer; kaldırılan depo pasife alınır. Geçmiş hareketler
+        silinmez. Kiradaki cihazlar iadede kalacak depoya alınır.
+      </Typography.Paragraph>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(v) => islem.mutate(() => kiralamaApi.depoBirlestir({ kaynak_depo_id: v.kaynak, hedef_depo_id: v.hedef, gerekce: v.gerekce.trim() }))}
+      >
+        <Form.Item name="kaynak" label="Kaldırılacak depo" rules={[{ required: true }]}>
+          <DepoSecici sinif="HEPSI" />
+        </Form.Item>
+        <Form.Item
+          name="hedef"
+          label="Kalacak depo"
+          dependencies={["kaynak"]}
+          rules={[
+            { required: true },
+            ({ getFieldValue }) => ({
+              validator: (_, v) => (v && v === getFieldValue("kaynak") ? Promise.reject(new Error("İki farklı depo seçin")) : Promise.resolve()),
+            }),
+          ]}
+        >
+          <DepoSecici sinif="HEPSI" />
+        </Form.Item>
+        <Form.Item name="gerekce" label="Gerekçe" rules={[{ required: true, whitespace: true }]}>
+          <Input maxLength={300} placeholder="Ör. aynı depo iki kodla açılmış" />
+        </Form.Item>
+      </Form>
     </Modal>
   );
 }

@@ -203,7 +203,25 @@ class KiralamaAktarimProfili(Profil):
                             r.hatalar.append(f"{depo.code} {depo.birim} biriminin deposu")
                     else:
                         ad = clean_cell(ham.get("depo_adi"))
-                        if not ad:
+                        # 2026-12-11: birimin kiralama deposu varken dosyadaki farklı
+                        # kod ikinci bir depo açmasın (KIR-HAB / KRL-HAB ikiliği).
+                        mevcut = await db.scalar(
+                            select(Warehouse.code)
+                            .where(
+                                Warehouse.kiralama_deposu.is_(True),
+                                Warehouse.is_active.is_(True),
+                                Warehouse.ikinci_el.is_(False),
+                                Warehouse.birim == birim,
+                            )
+                            .order_by(Warehouse.id)
+                            .limit(1)
+                        )
+                        if mevcut is not None:
+                            r.hatalar.append(
+                                f"Kiralama deposu {depo_kodu} yok; bu birimin deposu {mevcut}. "
+                                f"Dosyada {mevcut} yazın"
+                            )
+                        elif not ad:
                             r.hatalar.append(f"Kiralama deposu {depo_kodu} yok; Depo Adı gerekli")
                         elif yeni_depolar.setdefault(depo_kodu, (ad, birim)) != (ad, birim):
                             r.hatalar.append(f"Depo {depo_kodu} dosyada farklı ad/birimle")

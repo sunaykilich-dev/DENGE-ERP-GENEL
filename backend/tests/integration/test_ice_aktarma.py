@@ -1497,3 +1497,62 @@ class TestKiralamaAktarimProfili:
         # Kiralama formunun kataloğu artık dolu.
         kat = (await client.get("/api/kiralama/katalog?birim=BARIYER&aktif=true")).json()
         assert [k["product_id"] for k in kat] == [bry_id]
+
+    async def test_birimin_deposu_varken_yeni_kod_ikinci_depo_acmaz(
+        self, client, kullanici_ac, urun_ac, db
+    ):
+        """2026-12-11: KIR-HAB varken dosyadaki KRL-HAB ikinci depo açmaz, hata verir."""
+        from app.models import Warehouse
+
+        await urun_ac("TLS.2", "YOK", type="AKSESUAR", sirket="TELEKOM")
+        db.add(
+            Warehouse(
+                code="KIR-HAB",
+                name="Haberleşme Kiralama Deposu",
+                birim="HABERLESME",
+                kiralama_deposu=True,
+            )
+        )
+        await db.commit()
+        await _giris(client, kullanici_ac)
+        basliklar = [
+            "Ürün Kodu",
+            "Ürün Adı",
+            "Şirket",
+            "Kiralama Birimi",
+            "Kategori",
+            "Kiralama Deposu",
+            "Kiralama Deposu Adı",
+            "Seri No",
+            "Adet",
+            "Durum",
+        ]
+        r = await _yukle(
+            client,
+            "kiralama_aktarim",
+            xlsx(
+                [
+                    basliklar,
+                    [
+                        "TLS.2",
+                        "",
+                        "",
+                        "HABERLESME",
+                        "Telsiz",
+                        "KRL-HAB",
+                        "Haberleşme Kiralama",
+                        "SN-77",
+                        "",
+                        "",
+                    ],
+                ]
+            ),
+        )
+        s = r.json()["satirlar"]
+        assert any("bu birimin deposu KIR-HAB" in h for h in s[0]["hatalar"]), s[0]
+        assert (
+            await db.scalar(
+                select(func.count()).select_from(Warehouse).where(Warehouse.code == "KRL-HAB")
+            )
+            == 0
+        )

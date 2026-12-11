@@ -47,6 +47,13 @@ class AcikKalem(BaseModel):
     line_total: Decimal
 
 
+class AcikCihaz(BaseModel):
+    """Toplu atölye teklifinde cihaz bazında karar seçeneği (2026-12-11 K6)."""
+
+    so_id: int
+    ad: str
+
+
 class AcikTeklif(BaseModel):
     """Müşteriye gösterilen alanlar — başka hiçbir şey."""
 
@@ -63,6 +70,9 @@ class AcikTeklif(BaseModel):
     kalemler: list[AcikKalem]
     durum: str
     karar_verilebilir: bool
+    # Birden çok cihazlı servis teklifinde: müşteri bir kısmını reddedebilir.
+    cihazlar: list[AcikCihaz] = []
+    reddedilen_isler: list[int] = []
     uyari: str | None = None
     # Künye PDF'tekiyle aynı kuraldan (rol testi 2026-11-20): Elektronik
     # teklifinin müşteri sayfasında Mobilite logosu/adı görünmez.
@@ -144,13 +154,32 @@ async def goruntule(token: Jeton, request: Request, db: DbDep, clock: ClockDep) 
         ],
         durum=t.status if guncel_mi else "REVIZE_EDILDI",
         karar_verilebilir=_karar_verilebilir(t, v, clock.now().date()),
+        cihazlar=_cihazlar(v) if svc.birimli_mi(t) else [],
+        reddedilen_isler=list(v.reddedilen_isler or []),
         uyari=None if guncel_mi else "Bu teklifin güncel bir sürümü var; karar verilemez.",
     )
+
+
+def _cihazlar(v: QuoteVersion) -> list[AcikCihaz]:
+    """Kalemlerin servis işlerinden cihaz listesi; ad işçilik kaleminden
+    ("Bakım onarım işçilik — AT-… · cihaz · Seri: …"). Tek cihazda boş."""
+    adlar: dict[int, str] = {}
+    for k in sorted(v.lines, key=lambda x: (x.sort_order, x.id)):
+        if k.service_order_id is None:
+            continue
+        ad = k.description.split(" — ", 1)[-1] if k.item_type == "ISCILIK" else None
+        if k.service_order_id not in adlar or (ad and k.item_type == "ISCILIK"):
+            adlar[k.service_order_id] = ad or adlar.get(k.service_order_id) or k.description
+    if len(adlar) < 2:
+        return []
+    return [AcikCihaz(so_id=i, ad=a[:200]) for i, a in adlar.items()]
 
 
 class AcikKararIn(BaseModel):
     kabul: bool
     red_nedeni: str | None = Field(default=None, max_length=300)
+    # Kısmi kabul: onaylanmayan cihazların `cihazlar[].so_id` değerleri.
+    reddedilen_isler: list[int] = Field(default_factory=list, max_length=200)
 
 
 @router.post("/{token}/karar", response_model=AcikTeklif)
@@ -167,6 +196,12 @@ async def karar(
         )
     if not payload.kabul and not payload.red_nedeni:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Red nedeni seçilmelidir")
+    reddedilen: list[int] = []
+    if payload.kabul and payload.reddedilen_isler:
+        try:
+            reddedilen = await svc.kismi_kabul_dogrula(db, t, v, payload.reddedilen_isler)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
     try:
         if payload.kabul and svc.birimli_mi(t):
@@ -180,6 +215,7 @@ async def karar(
             clock=clock,
             kanal="LINK",
             red_nedeni=payload.red_nedeni,
+            reddedilen_isler=reddedilen,
         )
         # Birimli teklif: gelir aktarımı, PB düzeltici işi, teklif beklemesi.
         # Linkte kullanıcı yoktur: denetim ve olaylar `user_id=None` (E07-16).
@@ -197,7 +233,12 @@ async def karar(
         "karar",
         entity_id=t.id,
         # Müşterinin yazdığı neden serbest metindir → DIGER + açıklama (S2.1).
-        new_value={"kabul": payload.kabul, "kanal": "LINK", "neden": payload.red_nedeni},
+        new_value={
+            "kabul": payload.kabul,
+            "kanal": "LINK",
+            "neden": payload.red_nedeni,
+            "reddedilen_isler": reddedilen or None,
+        },
         ip=client_ip(request),
     )
     await db.commit()
