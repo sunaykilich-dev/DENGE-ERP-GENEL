@@ -17,7 +17,7 @@ içindeki kapanış akışını (Kontrol edildi → İşi tamamla → takım lid
 ## K2 — Haberleşme için tek kiralama deposu
 - Excel aktarımında dosyadaki "KRL-HAB" kodu bulunamadığı için ikinci bir
   "Haberleşme Kiralama Deposu" açılmıştı; envanter girişinde iki depo görünüyordu.
-- Migration `fdc000000001`: KRL-HAB ve KIR-HAB ikisi de aktifse KRL-HAB'daki seri cihazlar ve
+- Migration `fdf000000001`: KRL-HAB ve KIR-HAB ikisi de aktifse KRL-HAB'daki seri cihazlar ve
   toplu bakiyeler TRANSFER hareketiyle KIR-HAB'a taşınır, sevk bekleyen tahsisler çevrilir,
   KRL-HAB pasife alınır. Defter geçmişi değişmez.
 - Aktarım artık bilinmeyen depo kodu için yeni depo açmaz; birimin deposunu yazmasını ister.
@@ -47,7 +47,7 @@ gelecekse istek depoya yönlensin, depolarla koordine olunsun.
 
 ## K4 — Atölye teklif aşaması ("DENGE ERP GELİŞTİRME.docx" maddeleri)
 - **Gerekli parçalar:** usta teşhiste "Teşhis / onarım" sekmesinde onarım için gerekli
-  parçaları girer (yeni tablo `atolye_gerekli_parcalar`, migration `fdd000000001`). Stok
+  parçaları girer (yeni tablo `atolye_gerekli_parcalar`, migration `fdg000000001`). Stok
   hareketi değildir; atölye ve ana depo adedi yanında görünür.
 - **Toplu teklif:** operasyon uzmanı atölye listesinde aynı müşterinin teşhiste / onay
   bekleyen cihazlarını seçer → **Teklif oluştur**. TASLAK birimli servis teklifi açılır:
@@ -87,7 +87,7 @@ gelecekse istek depoya yönlensin, depolarla koordine olunsun.
   sayfasında her cihaz işaretli gelir; işareti kaldırılan reddedilir. Ekip "Kabul
   edildi" dediğinde de aynı seçim sorulur.
 - Reddedilen cihazlar teklif sürümünde tutulur (`quote_versions.reddedilen_isler`,
-  migration `fde000000001`). Bu cihazlar "Reddedildi" olur ve kendiliğinden
+  migration `fdh000000001`). Bu cihazlar "Reddedildi" olur ve kendiliğinden
   **Onarılmadan iade**ye geçer. Gelirleri işe aktarılmaz, parça kotası düşmez.
 - Tüm cihazları reddetmek kısmi kabul değildir (400): teklif reddedilir.
 
