@@ -124,6 +124,7 @@ from app.models.settlement import (
 )
 from app.models.sim import SimCard, SimDeviceHistory, SimPlanHistory
 from app.models.stock import (
+    DepoLokasyonu,
     DeviceCustodyHistory,
     StockMovement,
     Transfer,
@@ -186,6 +187,7 @@ __all__ = [
     "Warehouse",
     "TransferItem",
     "Transfer",
+    "DepoLokasyonu",
     "DeviceCustodyHistory",
     "StockMovement",
     "WorkOrderItem",

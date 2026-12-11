@@ -9,6 +9,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.api import accounts as accounts_api
+from app.api import alt_stoklar as alt_stoklar_api
 from app.api import ana_panel as ana_panel_api
 from app.api import ana_panel_duzeni as ana_panel_duzeni_api
 from app.api import atolye as atolye_api
@@ -221,6 +222,7 @@ def create_app() -> FastAPI:
     app.include_router(workorders_api.router, dependencies=MOBILITE_KAPISI)
     app.include_router(settlements_api.router, dependencies=MOBILITE_KAPISI)
     app.include_router(stock_api.router)
+    app.include_router(alt_stoklar_api.router)
     # Teklif uçları mobilite (birimsiz) ve servis (birimli) teklifinin ORTAK ucu:
     # şirket kuralı yönlendiricide değil `services/quotes._sirket_kosulu`'nda.
     app.include_router(quotes_api.router)

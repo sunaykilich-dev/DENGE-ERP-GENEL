@@ -28,7 +28,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     literal_column,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID, ExcludeConstraint
@@ -64,6 +66,72 @@ TRANSFER_DURUMLARI = ("TASLAK", "YOLDA", "TESLIM_EDILDI", "IPTAL")
 
 _ARALIK = literal_column("tstzrange(valid_from, valid_to, '[)')")
 
+# --- Lokasyon ve alt stok (KARARLAR 2026-12-11 K1, .yerel_notlar/STOK_KURGUSU) ---
+# Alt stok = lokasyon × şirket × amaç. Şirket deponun BİRİMİNDEN türetilir
+# (`birim_sirketleri`; ayrı kolon yok, iki kaynak ayrışmasın). Amaç deponun
+# hangi defterle yürüdüğünü de belirler: SATIŞ/DEMO genel stok defteri,
+# KİRALIK/İKİNCİ EL kiralık envanter, SERVİS PARÇA yedek parça defteri.
+# Eski üç bayrak (`servis_deposu`, `kiralama_deposu`, `ikinci_el`) bütün
+# modüllerde kullanıldığı için KALIR; amaçla tutarlılığı şemada kilitli
+# (`ck_warehouse_uyum_amac`).
+DEPO_AMACLARI: dict[str, str] = {
+    "SATIS": "Satış",
+    "KIRALIK": "Kiralık",
+    "SERVIS_PARCA": "Servis parça",
+    "DEMO": "Demo / Numune",
+    "IKINCI_EL": "İkinci el",
+}
+
+
+def amac_bayraklari(amac: str) -> dict[str, bool]:
+    """Amacın eski üç bayraktaki karşılığı (tek kaynak: CHECK ve yazıcılar)."""
+    return {
+        "servis_deposu": amac == "SERVIS_PARCA",
+        "kiralama_deposu": amac in ("KIRALIK", "IKINCI_EL"),
+        "ikinci_el": amac == "IKINCI_EL",
+    }
+
+
+def bayraklardan_amac(servis_deposu: bool, kiralama_deposu: bool, ikinci_el: bool) -> str:
+    if servis_deposu:
+        return "SERVIS_PARCA"
+    if kiralama_deposu:
+        return "IKINCI_EL" if ikinci_el else "KIRALIK"
+    return "SATIS"
+
+
+AMAC_BAYRAK_KISITI = (
+    "(amac = 'SERVIS_PARCA') = servis_deposu "
+    "AND (amac IN ('KIRALIK', 'IKINCI_EL')) = kiralama_deposu "
+    "AND (amac = 'IKINCI_EL') = ikinci_el"
+)
+
+
+class DepoLokasyonu(Base, PkMixin, TimestampMixin):
+    """Fiziksel depo yeri: Küçükbakkalköy, Ümraniye Şerif Ali, Yalova (K1).
+
+    Müşteri "lokasyonu" (tesis, `addresses`) ile karışmasın diye adı
+    "depo lokasyonu". Teknisyen araç deposu bir lokasyona bağlı DEĞİLDİR
+    (aracın kendisi yerdir). `merkez`: yeri belirtilmeden açılan depo
+    (eski içe aktarma/servis uçları) buraya bağlanır; en çok bir merkez.
+    """
+
+    __tablename__ = "depo_lokasyonlari"
+    __table_args__ = (
+        UniqueConstraint("kod", name="uq_depo_lokasyon_kod"),
+        Index("uq_depo_lokasyon_merkez", "merkez", unique=True, postgresql_where=text("merkez")),
+    )
+
+    kod: Mapped[str] = mapped_column(String(12))
+    ad: Mapped[str] = mapped_column(String(100))
+    adres: Mapped[str | None] = mapped_column(String(300))
+    merkez: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), default=False, nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("true"), default=True, nullable=False
+    )
+
 
 class Warehouse(Base, PkMixin, TimestampMixin):
     """Depo/lokasyon tanımı — merkez, bölge ve teknisyen araç stoğu.
@@ -91,6 +159,13 @@ class Warehouse(Base, PkMixin, TimestampMixin):
         CheckConstraint(
             "NOT servis_deposu OR birim IS NOT NULL", name="ck_warehouse_servis_birim_zorunlu"
         ),
+        # Lokasyon/alt stok (fdi000000001).
+        CheckConstraint(
+            "amac IN (" + ", ".join(f"'{a}'" for a in DEPO_AMACLARI) + ")",
+            name="ck_warehouse_amac",
+        ),
+        CheckConstraint(AMAC_BAYRAK_KISITI, name="ck_warehouse_uyum_amac"),
+        Index("ix_warehouse_lokasyon", "lokasyon_id"),
     )
 
     code: Mapped[str] = mapped_column(String(20))
@@ -114,6 +189,36 @@ class Warehouse(Base, PkMixin, TimestampMixin):
     ikinci_el: Mapped[bool] = mapped_column(
         Boolean, server_default=text("false"), default=False, nullable=False
     )
+    # --- Lokasyon ve alt stok (fdi000000001) --------------------------------
+    # NULL: teknisyen araç deposu ya da merkez tanımlanmamış ortam.
+    lokasyon_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("depo_lokasyonlari.id", ondelete="RESTRICT", name="fk_warehouse_lokasyon"),
+    )
+    # Verilmezse bayraklardan türetilir (`_depo_varsayilanlari`): eski depo
+    # açan yollar (servis deposu, ikinci el, içe aktarma) değişmeden çalışır.
+    amac: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+@event.listens_for(Warehouse, "before_insert")
+def _depo_varsayilanlari(mapper, connection, hedef: Warehouse) -> None:
+    """Amaç verilmemişse bayraklardan; lokasyon verilmemişse merkez (K1).
+
+    Amaç verilmişse bayraklar ondan yazılır — ikisi birden verilip çelişirse
+    `ck_warehouse_uyum_amac` reddeder. Araç deposu lokasyonsuz kalır.
+    """
+    if hedef.amac is None:
+        hedef.amac = bayraklardan_amac(
+            bool(hedef.servis_deposu), bool(hedef.kiralama_deposu), bool(hedef.ikinci_el)
+        )
+    else:
+        for alan, deger in amac_bayraklari(hedef.amac).items():
+            if getattr(hedef, alan) is None:
+                setattr(hedef, alan, deger)
+    if hedef.lokasyon_id is None and hedef.location_type != "TEKNISYEN":
+        hedef.lokasyon_id = connection.scalar(
+            select(DepoLokasyonu.id).where(DepoLokasyonu.merkez.is_(True))
+        )
 
 
 class DeviceCustodyHistory(Base, PkMixin, TimestampMixin):

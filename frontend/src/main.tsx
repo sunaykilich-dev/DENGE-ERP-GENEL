@@ -20,6 +20,7 @@ import GelisimKartimPage from "./pages/GelisimKartimPage";
 import IkBelgelerPage from "./pages/IkBelgelerPage";
 import KiralamalarPage from "./pages/KiralamalarPage";
 import KiralikEnvanterPage from "./pages/KiralikEnvanterPage";
+import DepolarPage from "./pages/DepolarPage";
 import KiralamaDepoPage from "./pages/KiralamaDepoPage";
 import EtiketTeslimPage from "./pages/EtiketTeslimPage";
 import OperasyonMerkeziPage from "./pages/OperasyonMerkeziPage";
@@ -156,6 +157,7 @@ function KorumaliUygulama() {
         <Route path="/raporlar" element={<RaporlarPage />} />
         <Route path="/kvkk" element={<KvkkPage />} />
         <Route path="/stok" element={<StokPage />} />
+        <Route path="/depolar" element={<DepolarPage />} />
         <Route path="/teklifler" element={<TekliflerPage />} />
         <Route path="/tekliflerim" element={<TekliflerimPage />} />
         <Route path="/satislarim" element={<SatislarimPage />} />

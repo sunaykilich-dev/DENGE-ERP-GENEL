@@ -88,7 +88,12 @@ UYGULANABILIR = ("SAYILMADI", "EKSIK", "FAZLA")
 
 
 def _depo_kosulu(stmt: Select, user: User) -> Select:
-    return kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
+    from app.services.alt_stok import bariyer_kosulu
+
+    stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
+    # Bariyer kuralı (KARARLAR 2026-12-11 K5).
+    kosul = bariyer_kosulu(user, Warehouse.birim)
+    return stmt if kosul is None else stmt.where(kosul)
 
 
 def sayim_sorgusu(user: User) -> Select:

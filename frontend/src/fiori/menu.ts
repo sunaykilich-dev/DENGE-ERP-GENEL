@@ -197,7 +197,7 @@ export const MENU_AGACI: MenuOgesi[] = [
   grup(
     "depo",
     "Depo",
-    [sayfa("/yedek-parca"), sayfa("/servis-ekipman"), sayfa("/stok"), sayfa("/hatlar")],
+    [sayfa("/depolar"), sayfa("/yedek-parca"), sayfa("/servis-ekipman"), sayfa("/stok"), sayfa("/hatlar")],
     { ikon: DatabaseOutlined },
   ),
   grup(

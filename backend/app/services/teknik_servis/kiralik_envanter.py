@@ -157,14 +157,24 @@ def birim_dogrula(birim: str | None) -> str:
 # --- Kapsam ------------------------------------------------------------------------
 
 
+def _bariyer(stmt: Select, user: User, sutun) -> Select:
+    """Bariyer kuralı (KARARLAR 2026-12-11 K5, `services/alt_stok.py`)."""
+    from app.services.alt_stok import bariyer_kosulu
+
+    kosul = bariyer_kosulu(user, sutun)
+    return stmt if kosul is None else stmt.where(kosul)
+
+
 def kiralik_kosulu(stmt: Select, user: User) -> Select:
-    """Seri kiralık cihaz listesine birim kapsamı (birim NOT NULL)."""
-    return kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False, havuz=True)
+    """Seri kiralık cihaz listesine birim kapsamı (birim NOT NULL) + bariyer kuralı."""
+    stmt = kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False, havuz=True)
+    return _bariyer(stmt, user, RentalAsset.birim)
 
 
 def katalog_kosulu(stmt: Select, user: User) -> Select:
-    """Katalog profili (ve toplu stok) için birim kapsamı."""
-    return kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True)
+    """Katalog profili (ve toplu stok) için birim kapsamı + bariyer kuralı."""
+    stmt = kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True)
+    return _bariyer(stmt, user, RentalCatalogItem.birim)
 
 
 async def kapsamli_kiralik(
@@ -393,6 +403,7 @@ async def kiralama_depolari(
     if ikinci_el is not None:
         stmt = stmt.where(Warehouse.ikinci_el.is_(ikinci_el))
     stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
+    stmt = _bariyer(stmt, user, Warehouse.birim)
     return list((await db.scalars(stmt.order_by(Warehouse.code))).all())
 
 
