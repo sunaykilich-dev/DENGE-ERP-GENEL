@@ -9,8 +9,8 @@ from sqlalchemy.dialects.postgresql import ARRAY
 
 from alembic import op
 
-revision = "fde000000001"
-down_revision = "fdd000000001"
+revision = "fdh000000001"
+down_revision = "fdg000000001"
 branch_labels = None
 depends_on = None
 

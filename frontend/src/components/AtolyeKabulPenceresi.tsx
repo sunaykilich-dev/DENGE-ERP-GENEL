@@ -322,9 +322,13 @@ function CihazAlanlari({
 }
 
 /**
- * Model seçimi: markanın kayıtlı modelleri. `atolye.model_ekle` izni olan
- * kullanıcı, listede olmayan adı yazıp "ekle" seçeneğiyle listeye ekler.
- * Değer düz model adıdır (sunucu serbest metni de kabul eder).
+ * Model: serbest metin + markanın kayıtlı modellerinden öneri (2026-12-09).
+ *
+ * Eskiden yalnız listedeki model seçilebiliyordu; listede olmayan modeli ancak
+ * `atolye.model_ekle` sahibi ekleyebiliyordu ve kabul yapan kişi bekliyordu.
+ * Çok çeşitli model geldiği için artık yazılan her ad kabul edilir (sunucu
+ * zaten serbest metin alır, en çok 80 karakter). Liste yalnız yazımı
+ * kolaylaştırır; `atolye.model_ekle` sahibi yazdığı adı listeye de ekleyebilir.
  */
 function ModelSecici({
   marka,
@@ -338,7 +342,6 @@ function ModelSecici({
   const { message } = App.useApp();
   const { yetkili } = useAuth();
   const qc = useQueryClient();
-  const [arama, setArama] = useState("");
   const temizMarka = marka?.trim() || "";
   const liste = useQuery({
     queryKey: ["atolye-modeller", temizMarka.toLocaleLowerCase("tr")],
@@ -350,51 +353,36 @@ function ModelSecici({
     mutationFn: (model: string) => atolyeApi.modelEkle(temizMarka, model),
     onSuccess: (m) => {
       void qc.invalidateQueries({ queryKey: ["atolye-modeller"] });
-      message.success(`Model eklendi: ${m.model}`);
+      message.success(`Model listeye eklendi: ${m.model}`);
       onChange?.(m.model);
-      setArama("");
     },
     onError: (e: Error) => void message.error(e.message),
   });
   const adlar = (liste.data ?? []).map((m) => m.model);
-  // Eski kayıttan gelen ya da listede olmayan değer de görünsün.
-  if (value && !adlar.some((a) => a.toLocaleLowerCase("tr") === value.toLocaleLowerCase("tr")))
-    adlar.unshift(value);
-  const yazilan = arama.trim();
-  const eklenebilir =
-    yetkili("atolye.model_ekle") &&
-    !!temizMarka &&
-    !!yazilan &&
-    !adlar.some((a) => a.toLocaleLowerCase("tr") === yazilan.toLocaleLowerCase("tr"));
+  const yazilan = (value ?? "").trim();
+  const kucuk = yazilan.toLocaleLowerCase("tr");
+  const listede = adlar.some((a) => a.toLocaleLowerCase("tr") === kucuk);
+  const eklenebilir = yetkili("atolye.model_ekle") && !!temizMarka && !!yazilan && !listede;
   const EKLE = "__yeni_model__";
+  const oneriler = adlar.filter((a) => !kucuk || a.toLocaleLowerCase("tr").includes(kucuk));
   return (
-    <Select
-      showSearch={{
-        searchValue: arama,
-        onSearch: setArama,
-        filterOption: (girdi, o) =>
-          o?.value === EKLE ||
-          String(o?.value ?? "").toLocaleLowerCase("tr").includes(girdi.toLocaleLowerCase("tr")),
-      }}
+    <AutoComplete
+      value={value}
+      placeholder="Model (yazın ya da listeden seçin)"
       allowClear
-      value={value || undefined}
-      placeholder={temizMarka ? "Model" : "Önce marka"}
-      disabled={!temizMarka && !value}
-      loading={liste.isFetching || ekle.isPending}
-      notFoundContent={
-        yazilan ? "Listede yok — model ekleme yetkisi olan kişi ekleyebilir" : "Bu markada kayıtlı model yok"
-      }
+      maxLength={80}
       options={[
-        ...adlar.map((a) => ({ value: a, label: a })),
-        ...(eklenebilir ? [{ value: EKLE, label: <Typography.Link>+ "{yazilan}" modelini ekle</Typography.Link> }] : []),
+        ...oneriler.map((a) => ({ value: a, label: a })),
+        ...(eklenebilir
+          ? [{ value: EKLE, label: <Typography.Link>+ "{yazilan}" modelini listeye ekle</Typography.Link> }]
+          : []),
       ]}
       onChange={(v: string | undefined) => {
         if (v === EKLE) {
           ekle.mutate(yazilan);
           return;
         }
-        onChange?.(v);
-        setArama("");
+        onChange?.(v || undefined);
       }}
       popupMatchSelectWidth={false}
     />

@@ -1270,6 +1270,7 @@ function KalemTahsisTablosu({ k, cozebilir, onCoz }: { k: KiralamaKarti; cozebil
           { title: "Sevk", dataIndex: "sevk", width: 70, align: "right" },
           { title: "İade", dataIndex: "iade", width: 70, align: "right" },
           { title: "Kayıp", dataIndex: "kayip", width: 70, align: "right", render: (v: number) => (v ? <Tag color="red">{v}</Tag> : 0) },
+          { title: "Satış", dataIndex: "satis", width: 70, align: "right", render: (v: number) => (v ? <Tag color="gold">{v}</Tag> : 0) },
           {
             title: "Aksesuarlar",
             dataIndex: "aksesuarlar",
@@ -1308,6 +1309,7 @@ function KalemTahsisTablosu({ k, cozebilir, onCoz }: { k: KiralamaKarti; cozebil
           { title: "Sevk", dataIndex: "sevk_adet", width: 60, align: "right" },
           { title: "İade", dataIndex: "iade_adet", width: 60, align: "right" },
           { title: "Kayıp", dataIndex: "kayip_adet", width: 60, align: "right" },
+          { title: "Satış", dataIndex: "satis_adet", width: 60, align: "right" },
           { title: "Müşteride", dataIndex: "musteride", width: 90, align: "right" },
           { title: "Durum", dataIndex: "durum", width: 90, render: (d: string) => <Tag color={d === "AKTIF" ? "blue" : "default"}>{d === "AKTIF" ? "Aktif" : "Kapandı"}</Tag> },
           {

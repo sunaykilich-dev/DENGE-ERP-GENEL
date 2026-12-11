@@ -46,6 +46,7 @@ import {
   tl,
 } from "../api/servisMaliyet";
 import { useAuth } from "../auth/AuthContext";
+import KiralikSatisListesi from "../components/KiralikSatisListesi";
 
 const SAYFA = 50;
 const tarih = (v: string | null | undefined) => (v ? dayjs(v).format("DD.MM.YYYY") : "—");
@@ -67,7 +68,7 @@ function hataMetni(e: unknown): string {
 }
 
 export default function FaturaDevriPage() {
-  const [sekme, setSekme] = useState<"bekleyen" | "iletildi">("bekleyen");
+  const [sekme, setSekme] = useState<"bekleyen" | "iletildi" | "kiralik">("bekleyen");
   return (
     <Card>
       <Typography.Title level={4}>Fatura Devri</Typography.Title>
@@ -77,10 +78,12 @@ export default function FaturaDevriPage() {
       </Typography.Paragraph>
       <Tabs
         activeKey={sekme}
-        onChange={(k) => setSekme(k as "bekleyen" | "iletildi")}
+        onChange={(k) => setSekme(k as "bekleyen" | "iletildi" | "kiralik")}
         items={[
           { key: "bekleyen", label: "Bekleyenler", children: <DevirListesi durum="bekleyen" /> },
           { key: "iletildi", label: "İletilenler", children: <DevirListesi durum="iletildi" /> },
+          // 2026-12-09: kiralamada müşteriye satılan ürünler.
+          { key: "kiralik", label: "Kiralık ürün satışları", children: <KiralikSatisListesi /> },
         ]}
       />
     </Card>

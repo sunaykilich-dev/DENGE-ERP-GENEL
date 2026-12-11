@@ -368,7 +368,8 @@ class RentalAllocation(Base, PkMixin, TimestampMixin, ActorMixin, VersionedMixin
         ),
         CheckConstraint("sevk_adet >= 0 AND sevk_adet <= qty", name="ck_rtahsis_sevk"),
         CheckConstraint(
-            "iade_adet >= 0 AND kayip_adet >= 0 AND iade_adet + kayip_adet <= sevk_adet",
+            "iade_adet >= 0 AND kayip_adet >= 0 AND satis_adet >= 0 "
+            "AND iade_adet + kayip_adet + satis_adet <= sevk_adet",
             name="ck_rtahsis_iade",
         ),
         CheckConstraint(_in("durum", TAHSIS_DURUMLARI), name="ck_rtahsis_durum"),
@@ -405,6 +406,9 @@ class RentalAllocation(Base, PkMixin, TimestampMixin, ActorMixin, VersionedMixin
     sevk_adet: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
     iade_adet: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
     kayip_adet: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
+    # Müşteriye satılan (fatura edilecek) adet (2026-12-09, fdc000000001): iade
+    # yerine "Müşteriye satıldı" — envanterden CIHAZ_SATISI nedeniyle çıkar.
+    satis_adet: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
     # Kiralamadan kopya; uzatmada güncellenir.
     baslangic: Mapped[date] = mapped_column(Date)
     bitis: Mapped[date] = mapped_column(Date)
@@ -686,6 +690,28 @@ def _kiralik_seri_anahtari(_mapper, _connection, target: RentalAsset) -> None:
     target.serial_key = _normalize.normalize_seri(target.serial_no)
 
 
+class KiralikSatisFaturasi(Base):
+    """Kiralamada müşteriye satılan ürünün "faturaya iletildi" işareti (2026-12-09).
+
+    Satışın kendisi hareket defterindedir (`kind=CIKIS`, `cikis_nedeni=
+    CIHAZ_SATISI`, `rental_id` dolu); defter ekleme-yalnız olduğu için işaret
+    burada durur. Satır = iletildi; geri alma satırı siler (denetime yazılır).
+    Servis işlerinin fatura devriyle aynı anlam: Logo entegrasyonu değildir.
+    """
+
+    __tablename__ = "kiralik_satis_faturalari"
+
+    hareket_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("rental_inventory_movements.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    iletildi_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    iletildi_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
 @event.listens_for(RentalCountLine, "before_insert")
 @event.listens_for(RentalCountLine, "before_update")
 def _sayim_seri_anahtari(_mapper, _connection, target: RentalCountLine) -> None:
@@ -695,6 +721,7 @@ def _sayim_seri_anahtari(_mapper, _connection, target: RentalCountLine) -> None:
 
 
 __all__ = [
+    "KiralikSatisFaturasi",
     "IRTIBAT_ROLLERI",
     "KIRALAMA_DISI_BIRIMLER",
     "KIRALAMA_DURUMLARI",

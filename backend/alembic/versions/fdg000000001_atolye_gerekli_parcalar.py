@@ -3,16 +3,16 @@
 Teklif aşaması: teşhiste girilen gerekli parçalar tablosu. Gönderim: usta
 "Onarım bitti" (ONARIM_BITTI), muhasebe irsaliye/fatura (IRSALIYE_FATURA).
 
-Revision ID: fdd000000001
-Revises: fdc000000001
+Revision ID: fdg000000001
+Revises: fdf000000001
 """
 
 import sqlalchemy as sa
 
 from alembic import op
 
-revision = "fdd000000001"
-down_revision = "fdc000000001"
+revision = "fdg000000001"
+down_revision = "fdf000000001"
 branch_labels = None
 depends_on = None
 

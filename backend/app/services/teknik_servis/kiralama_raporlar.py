@@ -200,7 +200,7 @@ async def depo_durumu(db: AsyncSession, user: User) -> dict[str, Any]:
             a.from_warehouse_id,
             a.product_id,
             func.sum(a.qty - a.sevk_adet),
-            func.sum(a.sevk_adet - a.iade_adet - a.kayip_adet),
+            func.sum(a.sevk_adet - a.iade_adet - a.kayip_adet - a.satis_adet),
         )
         .join(RentalCatalogItem, RentalCatalogItem.product_id == a.product_id)
         .join(Rental, Rental.id == a.rental_id)
@@ -311,7 +311,11 @@ async def geciken_iade(db: AsyncSession, user: User, clock: Clock) -> list[dict[
         a = RentalAllocation
         for rental_id, adet, seri in (
             await db.execute(
-                select(a.rental_id, a.sevk_adet - a.iade_adet - a.kayip_adet, RentalAsset.serial_no)
+                select(
+                    a.rental_id,
+                    a.sevk_adet - a.iade_adet - a.kayip_adet - a.satis_adet,
+                    RentalAsset.serial_no,
+                )
                 .outerjoin(RentalAsset, RentalAsset.id == a.asset_id)
                 .where(a.rental_id.in_(idler), a.durum == "AKTIF")
                 .order_by(a.id)

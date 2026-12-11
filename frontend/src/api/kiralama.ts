@@ -129,8 +129,28 @@ export const KONTROL_SONUC_ADLARI: Record<string, string> = {
 export const IADE_SONUC_ADLARI: Record<string, string> = {
   IADE_ALINDI: "Depoya iade",
   KAYIP: "Kayıp",
+  // 2026-12-09: dönmeyen ürün müşteriye fatura edilir (envanterden satış çıkışı).
+  SATILDI: "Müşteriye satıldı (fatura edilecek)",
   MUSTERIDE: "Müşteride (not)",
 };
+
+/** Kiralamada müşteriye satılan ürün: faturalanacaklar listesi satırı. */
+export interface KiralikSatis {
+  hareket_id: number;
+  tarih: string;
+  kiralama_id: number;
+  kiralama_no: string;
+  birim: string;
+  musteri_id: number;
+  musteri: string;
+  urun_kodu: string;
+  urun_adi: string;
+  seri: string | null;
+  adet: number;
+  note: string | null;
+  iletildi_at: string | null;
+  iletildi_by: string | null;
+}
 
 export const IRTIBAT_ROL_ADLARI: Record<string, string> = {
   SATIN_ALMA: "Satın alma",
@@ -223,6 +243,8 @@ export interface KalemOut {
   sevk: number;
   iade: number;
   kayip: number;
+  /** Müşteriye satılan (fatura edilecek) adet (2026-12-09). */
+  satis: number;
 }
 
 export interface TahsisOut {
@@ -238,6 +260,7 @@ export interface TahsisOut {
   sevk_adet: number;
   iade_adet: number;
   kayip_adet: number;
+  satis_adet: number;
   musteride: number;
   durum: "AKTIF" | "KAPANDI" | "COZULDU";
   shipped_at: string | null;
@@ -629,6 +652,13 @@ export interface EtiketOzeti {
 }
 
 export const kiralamaApi = {
+  // Müşteriye satılan kiralık ürünlerin faturaya devri (tahsilat.gor / tahsilat.yaz).
+  satislar: (durum: "BEKLEYEN" | "ILETILEN") =>
+    api.get<KiralikSatis[]>(`${URL_}/satislar?durum=${durum}`),
+  satisIsaretle: (hareket_idler: number[]) =>
+    api.post<{ isaretlenen: number }>(`${URL_}/satislar/isaretle`, { hareket_idler }),
+  satisGeriAl: (hareketId: number, gerekce: string) =>
+    api.post<void>(`${URL_}/satislar/${hareketId}/geri-al`, { gerekce }),
   liste: (s: KiralamaSuzgeci, limit: number, offset: number): Promise<Sayfa<KiralamaSatiri>> =>
     api.getSayfa<KiralamaSatiri>(`${URL_}${sorgu(s, { limit, offset })}`),
   ozet: () => api.get<Kpi[]>(`${URL_}/ozet`),

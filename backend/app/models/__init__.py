@@ -85,6 +85,7 @@ from app.models.servis_bakim import (
 )
 from app.models.servis_ekipman import ServiceEquipment
 from app.models.servis_kiralama import (
+    KiralikSatisFaturasi,
     Rental,
     RentalAllocation,
     RentalAsset,
@@ -264,6 +265,7 @@ __all__ = [
     "CompetencyAssessment",
     "PersonnelCertificate",
     "QuoteSend",
+    "KiralikSatisFaturasi",
     "Rental",
     "RentalAllocation",
     "RentalAsset",

@@ -20,8 +20,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "fdc000000001"
-down_revision: str | None = "fdb000000001"
+revision: str = "fdf000000001"
+down_revision: str | None = "fdc000000001"
 branch_labels = None
 depends_on = None
 
