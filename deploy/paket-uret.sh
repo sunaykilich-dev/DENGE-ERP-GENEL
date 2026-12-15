@@ -54,7 +54,10 @@ cd "$PROJE"
 
 # Hedef head koddan, migration dosyalarından okunur (veritabanından değil):
 # paket hangi şemaya yükseltecekse onu söyler. Tek head değilse paket çıkmaz.
-HEDEF_HEAD=$(python3 - <<'PY'
+# Heredoc fonksiyonda: komut ikamesi içindeki heredoc'u macOS bash 3.2
+# tırnakları sayarak yanlış ayrıştırıyordu (`bash -n` hatası).
+head_bul() {
+  python3 - <<'PY'
 import pathlib, re, sys
 rev, onceki = set(), set()
 for f in pathlib.Path("backend/alembic/versions").glob("*.py"):
@@ -72,7 +75,8 @@ if len(head) != 1:
     sys.exit(f"HATA: migration head sayisi {len(head)}: {head}")
 print(head[0])
 PY
-)
+}
+HEDEF_HEAD=$(head_bul)
 
 echo "1/5 Arayüz derleniyor…"
 # `npm run build` ciktiyi frontend/dist'e yazar; backend/app/static'e KOPYALAMAK
