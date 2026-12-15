@@ -54,6 +54,7 @@ import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { IcerikCekmecesi } from "../fiori/icerikCekmecesi";
 import {
   bakimApi,
   BakimHatasi,
@@ -519,16 +520,19 @@ function SozlesmePenceresi({
   };
 
   return (
-    <Modal
+    <IcerikCekmecesi
       title={yeni ? "Yeni bakım sözleşmesi" : `Sözleşme ${mevcut?.contract_no ?? ""}`}
       open={kayit != null}
-      onCancel={onKapat}
-      onOk={() => form.submit()}
-      confirmLoading={kaydet.isPending}
-      okText="Kaydet"
-      cancelText="Vazgeç"
+      onClose={onKapat}
       destroyOnHidden
-      width={640}
+      footer={
+        <Space style={{ width: "100%", justifyContent: "flex-end" }}>
+          <Button onClick={onKapat}>Vazgeç</Button>
+          <Button type="primary" loading={kaydet.isPending} onClick={() => form.submit()}>
+            Kaydet
+          </Button>
+        </Space>
+      }
     >
       <Form
         form={form}
@@ -602,7 +606,7 @@ function SozlesmePenceresi({
           <Input.TextArea rows={2} maxLength={4000} />
         </Form.Item>
       </Form>
-    </Modal>
+    </IcerikCekmecesi>
   );
 }
 

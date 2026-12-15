@@ -41,6 +41,7 @@ import {
   Divider,
   Form,
   Input,
+  InputNumber,
   Radio,
   Row,
   Select,
@@ -48,17 +49,21 @@ import {
   Spin,
   Switch,
   Typography,
+  Upload,
 } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api/client";
 import { personelApi } from "../api/personel";
 import {
+  codeplugYukle,
   HABERLESME_NITELIKLERI,
   nitelikSorulur,
   ONCELIK_ADLARI,
+  PROGRAMLAMA_TURLERI,
+  seriExcelOku,
   teknikServisApi,
   type AcilisUyarisi,
   type AtamaSatiri,
@@ -67,6 +72,7 @@ import {
   type IsDetayi,
   type IsGirdisi,
   type MukerrerSonucu,
+  type ProgramlamaGirdisi,
 } from "../api/teknikServis";
 import { useAuth } from "../auth/AuthContext";
 import MusteriLokasyonSecici, {
@@ -104,6 +110,8 @@ interface FormDegeri {
   nitelikler?: string[];
   /** SAHA / ATOLYE (2026-12-15). */
   calisma_yeri?: string;
+  /** Frekans Ayarlama işinin programlama kaydı (2026-12-15). */
+  programlama?: ProgramlamaFormu;
   uzaktan: boolean;
   cozum_kanali?: "TELEFON" | "UZAKTAN";
   yapilan_islem?: string;
@@ -129,6 +137,39 @@ interface FormDegeri {
 }
 
 const GECIS_GEREKCE_ALT = 10;
+/** Programlama kaydı tutulan iş türü (sunucu `programlama.PROGRAMLAMA_TURU`). */
+const PROGRAMLAMA_IS_TURU = "FREKANS_AYARLAMA";
+
+interface ProgramlamaFormu {
+  siparis_id?: number;
+  siparis_no?: string;
+  irsaliye_no?: string;
+  satis_temsilcisi_id?: number;
+  cikis_tarihi?: Dayjs | null;
+  teslim_alan?: string;
+  programlama_turu?: string;
+  programlama_tarihi?: Dayjs | null;
+  birim_maliyet_usd?: number | null;
+  notlar?: string;
+}
+
+const tarihMetni = (d?: Dayjs | null) => (d ? d.format("YYYY-MM-DD") : null);
+
+/** Numaralı form kartı (2026-12-15: yeni kayıt ekranı kart kart). */
+function FormKarti({ no, baslik, sag, children }: { no: number; baslik: string; sag?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="fl-form-karti">
+      <div className="fl-form-karti-bas">
+        <h3>
+          <i>{no}</i>
+          {baslik}
+        </h3>
+        {sag}
+      </div>
+      {children}
+    </section>
+  );
+}
 /** Çalışma yeri verilmezse ATOLYE önerilen türler (sunucu `ATOLYE_VARSAYILAN_TURLER`). */
 const ATOLYE_VARSAYILAN_TURLER = new Set(["ATOLYE", "FREKANS_AYARLAMA"]);
 const KURULUM = "KURULUM";
@@ -224,6 +265,10 @@ export default function ServisIsFormu({
   const yalnizKurulum = !duzenleme && !yetkili("servis.yaz") && yetkili("servis.kurulum_ac");
   const gecisYetkili = !duzenleme && yetkili("servis.gecis_kaydi");
   const tayinYetkili = !duzenleme && yetkili("servis.planla");
+  const maliyetGorur = yetkili("maliyet.gor");
+  // "Taslak kaydet" düğmesi gönderimden hemen önce işaretler (tayinsiz kayıt).
+  const taslakRef = useRef(false);
+  const [codeplug, setCodeplug] = useState<File | null>(null);
 
   const birim = Form.useWatch("birim", form);
   const uzaktan = Form.useWatch("uzaktan", form);
@@ -247,6 +292,32 @@ export default function ServisIsFormu({
     if (duzenleme || !turDegeri || form.isFieldTouched("calisma_yeri")) return;
     form.setFieldValue("calisma_yeri", ATOLYE_VARSAYILAN_TURLER.has(turDegeri) ? "ATOLYE" : "SAHA");
   }, [duzenleme, turDegeri, form]);
+  // Telsiz frekans programlama kaydı (2026-12-15): satış, cihaz, programlama kartları.
+  const programlamaModu = turDegeri === PROGRAMLAMA_IS_TURU;
+  const secilenSiparisId: number | undefined = Form.useWatch(["programlama", "siparis_id"], form);
+  const birimMaliyet: number | null | undefined = Form.useWatch(["programlama", "birim_maliyet_usd"], form);
+  const siparisler = useQuery({
+    queryKey: ["programlama-siparisleri", musteri?.musteriId],
+    queryFn: () => teknikServisApi.programlamaSiparisleri(musteri?.musteriId ?? undefined),
+    enabled: programlamaModu && !!musteri?.musteriId,
+  });
+  const temsilciler = useQuery({
+    queryKey: ["programlama-temsilcileri"],
+    queryFn: teknikServisApi.programlamaTemsilcileri,
+    enabled: programlamaModu,
+    staleTime: 5 * 60_000,
+  });
+  const secilenSiparis = siparisler.data?.find((s) => s.id === secilenSiparisId);
+  useEffect(() => {
+    if (!programlamaModu || duzenleme) return;
+    if (!form.getFieldValue(["programlama", "programlama_turu"]))
+      form.setFieldValue(["programlama", "programlama_turu"], "YENI");
+    // Haberleşme işinde nitelik zorunlu: programlama kaydında hazır gelir.
+    if (birim === "HABERLESME" && !(form.getFieldValue("nitelikler") ?? []).length)
+      form.setFieldValue("nitelikler", ["PROGRAMLAMA"]);
+    if (!form.getFieldValue(["programlama", "teslim_alan"]) && kullanici?.full_name)
+      form.setFieldValue(["programlama", "teslim_alan"], kullanici.full_name);
+  }, [programlamaModu, duzenleme, form, kullanici?.full_name, birim]);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
   const tekCihaz = turDegeri === "PB";
   // 2026-12-04 sahip isteği: Güvenlik normal işte seri üstteki okutma kutusunda
@@ -330,6 +401,25 @@ export default function ServisIsFormu({
         sistem: mevcut.sistem ?? undefined,
         nitelikler: mevcut.nitelikler ?? undefined,
         calisma_yeri: mevcut.calisma_yeri,
+        programlama: mevcut.programlama
+          ? {
+              siparis_id: mevcut.programlama.siparis?.id,
+              siparis_no: mevcut.programlama.siparis ? undefined : (mevcut.programlama.siparis_no ?? undefined),
+              irsaliye_no: mevcut.programlama.irsaliye_no ?? undefined,
+              satis_temsilcisi_id: mevcut.programlama.satis_temsilcisi?.id,
+              cikis_tarihi: mevcut.programlama.cikis_tarihi ? dayjs(mevcut.programlama.cikis_tarihi) : null,
+              teslim_alan: mevcut.programlama.teslim_alan ?? undefined,
+              programlama_turu: mevcut.programlama.programlama_turu,
+              programlama_tarihi: mevcut.programlama.programlama_tarihi
+                ? dayjs(mevcut.programlama.programlama_tarihi)
+                : null,
+              birim_maliyet_usd:
+                mevcut.programlama.programlama_maliyeti_usd != null
+                  ? Number(mevcut.programlama.programlama_maliyeti_usd)
+                  : null,
+              notlar: mevcut.programlama.notlar ?? undefined,
+            }
+          : undefined,
         uzaktan: false,
         kategori: mevcut.kategori,
       };
@@ -462,6 +552,62 @@ export default function ServisIsFormu({
     }));
   }
 
+  /** Programlama alanları (tarihler gün; maliyet yalnız maliyet görme yetkisinde). */
+  function programlamaGovdesi(p?: ProgramlamaFormu): ProgramlamaGirdisi {
+    return {
+      siparis_id: p?.siparis_id ?? null,
+      siparis_no: p?.siparis_id ? null : p?.siparis_no?.trim() || null,
+      irsaliye_no: p?.irsaliye_no?.trim() || null,
+      satis_temsilcisi_id: p?.satis_temsilcisi_id ?? null,
+      cikis_tarihi: tarihMetni(p?.cikis_tarihi),
+      teslim_alan: p?.teslim_alan?.trim() || null,
+      programlama_turu: p?.programlama_turu ?? "YENI",
+      programlama_tarihi: tarihMetni(p?.programlama_tarihi),
+      notlar: p?.notlar?.trim() || null,
+      ...(maliyetGorur
+        ? { birim_maliyet_usd: p?.birim_maliyet_usd != null ? p.birim_maliyet_usd.toFixed(2) : null }
+        : {}),
+    };
+  }
+
+  /** Codeplug seçildiyse işin eki olarak yüklenir; hata işi geri almaz, uyarılır. */
+  async function codeplugGonder(soId: number) {
+    if (!codeplug) return;
+    try {
+      await codeplugYukle(soId, codeplug);
+      setCodeplug(null);
+    } catch (e) {
+      notification.warning({
+        message: "İş kaydedildi, codeplug dosyası yüklenemedi",
+        description: `${(e as Error).message} — dosyayı işin Ekler sekmesinden yeniden yükleyin.`,
+        duration: 10,
+      });
+    }
+  }
+
+  /** Excel'in ilk sütunundaki serileri cihaz listesine ekler (elle girilmiş sayılır). */
+  async function excelSeriEkle(dosya: File) {
+    try {
+      const yeni = await seriExcelOku(dosya);
+      const mevcutSeriler: string[] = form.getFieldValue("seriler") ?? [];
+      const anahtarlar = new Set(mevcutSeriler.map(seriAnahtari));
+      const eklenecek = yeni.filter((s) => !anahtarlar.has(seriAnahtari(s)));
+      form.setFieldValue("seriler", [...mevcutSeriler, ...eklenecek]);
+      setKaynaklar((x) => ({ ...x, ...Object.fromEntries(eklenecek.map((s) => [seriAnahtari(s), "ELLE"])) }));
+      if (eklenecek.length && !form.getFieldValue("elle_gerekce")) {
+        form.setFieldValue("elle_gerekce", "DIGER");
+        form.setFieldValue("elle_aciklama", "Excel listesinden yüklendi");
+      }
+      message.success(
+        eklenecek.length
+          ? `${eklenecek.length} seri eklendi${yeni.length > eklenecek.length ? ` (${yeni.length - eklenecek.length} zaten listedeydi)` : ""}`
+          : "Excel'deki seriler zaten listede",
+      );
+    } catch (e) {
+      message.error((e as Error).message);
+    }
+  }
+
   function govdeKur(v: FormDegeri): IsGirdisi {
     const { duz, okumalar } = seriAyir(v);
     // Cihaz satırında girilen seriler (2026-12-15: her birimde): kaynağı satırdan;
@@ -513,7 +659,9 @@ export default function ServisIsFormu({
       ...(okumalar.length ? { seri_okumalari: okumalar } : {}),
       ...(nitelikSorulur(v.birim, v.tur) ? { nitelikler: v.nitelikler ?? [] } : {}),
       ...(v.calisma_yeri ? { calisma_yeri: v.calisma_yeri } : {}),
-      ...(tayinYetkili && !v.uzaktan && v.tayin_kisiler?.length
+      ...(v.tur === PROGRAMLAMA_IS_TURU ? { programlama: programlamaGovdesi(v.programlama) } : {}),
+      // "Taslak kaydet": iş tayinsiz (YENİ) bekler, programlamaya alınmaz.
+      ...(tayinYetkili && !v.uzaktan && !taslakRef.current && v.tayin_kisiler?.length
         ? { atamalar: tayinSatirlari(v.tayin_kisiler, v.tayin_sorumlu) }
         : {}),
       ...(gecisYetkili && v.gecis_kaydi
@@ -588,7 +736,10 @@ export default function ServisIsFormu({
               ariza_nedeni_id: v.ariza_nedeni_id ?? null,
             })
           : await teknikServisApi.ac(govde);
-      message.success(`${sonuc.so_no} açıldı`);
+      await codeplugGonder(sonuc.id);
+      message.success(
+        `${sonuc.so_no} ${v.tur === PROGRAMLAMA_IS_TURU && taslakRef.current ? "taslak olarak kaydedildi" : "açıldı"}`,
+      );
       for (const u of sonuc.uyarilar ?? []) {
         if (u.kod === "AYNI_LOKASYON") ayniLokasyonBildir(u);
       }
@@ -681,6 +832,14 @@ export default function ServisIsFormu({
       if (Object.keys(degisen).length > 1 || degisen.gerekce) {
         sonuc = await teknikServisApi.guncelle(mevcut.id, degisen);
       }
+      if (mevcut.tur === PROGRAMLAMA_IS_TURU && v.tur === PROGRAMLAMA_IS_TURU) {
+        const yeniP = programlamaGovdesi(v.programlama);
+        const eskiP = programlamaGovdesi(baslangic.programlama);
+        if (JSON.stringify(yeniP) !== JSON.stringify(eskiP)) {
+          sonuc = await teknikServisApi.programlamaGuncelle(mevcut.id, yeniP);
+        }
+      }
+      await codeplugGonder(mevcut.id);
       if (seriDegisti) {
         sonuc = await teknikServisApi.seriler(
           mevcut.id,
@@ -715,6 +874,11 @@ export default function ServisIsFormu({
       message.error("En az bir cihaz ekleyin (Marka/model ile cihaz ekle)");
       return;
     }
+    if (!duzenleme && v.tur === PROGRAMLAMA_IS_TURU && tayinYetkili && !taslakRef.current && !v.tayin_kisiler?.length) {
+      form.setFields([{ name: "tayin_kisiler", errors: ["Programlamaya almak için programlayan personeli seçin"] }]);
+      form.scrollToField("tayin_kisiler");
+      return;
+    }
     setGonderiliyor(true);
     try {
       if (duzenleme) await duzenlemeKaydet(v);
@@ -743,6 +907,229 @@ export default function ServisIsFormu({
     );
   }
 
+  // Kart numaraları ekrandaki sırayla.
+  const noCihaz = programlamaModu ? 3 : 2;
+  const noDiger = noCihaz + 1;
+  const noSon = noDiger + 1;
+  const tayinAlanlari = (etiket: string, aciklama: string) => (
+    <Row gutter={12}>
+      <Col xs={24} sm={14}>
+        <Form.Item
+          name="tayin_kisiler"
+          label={etiket}
+          extra={aciklama}
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            placeholder={birim ? "Personel seçin" : "Önce birim seçin"}
+            disabled={!birim}
+            loading={tayinAdaylari.isFetching}
+            optionFilterProp="label"
+            onChange={(v: number[]) => {
+              const s = form.getFieldValue("tayin_sorumlu");
+              if (s && !v.includes(s)) form.setFieldValue("tayin_sorumlu", undefined);
+            }}
+            options={(tayinAdaylari.data ?? []).map((k) => ({
+              value: k.id,
+              label: `${k.ad}${k.giris_acik ? "" : " (girişsiz)"} · ${k.saha_rolu}`,
+            }))}
+          />
+        </Form.Item>
+      </Col>
+      <Col xs={24} sm={10}>
+        <Form.Item
+          name="tayin_sorumlu"
+          label="Sorumlu"
+          extra={(tayinKisiler?.length ?? 0) === 1 ? "Tek kişi seçildiyse sorumlu odur." : undefined}
+        >
+          <Select
+            allowClear
+            disabled={!tayinKisiler?.length}
+            options={(tayinAdaylari.data ?? [])
+              .filter((k) => tayinKisiler?.includes(k.id))
+              .map((k) => ({ value: k.id, label: k.ad }))}
+          />
+        </Form.Item>
+      </Col>
+    </Row>
+  );
+  const cihazAdedi = duzenleme
+    ? (mevcut?.programlama?.cihaz_adedi ?? 0)
+    : (seriler ?? []).filter((x) => x.trim()).length + serisizCihazlarGovdesi(cihazGruplari).length;
+  const cozumKartiVar =
+    !programlamaModu && ((!duzenleme && uzaktanYetkili) || (tayinYetkili && !uzaktan && !bakimFormlu));
+
+  const satisKarti = (
+    <FormKarti no={2} baslik="Satış bilgisi">
+      <Row gutter={12}>
+        <Col xs={24} lg={12}>
+          <Form.Item
+            name={["programlama", "siparis_id"]}
+            label="Satış siparişi"
+            extra={
+              secilenSiparis
+                ? `Siparişte: ${secilenSiparis.kalemler.map((k) => `${[k.marka, k.model].filter(Boolean).join(" ") || k.aciklama} × ${k.adet}`).join(", ") || "ürün kalemi yok"}`
+                : musteri?.musteriId
+                  ? (siparisler.data?.length ?? 0) === 0 && !siparisler.isFetching
+                    ? "Bu müşterinin ERP'de siparişi yok; sipariş numarasını yandaki alana yazın."
+                    : undefined
+                  : "Önce müşteri seçin."
+            }
+            rules={[
+              {
+                validator: (_, v?: number) =>
+                  v || form.getFieldValue(["programlama", "siparis_no"])?.trim()
+                    ? Promise.resolve()
+                    : Promise.reject(new Error("Siparişi seçin ya da sipariş numarasını yazın")),
+              },
+            ]}
+          >
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              disabled={!musteri?.musteriId}
+              loading={siparisler.isFetching}
+              placeholder="ERP'deki satış siparişi"
+              onChange={(id?: number) => {
+                const sec = siparisler.data?.find((x) => x.id === id);
+                if (sec?.temsilci?.id && !form.getFieldValue(["programlama", "satis_temsilcisi_id"]))
+                  form.setFieldValue(["programlama", "satis_temsilcisi_id"], sec.temsilci.id);
+                if (id) form.setFieldValue(["programlama", "siparis_no"], undefined);
+              }}
+              options={(siparisler.data ?? []).map((x) => ({
+                value: x.id,
+                label: `${x.no} · ${dayjs(x.tarih).format("DD.MM.YYYY")}${x.temsilci?.ad ? ` · ${x.temsilci.ad}` : ""}`,
+              }))}
+            />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "siparis_no"]} label="Sipariş no (ERP'de yoksa)" dependencies={[["programlama", "siparis_id"]]}>
+            <Input maxLength={40} placeholder="SIP-0000" disabled={!!secilenSiparisId} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "irsaliye_no"]} label="İrsaliye / depo çıkış no">
+            <Input maxLength={40} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "satis_temsilcisi_id"]} label="Satış temsilcisi">
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={temsilciler.isFetching}
+              options={(temsilciler.data ?? []).map((k) => ({ value: k.id, label: k.ad }))}
+            />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "cikis_tarihi"]} label="Çıkış tarihi">
+            <DatePicker format="DD.MM.YYYY" style={{ width: "100%" }} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "teslim_alan"]} label="Teslim alan (atölye)">
+            <Input maxLength={120} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item
+            name={["programlama", "programlama_turu"]}
+            label="Programlama türü"
+            rules={[{ required: true, message: "Programlama türünü seçin" }]}
+          >
+            <Select options={PROGRAMLAMA_TURLERI.map((t) => ({ value: t.kod, label: t.ad }))} />
+          </Form.Item>
+        </Col>
+      </Row>
+    </FormKarti>
+  );
+
+  const programlamaKarti = (
+    <FormKarti no={noSon} baslik="Programlama ve test">
+      {tayinYetkili &&
+        tayinAlanlari(
+          "Programlayan personel",
+          "\"Kaydet ve programlamaya al\" için zorunlu; taslakta boş kalabilir.",
+        )}
+      <Row gutter={12}>
+        <Col xs={24} sm={12} lg={6}>
+          <Form.Item name={["programlama", "programlama_tarihi"]} label="Programlama tarihi">
+            <DatePicker format="DD.MM.YYYY" style={{ width: "100%" }} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} sm={12} lg={18}>
+          <Form.Item
+            label="Codeplug dosyası"
+            extra="Programlama yazılımının dosyası (.rdt, .ctb, .cpg, .dat …); işin eki olarak saklanır, yalnız indirilir."
+          >
+            <Upload
+              maxCount={1}
+              beforeUpload={(f) => {
+                setCodeplug(f);
+                return false;
+              }}
+              onRemove={() => setCodeplug(null)}
+              fileList={codeplug ? [{ uid: "codeplug", name: codeplug.name, status: "done" }] : []}
+            >
+              <Button>Dosya seç</Button>
+            </Upload>
+          </Form.Item>
+        </Col>
+      </Row>
+      <Form.Item name={["programlama", "notlar"]} label="Not">
+        <Input.TextArea rows={2} maxLength={4000} />
+      </Form.Item>
+      {maliyetGorur && (
+        <div className="fl-programlama-maliyet">
+          <div className="fl-programlama-maliyet-baslik">Programlama maliyeti</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Kalem</th>
+                <th>Telsiz başı maliyet (USD)</th>
+                <th>Adet</th>
+                <th style={{ textAlign: "right" }}>Toplam (USD)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Programlama</td>
+                <td>
+                  <Form.Item name={["programlama", "birim_maliyet_usd"]} noStyle>
+                    <InputNumber min={0} step={0.5} precision={2} placeholder="0.00" style={{ width: 140 }} />
+                  </Form.Item>
+                </td>
+                <td>{cihazAdedi}</td>
+                <td style={{ textAlign: "right", fontWeight: 700 }}>
+                  {birimMaliyet != null ? (birimMaliyet * cihazAdedi).toFixed(2) : "—"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </FormKarti>
+  );
+
+  const excelDugmesi =
+    !duzenleme && !satirdaSeri && !bakimFormlu && birim && turDegeri !== "PB" ? (
+      <Upload
+        accept=".xlsx"
+        showUploadList={false}
+        beforeUpload={(f) => {
+          void excelSeriEkle(f);
+          return false;
+        }}
+      >
+        <Button size="small">Excel'den seri yükle</Button>
+      </Upload>
+    ) : undefined;
+
   return (
     <Form<FormDegeri> form={form} layout="vertical" onFinish={(v) => void gonder(v)} disabled={gonderiliyor}>
       {kapali && (
@@ -753,8 +1140,9 @@ export default function ServisIsFormu({
           message="Kapalı işte düzeltme yalnız kapatma yetkisiyle ve gerekçeyle yapılır."
         />
       )}
+      <FormKarti no={1} baslik={programlamaModu ? "Müşteri ve iş" : "İş ve müşteri"}>
       <Row gutter={12}>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item name="birim" label="Birim" rules={[{ required: true, message: "Birim seçin" }]}>
             <Select
               disabled={duzenleme}
@@ -762,7 +1150,7 @@ export default function ServisIsFormu({
             />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item name="tur" label="İş türü" rules={[{ required: true, message: "Tür seçin" }]}>
             <Select
               disabled={mevcut?.tur === "PB" || yalnizKurulum}
@@ -770,7 +1158,7 @@ export default function ServisIsFormu({
             />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item name="oncelik" label="Öncelik">
             <Radio.Group
               optionType="button"
@@ -781,7 +1169,7 @@ export default function ServisIsFormu({
             />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item
             name="talep_kanali"
             label="Talep kanalı"
@@ -829,7 +1217,7 @@ export default function ServisIsFormu({
         </Form.Item>
       )}
       <Row gutter={12}>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item
             name="iletisim_ad"
             label="Talep eden kişi"
@@ -839,7 +1227,7 @@ export default function ServisIsFormu({
             <Input maxLength={120} placeholder="Ad Soyad" />
           </Form.Item>
         </Col>
-        <Col xs={24} sm={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item
             name="iletisim_telefon"
             label="Telefon"
@@ -860,6 +1248,9 @@ export default function ServisIsFormu({
       <Form.Item name="aciklama" label="Açıklama">
         <Input.TextArea rows={3} maxLength={4000} />
       </Form.Item>
+      </FormKarti>
+      {programlamaModu && satisKarti}
+      <FormKarti no={noCihaz} baslik={programlamaModu ? "Cihaz bilgisi" : "Cihazlar"} sag={excelDugmesi}>
       <Form.Item
         // Birim seçilmeden eski okutma kutusu görünmez (2026-12-04).
         hidden={bakimFormlu || satirdaSeri || (!duzenleme && !birim)}
@@ -903,7 +1294,7 @@ export default function ServisIsFormu({
       </Form.Item>
       {okutmaZorunlu && elleSeriVar && (
         <Row gutter={12}>
-          <Col xs={24} sm={12}>
+          <Col xs={24} sm={12} xl={6}>
             <Form.Item
               name="elle_gerekce"
               label="Seri okutulmadı: neden?"
@@ -913,7 +1304,7 @@ export default function ServisIsFormu({
             </Form.Item>
           </Col>
           {elleGerekce === "DIGER" && (
-            <Col xs={24} sm={12}>
+            <Col xs={24} sm={12} xl={6}>
               <Form.Item
                 name="elle_aciklama"
                 label="Açıklama"
@@ -1016,9 +1407,11 @@ export default function ServisIsFormu({
         />
       )}
       <MukerrerUyarisi m={mukerrer} />
+      </FormKarti>
 
-      <Row gutter={12} style={{ marginTop: 12 }}>
-        <Col xs={24} sm={12}>
+      <FormKarti no={noDiger} baslik="Diğer bilgiler">
+      <Row gutter={12}>
+        <Col xs={24} sm={12} xl={6}>
           <Form.Item
             name="reported_at"
             label="Bildirim anı"
@@ -1097,9 +1490,13 @@ export default function ServisIsFormu({
         </>
       )}
 
+      </FormKarti>
+
+      {programlamaModu && programlamaKarti}
+      {cozumKartiVar && (
+      <FormKarti no={noSon} baslik="Çözüm ve tayin">
       {!duzenleme && uzaktanYetkili && (
         <>
-          <Divider style={{ margin: "8px 0 12px" }} />
           <Form.Item name="uzaktan" valuePropName="checked" label="Açılışta çözüldü">
             <Switch checkedChildren="Telefonla/uzaktan çözüldü" unCheckedChildren="Hayır" />
           </Form.Item>
@@ -1137,49 +1534,11 @@ export default function ServisIsFormu({
 
       {tayinYetkili && !uzaktan && !bakimFormlu && (
         <>
-          <Divider style={{ margin: "8px 0 12px" }} />
-          <Row gutter={12}>
-            <Col xs={24} sm={14}>
-              <Form.Item
-                name="tayin_kisiler"
-                label="Personel tayini"
-                extra="İsteğe bağlı. Boş bırakılırsa iş tayin bekler."
-              >
-                <Select
-                  mode="multiple"
-                  allowClear
-                  placeholder={birim ? "Personel seçin" : "Önce birim seçin"}
-                  disabled={!birim}
-                  loading={tayinAdaylari.isFetching}
-                  optionFilterProp="label"
-                  onChange={(v: number[]) => {
-                    const s = form.getFieldValue("tayin_sorumlu");
-                    if (s && !v.includes(s)) form.setFieldValue("tayin_sorumlu", undefined);
-                  }}
-                  options={(tayinAdaylari.data ?? []).map((k) => ({
-                    value: k.id,
-                    label: `${k.ad}${k.giris_acik ? "" : " (girişsiz)"} · ${k.saha_rolu}`,
-                  }))}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={10}>
-              <Form.Item
-                name="tayin_sorumlu"
-                label="Sorumlu"
-                extra={(tayinKisiler?.length ?? 0) === 1 ? "Tek kişi seçildiyse sorumlu odur." : undefined}
-              >
-                <Select
-                  allowClear
-                  disabled={!tayinKisiler?.length}
-                  options={(tayinAdaylari.data ?? [])
-                    .filter((k) => tayinKisiler?.includes(k.id))
-                    .map((k) => ({ value: k.id, label: k.ad }))}
-                />
-              </Form.Item>
-            </Col>
-          </Row>
+          {!duzenleme && uzaktanYetkili && <Divider style={{ margin: "8px 0 12px" }} />}
+          {tayinAlanlari("Personel tayini", "İsteğe bağlı. Boş bırakılırsa iş tayin bekler.")}
         </>
+      )}
+      </FormKarti>
       )}
 
       {kategoriDuzeltebilir && (
@@ -1211,9 +1570,33 @@ export default function ServisIsFormu({
 
       <Space style={{ width: "100%", justifyContent: "flex-end" }}>
         <Button onClick={onVazgec}>Vazgeç</Button>
-        <Button type="primary" htmlType="submit" loading={gonderiliyor}>
-          {duzenleme ? "Kaydet" : "İşi aç"}
-        </Button>
+        {programlamaModu && !duzenleme ? (
+          <>
+            <Button
+              loading={gonderiliyor}
+              onClick={() => {
+                taslakRef.current = true;
+                form.submit();
+              }}
+            >
+              Taslak kaydet
+            </Button>
+            <Button
+              type="primary"
+              loading={gonderiliyor}
+              onClick={() => {
+                taslakRef.current = false;
+                form.submit();
+              }}
+            >
+              {tayinYetkili ? "Kaydet ve programlamaya al" : "Kaydet"}
+            </Button>
+          </>
+        ) : (
+          <Button type="primary" htmlType="submit" loading={gonderiliyor}>
+            {duzenleme ? "Kaydet" : "İşi aç"}
+          </Button>
+        )}
       </Space>
     </Form>
   );

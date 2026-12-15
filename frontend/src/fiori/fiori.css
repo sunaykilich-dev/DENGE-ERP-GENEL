@@ -389,3 +389,26 @@
 
 /* Saha / Atölye anahtarı durum çubuğunun başında (2026-12-15). */
 .fl-alan-anahtari { margin: 0 6px 0 2px; }
+
+/* --- Numaralı form kartları ve geniş yeni kayıt penceresi (2026-12-15) --- */
+.fl-icerik-cekmecesi .ant-drawer-body { background: #f5f6f7; }
+.fl-form-karti {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px 18px 4px;
+  margin-bottom: 14px;
+}
+.fl-form-karti-bas { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.fl-form-karti-bas h3 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+.fl-form-karti-bas h3 i {
+  font-style: normal;
+  width: 24px; height: 24px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #0a6ed1; color: #fff; font-size: 12px; font-weight: 700;
+}
+.fl-programlama-maliyet { border: 1px solid #e5e7eb; border-radius: 6px; margin-bottom: 14px; overflow-x: auto; }
+.fl-programlama-maliyet-baslik { padding: 8px 12px; font-weight: 600; background: #fafafa; border-bottom: 1px solid #e5e7eb; }
+.fl-programlama-maliyet table { width: 100%; border-collapse: collapse; }
+.fl-programlama-maliyet th, .fl-programlama-maliyet td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #f0f0f0; }
+.fl-programlama-maliyet th { font-size: 12px; color: #6b7280; font-weight: 600; }

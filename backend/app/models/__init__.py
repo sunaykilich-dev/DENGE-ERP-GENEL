@@ -99,6 +99,7 @@ from app.models.servis_kiralama import (
     RentalItem,
 )
 from app.models.servis_maliyet import ServiceLaborRate, ServiceOrderFinancial
+from app.models.servis_programlama import ServiceProgramlama
 from app.models.servis_parca import (
     ServicePartRequest,
     ServicePartUsageReview,
@@ -282,6 +283,7 @@ __all__ = [
     "ServiceAlertRead",
     "ServiceLaborRate",
     "ServiceOrderFinancial",
+    "ServiceProgramlama",
     "ServicePartRequest",
     "ServicePartUsageReview",
     "ServiceRemovedPart",

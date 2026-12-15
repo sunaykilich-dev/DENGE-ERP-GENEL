@@ -245,7 +245,57 @@ export interface Gecis {
   yetkili: boolean;
 }
 
+/** Telsiz frekans programlama kaydı (2026-12-15; yalnız Frekans Ayarlama işi). */
+export interface Programlama {
+  version: number;
+  siparis: { id: number; no: string } | null;
+  siparis_no: string | null;
+  irsaliye_no: string | null;
+  satis_temsilcisi: { id: number; ad: string } | null;
+  cikis_tarihi: string | null;
+  teslim_alan: string | null;
+  programlama_turu: string;
+  programlama_turu_ad: string;
+  programlama_tarihi: string | null;
+  notlar: string | null;
+  cihaz_adedi: number;
+  /** Yalnız maliyet görme yetkisinde gelir. */
+  programlama_maliyeti_usd?: number | string | null;
+  programlama_maliyet_toplam_usd?: number | string | null;
+}
+
+export interface ProgramlamaGirdisi {
+  siparis_id?: number | null;
+  siparis_no?: string | null;
+  irsaliye_no?: string | null;
+  satis_temsilcisi_id?: number | null;
+  cikis_tarihi?: string | null;
+  teslim_alan?: string | null;
+  programlama_turu?: string | null;
+  programlama_tarihi?: string | null;
+  birim_maliyet_usd?: string | null;
+  notlar?: string | null;
+}
+
+export interface SiparisSecenegi {
+  id: number;
+  no: string;
+  tarih: string;
+  musteri: { id: number; title: string };
+  temsilci: { id: number; ad: string | null } | null;
+  kalemler: { aciklama: string; marka: string | null; model: string | null; adet: number }[];
+}
+
+export const PROGRAMLAMA_TURLERI = [
+  { kod: "YENI", ad: "Yeni programlama" },
+  { kod: "YENIDEN", ad: "Yeniden programlama" },
+  { kod: "FREKANS_DEGISIKLIGI", ad: "Frekans değişikliği" },
+  { kod: "ARIZA_SONRASI", ad: "Arıza sonrası programlama" },
+];
+
 export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
+  /** Frekans Ayarlama işinde programlama kaydı; başka türde null. */
+  programlama?: Programlama | null;
   address_id: number | null;
   /** 2026-12-03: Güvenlik Teknik Servis / Servis Bakım Formu sıra no. */
   customer_id: number | null;
@@ -395,6 +445,8 @@ export interface IsGirdisi {
   nitelikler?: string[] | null;
   /** SAHA / ATOLYE; verilmezse türün varsayılanı (frekans ayarlama ATOLYE). */
   calisma_yeri?: string | null;
+  /** Frekans Ayarlama işinin programlama kaydı (aynı işlemde yazılır). */
+  programlama?: ProgramlamaGirdisi;
   /** Açılışta tayin (yalnız `servis.planla`; kurallar `/atama` ile aynı). */
   atamalar?: AtamaSatiri[];
   /** Cihaz başına bilgi (seriye göre eşlenir). */
@@ -809,6 +861,15 @@ export const teknikServisApi = {
       g,
     ),
   guncelle: (id: number, g: Record<string, unknown>) => api.patch<IsDetayi>(isYolu(id), g),
+  programlamaGuncelle: (id: number, g: ProgramlamaGirdisi) =>
+    api.put<IsDetayi>(`${isYolu(id)}/programlama`, g),
+  programlamaSiparisleri: (musteriId?: number, q?: string) => {
+    const p = new URLSearchParams();
+    if (musteriId) p.set("musteri_id", String(musteriId));
+    if (q) p.set("q", q);
+    return api.get<SiparisSecenegi[]>(`${TS}/programlama/siparisler?${p}`);
+  },
+  programlamaTemsilcileri: () => api.get<{ id: number; ad: string }[]>(`${TS}/programlama/temsilciler`),
   seriler: (id: number, seriler: string[], gerekce?: string, seri_okumalari?: SeriOkumasi[]) =>
     api.put<IsDetayi>(`${isYolu(id)}/seriler`, { seriler, gerekce, seri_okumalari }),
   /** KARARLAR 2026-11-20 §1: saha ulaşımı ve araç km. */
@@ -925,6 +986,40 @@ export const teknikServisApi = {
  * döner. Ek türü canlı `IMZA` (`MUSTERI_IMZASI` açılmaz). Onay ayrı istekte
  * bu kimlikle kaydedilir — ek ile onay ayrı tutulur ki onay değişmez kalsın.
  */
+/** Ekli dosya yükler (form gövdesi); hata metni sunucudan. */
+async function dosyaGonder<T>(yol: string, dosya: File, hata: string): Promise<T> {
+  const govde = new FormData();
+  govde.append("file", dosya);
+  const res = await fetch(yol, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "X-Requested-With": "fetch" },
+    body: govde,
+  });
+  if (!res.ok) {
+    let mesaj = `${hata} (${res.status})`;
+    try {
+      const g = await res.json();
+      if (typeof g?.detail === "string") mesaj = g.detail;
+    } catch {
+      /* gövde JSON değil */
+    }
+    throw new Error(mesaj);
+  }
+  return (await res.json()) as T;
+}
+
+/** Excel'in ilk sütunundaki seri numaraları (kayıt yazmaz; formu doldurur). */
+export async function seriExcelOku(dosya: File): Promise<string[]> {
+  const r = await dosyaGonder<{ seriler: string[] }>(`${TS}/seri-excel`, dosya, "Excel okunamadı");
+  return r.seriler;
+}
+
+/** Codeplug dosyasını işin konfigürasyon eki olarak yükler (ham, yalnız indirilir). */
+export async function codeplugYukle(soId: number, dosya: File): Promise<void> {
+  await dosyaGonder(`/api/ekler/service_orders/${soId}?kind=KONFIGURASYON`, dosya, "Codeplug yüklenemedi");
+}
+
 export async function imzaYukle(soId: number, png: Blob): Promise<number> {
   const govde = new FormData();
   govde.append("file", new File([png], "imza.png", { type: "image/png" }));

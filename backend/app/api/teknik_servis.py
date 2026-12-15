@@ -26,10 +26,20 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import func, select
 
@@ -81,6 +91,7 @@ from app.services.teknik_servis import (
     guvenlik_formlari,
     is_emirleri,
     kapsam,
+    programlama,
     role_montaj,
     seri_okutma,
     servis_bakim_formu,
@@ -227,6 +238,22 @@ class AtamaSatiriIn(BaseModel):
     is_lead: bool = False
 
 
+class ProgramlamaIn(BaseModel):
+    """Telsiz frekans programlama kaydı (yalnız Frekans Ayarlama işi). Maliyet
+    `maliyet.gor` olmayan kullanıcıdan gelirse sessizce yok sayılır."""
+
+    siparis_id: int | None = None
+    siparis_no: str | None = Field(default=None, max_length=40)
+    irsaliye_no: str | None = Field(default=None, max_length=40)
+    satis_temsilcisi_id: int | None = None
+    cikis_tarihi: date | None = None
+    teslim_alan: str | None = Field(default=None, max_length=120)
+    programlama_turu: str | None = Field(default=None, max_length=30)
+    programlama_tarihi: date | None = None
+    birim_maliyet_usd: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    notlar: str | None = Field(default=None, max_length=4000)
+
+
 class IsAcIn(BaseModel):
     """Ekrandan servis işi açılışı (E01-02/09). Sözlük doğrulaması serviste (400)."""
 
@@ -270,6 +297,8 @@ class IsAcIn(BaseModel):
     atamalar: list[AtamaSatiriIn] = Field(default_factory=list, max_length=30)
     # Cihaz başına bilgi (seriye göre eşlenir; seri `seriler`'de olmalı).
     cihaz_bilgileri: list[CihazNotuIn] = Field(default_factory=list, max_length=200)
+    # 2026-12-15: Frekans Ayarlama işinin programlama kaydı (aynı işlemde).
+    programlama: ProgramlamaIn | None = None
 
     @model_validator(mode="after")
     def _okunanlari_kat(self) -> IsAcIn:
@@ -849,6 +878,9 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
                 }
                 for x in aktif_seriler
             ],
+            "programlama": await programlama.cikti(db, so, user, len(aktif_seriler))
+            if so.tur == programlama.PROGRAMLAMA_TURU
+            else None,
             # Cihazlı işte açılış/kapanış okutması isteniyor mu (ekran alanı gösterir).
             "seri_okutma_zorunlu": okutma_acik
             and seri_okutma.kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS"),
@@ -1520,6 +1552,10 @@ async def olustur(
                     clock=clock,
                 )
             uyarilar.extend({"kod": "YETKINLIK", "mesaj": m} for m in tayin_uyarilari)
+        if payload.programlama is not None:
+            await programlama.yaz(
+                db, so, payload.programlama.model_dump(exclude_unset=True), user=user
+            )
         if any(u["kod"] == "MUKERRER_GECILDI" for u in uyarilar):
             await gecmis.olay_yaz(
                 db,
@@ -2219,6 +2255,56 @@ async def guncelle(
         raise _hata(exc) from exc
     await db.commit()
     return await _detay(db, so, user, clock)
+
+
+@router.put("/isler/{so_id}/programlama", response_model=None)
+async def programlama_guncelle(
+    so_id: int, payload: ProgramlamaIn, db: DbDep, clock: ClockDep, user: Yazici
+) -> dict[str, Any]:
+    """Frekans Ayarlama işinin programlama kaydını açar/düzeltir (yalnız
+    gönderilen alanlar). Başka türde 409."""
+    so = await _kapsamli_is(db, so_id, user)
+    try:
+        await programlama.yaz(db, so, payload.model_dump(exclude_unset=True), user=user)
+    except _HATALAR as exc:
+        await db.rollback()
+        raise _hata(exc) from exc
+    await gecmis.olay_yaz(db, so, "NOT", "Programlama kaydı güncellendi", user=user, clock=clock)
+    await db.commit()
+    return await _detay(db, so, user, clock)
+
+
+@router.get("/programlama/siparisler", response_model=None)
+async def programlama_siparisleri(
+    db: DbDep,
+    user: IsAcici,
+    musteri_id: int | None = None,
+    q: str | None = Query(default=None, max_length=60),
+) -> list[dict[str, Any]]:
+    """Programlama formunda satış siparişi seçimi (no, müşteri, temsilci,
+    ürün kalemleri). Müşteri verilirse kapsamı denetlenir."""
+    if musteri_id is not None and await hesap_kapsam_disinda_mi(db, user, musteri_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Müşteri bulunamadı")
+    return await programlama.siparis_ara(db, musteri_id=musteri_id, q=q)
+
+
+@router.get("/programlama/temsilciler", response_model=None)
+async def programlama_temsilcileri(db: DbDep, user: IsAcici) -> list[dict[str, Any]]:
+    """Programlama formunda satış temsilcisi seçimi (satış rollerindeki etkinler)."""
+    return await programlama.temsilciler(db)
+
+
+@router.post("/seri-excel", response_model=None)
+async def seri_excel(user: IsAcici, file: UploadFile) -> dict[str, Any]:
+    """Excel'in ilk sayfasının ilk sütunundaki seri numaraları (kayıt yazmaz;
+    form doldurmak için)."""
+    icerik = await file.read(5 * 1024 * 1024 + 1)
+    if len(icerik) > 5 * 1024 * 1024:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Excel dosyası 5 MB'ı aşamaz")
+    try:
+        return {"seriler": programlama.excel_serileri(icerik)}
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
 
 
 @router.put("/isler/{so_id}/seriler", response_model=None)

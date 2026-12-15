@@ -90,6 +90,7 @@ import {
   teknikServisApi,
   BAGLI_IS_ILISKILERI,
   type AtamaSatiri,
+  type Programlama,
   type BagliIsIliskisi,
   type BagliIsSatiri,
   type FormVerileri,
@@ -112,6 +113,7 @@ import {
   TAYIN,
   type FioriDurumGrubu,
 } from "../fiori/etiketler";
+import { IcerikCekmecesi } from "../fiori/icerikCekmecesi";
 import ListeRaporu, { type FioriEylem, type FioriKategori } from "../fiori/ListeRaporu";
 import { useYeniParametresi } from "../fiori/useYeniParametresi";
 import { yerelOku, yerelYaz } from "../fiori/yerelDepo";
@@ -1177,6 +1179,7 @@ export function IsDetayCekmecesi({
                           : <Typography.Text type="warning">{TAYIN.tayinEdilmemis}</Typography.Text>}
                       </Descriptions.Item>
                     </Descriptions>
+                    {d.programlama && <ProgramlamaBolumu p={d.programlama} />}
                     <OncekiIsler isId={d.id} />
                     {d.seriler.length > 0 && (
                       <CihazlarBolumu
@@ -1485,12 +1488,10 @@ export function IsDetayCekmecesi({
       )}
 
       {d && (
-        <Modal
+        <IcerikCekmecesi
           title="Servis işini düzenle"
           open={pencere === "duzenle"}
-          onCancel={pencereKapat}
-          footer={null}
-          width={ekran.md ? 720 : "100%"}
+          onClose={pencereKapat}
           destroyOnHidden
         >
           <ServisIsFormu
@@ -1506,7 +1507,7 @@ export function IsDetayCekmecesi({
               yenile();
             }}
           />
-        </Modal>
+        </IcerikCekmecesi>
       )}
 
       {d && (
@@ -2028,6 +2029,38 @@ const HATIRLANAN_SUZGECLER = [
   "teknisyen_id",
   "alan",
 ] as const;
+const gun = (t: string | null) => (t ? dayjs(t).format("DD.MM.YYYY") : "—");
+
+/** Telsiz programlama kaydı (Frekans Ayarlama işi; düzenleme "Düzenle" penceresinden). */
+function ProgramlamaBolumu({ p }: { p: Programlama }) {
+  return (
+    <Descriptions
+      size="small"
+      bordered
+      column={{ xs: 1, md: 2 }}
+      style={{ marginTop: 12 }}
+      title="Programlama kaydı"
+    >
+      <Descriptions.Item label="Sipariş">{p.siparis?.no ?? p.siparis_no ?? "—"}</Descriptions.Item>
+      <Descriptions.Item label="İrsaliye / depo çıkış">{p.irsaliye_no ?? "—"}</Descriptions.Item>
+      <Descriptions.Item label="Satış temsilcisi">{p.satis_temsilcisi?.ad ?? "—"}</Descriptions.Item>
+      <Descriptions.Item label="Çıkış tarihi">{gun(p.cikis_tarihi)}</Descriptions.Item>
+      <Descriptions.Item label="Teslim alan">{p.teslim_alan ?? "—"}</Descriptions.Item>
+      <Descriptions.Item label="Programlama türü">{p.programlama_turu_ad}</Descriptions.Item>
+      <Descriptions.Item label="Programlama tarihi">{gun(p.programlama_tarihi)}</Descriptions.Item>
+      <Descriptions.Item label="Cihaz adedi">{p.cihaz_adedi}</Descriptions.Item>
+      {p.programlama_maliyeti_usd !== undefined && (
+        <Descriptions.Item label="Maliyet (USD)">
+          {p.programlama_maliyeti_usd != null
+            ? `${Number(p.programlama_maliyeti_usd).toFixed(2)} × ${p.cihaz_adedi} = ${Number(p.programlama_maliyet_toplam_usd ?? 0).toFixed(2)}`
+            : "—"}
+        </Descriptions.Item>
+      )}
+      {p.notlar && <Descriptions.Item label="Not" span={2}>{p.notlar}</Descriptions.Item>}
+    </Descriptions>
+  );
+}
+
 /** Çalışma yeri anahtarı (2026-12-15 kullanıcı kararı). */
 const ALAN_SECENEKLERI = [
   { value: "SAHA", label: "Saha" },
@@ -3079,10 +3112,9 @@ export function ServisIsListesi({
         }
       />
 
-      <Drawer
+      <IcerikCekmecesi
         open={yeniAcik}
         title="Yeni servis işi"
-        width={ekran.md ? 720 : "100%"}
         onClose={() => setYeniAcik(false)}
         destroyOnHidden
       >
@@ -3096,7 +3128,7 @@ export function ServisIsListesi({
           }}
           onVazgec={() => setYeniAcik(false)}
         />
-      </Drawer>
+      </IcerikCekmecesi>
 
       {detayId != null && (
         <IsDetayCekmecesi

@@ -53,6 +53,10 @@ MALIYET_ANAHTARLARI = frozenset(
         "fee_per_visit",
         "contract_total",
         "repair_amount",
+        # Telsiz programlama kaydı (2026-12-15): telsiz başı iç maliyet ve toplamı.
+        "programlama_maliyeti_usd",
+        "programlama_maliyet_toplam_usd",
+        "birim_maliyet_usd",
     }
 )
 # Teklif tutarları: `teklif.gor` olmayan rolde anahtar olarak YOK.
