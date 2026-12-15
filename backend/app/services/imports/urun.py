@@ -15,7 +15,6 @@ varsayılan ATLA; "güncelle" kararıyla dosyada dolu alanlar yazılır.
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import Clock
@@ -24,6 +23,7 @@ from app.models.catalog import OLCU_BIRIMLERI
 from app.permissions import SIRKETLER
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
 from app.services.normalize import clean_cell, tr_normkey
+from app.services.urun_kodu import urunler_bul
 
 # Dosyadaki yazım → (tip, kimlik). Anahtarlar tr_normkey'den geçmiş hâliyle.
 TUR_ESLEME: dict[str, tuple[str, str]] = {
@@ -157,16 +157,8 @@ class UrunProfili(Profil):
 
         kodlar = [r.veri["code"] for r in sonuclar if r.gecerli and r.veri.get("code")]
         if kodlar:
-            mevcutlar = {
-                u.code: u
-                for u in (
-                    await db.scalars(
-                        select(Product).where(
-                            Product.code.in_(kodlar), Product.is_deleted.is_(False)
-                        )
-                    )
-                ).all()
-            }
+            # Eski ya da Logo koduyla gelen satır da mevcut kartla çakışır.
+            mevcutlar = await urunler_bul(db, kodlar)
             for r in sonuclar:
                 mevcut = mevcutlar.get(r.veri.get("code"))
                 if mevcut is not None:

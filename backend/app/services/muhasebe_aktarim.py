@@ -41,6 +41,16 @@ S = export_svc.Sutun
 FORMUL_BASI = ("=", "+", "-", "@", "\t", "\r")
 
 
+async def _logo_kodlari(db: AsyncSession, urun_idleri: set[int]) -> dict[int, str | None]:
+    if not urun_idleri:
+        return {}
+    return dict(
+        (await db.execute(select(Product.id, Product.logo_kodu).where(Product.id.in_(urun_idleri))))
+        .tuples()
+        .all()
+    )
+
+
 def _fis_turu(irs: Irsaliye) -> str:
     if irs.order_id is not None or irs.hedef_konum in ("MUSTERI", "BAYI"):
         return "Toptan Satış İrsaliyesi"
@@ -91,6 +101,12 @@ async def irsaliye_tablosu(
     sutunlar += [S("Sipariş No"), S("Durum"), S("Muhasebe Devri", "zaman"), S("Açıklama")]
 
     satirlar: list[list[Any]] = []
+    # Malzeme Kodu = Logo stok kartı kodu (URUN_KODU_KARARLAR U2); kalemdeki
+    # `urun_kodu` irsaliye anındaki ERP kodudur, yalnız ürünsüz/Logo kodsuz
+    # kalemde yazılır.
+    logo_kodlari = await _logo_kodlari(
+        db, {k.product_id for i in irsaliyeler for k in i.kalemler if k.product_id}
+    )
     for irs in irsaliyeler:
         hesap = hesaplar.get(irs.alici_account_id or 0)
         for k in irs.kalemler:
@@ -106,7 +122,7 @@ async def irsaliye_tablosu(
                 irs.alici_adres,
                 irs.cikis_depo_adi,
                 k.sira,
-                k.urun_kodu,
+                logo_kodlari.get(k.product_id or 0) or k.urun_kodu,
                 k.aciklama,
                 k.miktar,
                 BIRIM_ADLARI.get(k.birim, k.birim),
@@ -214,7 +230,7 @@ async def siparis_tablosu(
                     hesap.title if hesap else None,
                     hesap.tax_no if hesap else None,
                     i,
-                    urun.code if urun else None,
+                    (urun.logo_kodu or urun.code) if urun else None,
                     k.description,
                     k.qty,
                     k.qty_shipped,

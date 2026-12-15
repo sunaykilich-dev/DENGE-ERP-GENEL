@@ -29,6 +29,9 @@ import { useSirket } from "../auth/SirketContext";
 interface Urun {
   id: number;
   code: string;
+  logo_kodu: string | null;
+  /** Eski kodlar ve birleşmeyle bu karta katılan mükerrer kart kodları. */
+  eski_kodlar?: string[];
   supplier_code: string | null;
   name: string;
   type: string;
@@ -267,6 +270,7 @@ export default function UrunlerPage() {
               ) : null,
           },
           { title: "Kod", dataIndex: "code", className: "mono", width: 150, ellipsis: true },
+          { title: "Logo kodu", dataIndex: "logo_kodu", className: "mono", width: 150, ellipsis: true },
           { title: "Ad", dataIndex: "name", ellipsis: true },
           {
             title: "Marka",
@@ -338,6 +342,14 @@ export default function UrunlerPage() {
               <Descriptions.Item label="Kod">
                 <span className="mono">{u.code}</span>
               </Descriptions.Item>
+              <Descriptions.Item label="Logo kodu">
+                <span className="mono">{u.logo_kodu ?? "—"}</span>
+              </Descriptions.Item>
+              {!!u.eski_kodlar?.length && (
+                <Descriptions.Item label="Eski kodlar" span={2}>
+                  <span className="mono">{u.eski_kodlar.join(" · ")}</span>
+                </Descriptions.Item>
+              )}
               <Descriptions.Item label="Tedarikçi kodu">
                 <span className="mono">{u.supplier_code ?? "—"}</span>
               </Descriptions.Item>
@@ -432,8 +444,11 @@ export default function UrunlerPage() {
         }
       >
         <Form form={form} layout="vertical" onFinish={(v) => kaydet.mutate(v)}>
-          <Form.Item name="code" label="Kod" rules={[{ required: true }]}>
+          <Form.Item name="code" label="Kod" rules={[{ required: true }]} extra="TÜR-MARKA-MODEL, ör. CHZ-HYT-PNC360S">
             <Input className="mono" />
+          </Form.Item>
+          <Form.Item name="logo_kodu" label="Logo kodu" extra="Logo'daki stok kartı kodu; muhasebe dökümüne bu yazılır">
+            <Input className="mono" maxLength={40} />
           </Form.Item>
           <Form.Item name="name" label="Ad" rules={[{ required: true, min: 2 }]}>
             <Input />

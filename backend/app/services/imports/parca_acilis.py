@@ -29,8 +29,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import Clock
-from app.models import Product, StockMovement, User, Warehouse
+from app.models import StockMovement, User, Warehouse
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
+from app.services.urun_kodu import urun_bul
 
 
 def _tam_sayi(ham: str) -> int:
@@ -83,12 +84,7 @@ class ParcaAcilisProfili(Profil):
         gorulen: dict[tuple[int, int], int] = {}
         for i, ham in enumerate(satirlar, start=1):
             r = SatirSonucu(satir_no=i, ham={k: str(v) for k, v in ham.items()})
-            urun = await db.scalar(
-                select(Product).where(
-                    Product.code == (ham.get("parca_kodu") or "").strip(),
-                    Product.is_deleted.is_(False),
-                )
-            )
+            urun = await urun_bul(db, ham.get("parca_kodu"))
             if urun is None:
                 r.hatalar.append(f"Parça bulunamadı: {ham.get('parca_kodu')}")
             elif not urun.yedek_parca or urun.identity_kind != "YOK" or not urun.is_active:

@@ -6,6 +6,8 @@ from app.permissions import SIRKETLER
 
 class UrunIn(BaseModel):
     code: str = Field(min_length=1, max_length=40)
+    # Logo stok kartı kodu (URUN_KODU_KARARLAR U2); muhasebe dökümüne yazılır.
+    logo_kodu: str | None = Field(default=None, max_length=40)
     supplier_code: str | None = Field(default=None, max_length=60)
     name: str = Field(min_length=2, max_length=160)
     type: str = "CIHAZ_SERILI"
@@ -28,6 +30,15 @@ class UrunIn(BaseModel):
     # null (= ORTAK ürün, her şirkette görünür). Gönderilmezse oluşturmada
     # etkin şirket yazılır.
     sirket: str | None = None
+
+    @field_validator("logo_kodu")
+    @classmethod
+    def _kod(cls, v: str | None) -> str | None:
+        # Boş Logo kodu NULL olur (tekil indeks boş dizeleri çakıştırmasın).
+        if v is None:
+            return None
+        v = v.strip()
+        return v or None
 
     @field_validator("sirket")
     @classmethod
@@ -81,6 +92,9 @@ class PaketKalemi(BaseModel):
 class UrunOut(BaseModel):
     id: int
     code: str
+    logo_kodu: str | None = None
+    # Kartın eski kodları ve birleşmeyle katılan mükerrer kart kodları.
+    eski_kodlar: list[str] = []
     supplier_code: str | None
     name: str
     type: str

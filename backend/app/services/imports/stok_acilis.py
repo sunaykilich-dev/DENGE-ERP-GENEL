@@ -41,6 +41,7 @@ from app.services.imports.urun import (
     _sirket_coz,
 )
 from app.services.normalize import clean_cell, tr_normkey
+from app.services.urun_kodu import urun_bul
 
 ACILIS_BELGESI = "ACILIS"
 _ADETSIZ_TURLER = ("HIZMET", "ABONELIK_PLANI", "SIM_PAKETI")
@@ -134,9 +135,7 @@ class StokAcilisProfili(Profil):
         for i, ham in enumerate(satirlar, start=1):
             r = SatirSonucu(satir_no=i, ham={k: str(v) for k, v in ham.items()})
             kod = clean_cell(ham.get("urun_kodu"))
-            urun = await db.scalar(
-                select(Product).where(Product.code == kod, Product.is_deleted.is_(False))
-            )
+            urun = await urun_bul(db, kod)
             if urun is None:
                 self._yeni_urun(r, ham, kod, yeni_urunler, i)
             elif urun.type in _ADETSIZ_TURLER:
@@ -244,7 +243,7 @@ class StokAcilisProfili(Profil):
             if not product_id:
                 urun_kodu = veri["urun_kodu"]
                 if urun_kodu not in urunler:
-                    var = await db.scalar(select(Product).where(Product.code == urun_kodu))
+                    var = await urun_bul(db, urun_kodu, silinmis_dahil=True)
                     if var is None:
                         var = Product(
                             code=urun_kodu,

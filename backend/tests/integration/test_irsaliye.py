@@ -17,6 +17,7 @@ from app.models import (
     BelgeSayaci,
     Irsaliye,
     Order,
+    Product,
     StockMovement,
     Transfer,
     Warehouse,
@@ -509,13 +510,17 @@ class TestSiparisBelgeleri:
         await db.refresh(siparis)
         assert siparis.muhasebe_devri_at is not None
 
+        # Malzeme Kodu = Logo kodu (URUN_KODU_KARARLAR U2); yoksa ERP kodu.
+        aksesuar = await db.get(Product, o["aksesuar"].id)
+        aksesuar.logo_kodu = "LOGO.KBL.0001"
+        await db.commit()
         x = await client.get("/api/siparisler/muhasebe-aktarim", params={"devir": "devredildi"})
         assert x.status_code == 200, x.text
         ws = load_workbook(io.BytesIO(x.content)).active
         basliklar = [h.value for h in ws[1]]
         assert basliklar[0] == "Sipariş No" and "Satır Tutarı (KDV hariç)" in basliklar
         assert ws.cell(row=2, column=1).value == onayli["order_no"]
-        assert ws.cell(row=2, column=7).value == "KBL1"
+        assert ws.cell(row=2, column=7).value == "LOGO.KBL.0001"
 
         r = await client.post(
             f"/api/siparisler/{onayli['id']}/muhasebe-devri/geri-al", json={"gerekce": "Hata"}

@@ -55,6 +55,7 @@ from app.services import audit
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
 from app.services.normalize import clean_cell, normalize_seri, tr_normkey
 from app.services.teknik_servis import kiralik_envanter as env
+from app.services.urun_kodu import urun_bul
 
 # --- Uzlaştırma ------------------------------------------------------------------
 
@@ -430,7 +431,7 @@ class KiralikEnvanterGocProfili(Profil):
                 sonuclar.append(r)
                 continue
             kod = clean_cell(ham.get("urun_kodu"))
-            urun = await db.scalar(select(Product).where(Product.code == kod)) if kod else None
+            urun = await urun_bul(db, kod, silinmis_dahil=True) if kod else None
             profil = None
             try:
                 urun = env.urun_dogrula(urun)

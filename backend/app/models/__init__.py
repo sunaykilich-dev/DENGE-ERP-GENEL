@@ -11,7 +11,7 @@ from app.models.account import (
 from app.models.ana_panel import AnaPanelDuzeni
 from app.models.attachment import Attachment
 from app.models.audit import AuditLog
-from app.models.catalog import Product, ProductBundleItem
+from app.models.catalog import Product, ProductBundleItem, UrunEskiKodu
 from app.models.device import Device, DeviceStatusHistory
 from app.models.egitim import (
     Competency,
@@ -210,6 +210,7 @@ __all__ = [
     "Permission",
     "Product",
     "ProductBundleItem",
+    "UrunEskiKodu",
     "Board",
     "BoardColumn",
     "BoardLabel",

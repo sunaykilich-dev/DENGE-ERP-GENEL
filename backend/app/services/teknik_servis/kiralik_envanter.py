@@ -63,6 +63,7 @@ from app.services.teknik_servis.kapsam import (
     kapsam_birim,
     katalog_birim_yasak_mi,
 )
+from app.services.urun_kodu import kod_arama_kosulu, urun_bul
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -2154,7 +2155,7 @@ def envanter_sorgusu(user: User, s: EnvanterSuzgeci, *, an=None, uzun_gun: int =
         stmt = stmt.where(RentalAsset.birim.in_(sorted(kiralama_havuzu(s.birim))))
     if s.q:
         anahtar = normalize_seri(s.q)
-        kosul = [Product.code.ilike(f"%{s.q.strip()}%"), Product.name.ilike(f"%{s.q.strip()}%")]
+        kosul = [kod_arama_kosulu(f"%{s.q.strip()}%"), Product.name.ilike(f"%{s.q.strip()}%")]
         if anahtar:
             kosul.append(RentalAsset.serial_key.contains(anahtar))
         stmt = stmt.where(or_(*kosul))
@@ -2272,7 +2273,7 @@ async def _toplu_dogrula(
         adet_ham = (ham.get("adet") or "").strip()
         adet: int | None = None
         if kod not in urunler:
-            urunler[kod] = await db.scalar(select(Product).where(Product.code == kod))
+            urunler[kod] = await urun_bul(db, kod, silinmis_dahil=True)
         urun = urunler[kod]
         if depo_kodu not in depolar:
             depolar[depo_kodu] = await db.scalar(

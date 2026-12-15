@@ -11,10 +11,13 @@ IMEI'siz cihaz kaydı sistem tarafından reddedilir (kullanıcının kuralı bir
 işler); `identity_kind='SERI_NO'` olan üründe seri no zorunlu olur.
 """
 
+from datetime import datetime
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -23,6 +26,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -91,9 +95,21 @@ class Product(
         # Şirket bazlı katalog (fcl000000001): NULL = ortak ürün.
         CheckConstraint(sirket_check("sirket"), name="ck_products_sirket"),
         Index("ix_products_sirket", "sirket"),
+        # Logo stok kartı kodu (fdj000000001): silinmemiş kartlarda tekil.
+        Index(
+            "uq_products_logo_kodu",
+            "logo_kodu",
+            unique=True,
+            postgresql_where=text("logo_kodu IS NOT NULL AND NOT is_deleted"),
+        ),
     )
 
+    # ERP kodu, TÜR-MARKA-MODEL düzeni (URUN_KODU_KARARLAR 2026-12-12 U1).
+    # Kodla arama `services/urun_kodu.urun_bul` üzerinden: kod, Logo kodu ve
+    # `urun_eski_kodlari` sırasıyla denenir.
     code: Mapped[str] = mapped_column(String(40))
+    # Logo'daki stok kartı kodu (U2): muhasebe dökümüne bu yazılır.
+    logo_kodu: Mapped[str | None] = mapped_column(String(40))
     supplier_code: Mapped[str | None] = mapped_column(String(60))
     name: Mapped[str] = mapped_column(String(160))
     name_key: Mapped[str] = mapped_column(String(160), index=True)  # tr_normkey(name)
@@ -192,6 +208,32 @@ class ProductBundleItem(Base, PkMixin, TimestampMixin):
 
     bundle: Mapped[Product] = relationship(back_populates="bundle_items", foreign_keys=[bundle_id])
     product: Mapped[Product] = relationship(foreign_keys=[product_id])
+
+
+class UrunEskiKodu(Base, PkMixin):
+    """Kartın bir zamanlar taşıdığı ya da birleşmeyle ona katılan kod.
+
+    `BIRLESTIRME`: mükerrer kart (eski_urun_id) bu karta katıldı.
+    `KOD_DEGISIMI`: kartın kendi eski kodu. Eski kodla gelen içe aktarma ve
+    arama yine bu karta düşer (`services/urun_kodu.urun_bul`).
+    """
+
+    __tablename__ = "urun_eski_kodlari"
+    __table_args__ = (
+        UniqueConstraint("kod", name="uq_urun_eski_kod"),
+        CheckConstraint("neden IN ('BIRLESTIRME', 'KOD_DEGISIMI')", name="ck_urun_eski_kod_neden"),
+        Index("ix_urun_eski_kod_urun", "product_id"),
+    )
+
+    kod: Mapped[str] = mapped_column(String(40))
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("products.id", name="fk_urun_eski_kod_urun")
+    )
+    eski_urun_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("products.id", name="fk_urun_eski_kod_eski_urun")
+    )
+    neden: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 @event.listens_for(Product, "before_insert")

@@ -61,6 +61,7 @@ from app.services.teknik_servis.is_emirleri import IsEmriYetkiHatasi
 from app.services.teknik_servis.kancalar import ServisGirdiHatasi, ServisHatasi
 from app.services.teknik_servis.parca import ParcaBulunamadi, ParcaHatasi, Satir
 from app.services.teknik_servis.yerel_zaman import yerel_an
+from app.services.urun_kodu import kod_kullanimda
 
 router = APIRouter(prefix="/api/teknik-servis/parca", tags=["yedek-parca"])
 
@@ -661,8 +662,10 @@ async def kart_olustur(
     payload: KartIn, request: Request, db: DbDep, user: Yonetici
 ) -> dict[str, Any]:
     _olcu_birimi(payload.birim)
-    if await db.scalar(select(Product.id).where(Product.code == payload.code)):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Bu parça kodu zaten kayıtlı.")
+    if await kod_kullanimda(db, payload.code):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Bu parça kodu başka bir ürünün kodu ya da eski kodu."
+        )
     urun = Product(
         **payload.model_dump(),
         type="AKSESUAR",
