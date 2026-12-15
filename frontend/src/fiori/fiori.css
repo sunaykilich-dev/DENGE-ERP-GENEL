@@ -38,6 +38,7 @@
 .fl-ust-sag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 
 .fl-durum-cubugu-sarici { padding: 0 12px 8px; overflow-x: auto; }
+.fl-durum-not { margin: -4px 14px 6px; font-size: 12px; color: #6a6d70; }
 .fl-durum-cubugu {
   display: inline-flex;
   align-items: center;

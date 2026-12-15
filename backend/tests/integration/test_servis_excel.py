@@ -38,18 +38,21 @@ async def test_varsayilan_liste_ve_arama(client, db, birimli_kullanici_ac, servi
     acik = await servis_isi_ac(konu="Turnike arızası")
     yeni_kapali = await servis_isi_ac(durum="KAPATILDI", closed_at=simdi - timedelta(days=10))
     eski_kapali = await servis_isi_ac(durum="KAPATILDI", closed_at=simdi - timedelta(days=120))
+    # Kapanış tarihi boş kapalı iş son değişikliğe göre sayılır (2026-12-15):
+    # yeni değiştiyse varsayılan listede görünür, hiç kaybolmaz.
+    tarihsiz_iptal = await servis_isi_ac(durum="IPTAL", cancel_reason="Mükerrer")
     await servis_isi_ac(birim="HABERLESME")
     await _seri(db, acik, "0012345")
     await giris(client, "sef_x2")
     r = await client.get("/api/teknik-servis/isler")
-    assert sorted(x["id"] for x in r.json()) == sorted([acik.id, yeni_kapali.id])
+    assert sorted(x["id"] for x in r.json()) == sorted([acik.id, yeni_kapali.id, tarihsiz_iptal.id])
     r = await client.get("/api/teknik-servis/isler", params={"kapali_dahil": True})
     assert eski_kapali.id in [x["id"] for x in r.json()]
     for q in ("0012345", "turnike", acik.so_no, "Servis Müşterisi"):
         r = await client.get("/api/teknik-servis/isler", params={"q": q})
         assert acik.id in [x["id"] for x in r.json()], q
     r = await client.get("/api/teknik-servis/isler", params={"durum_grubu": "KAPALI"})
-    assert {x["id"] for x in r.json()} == {yeni_kapali.id, eski_kapali.id}
+    assert {x["id"] for x in r.json()} == {yeni_kapali.id, eski_kapali.id, tarihsiz_iptal.id}
     r = await client.get("/api/teknik-servis/isler", params={"durum": "UCAN"})
     assert r.status_code == 400
 

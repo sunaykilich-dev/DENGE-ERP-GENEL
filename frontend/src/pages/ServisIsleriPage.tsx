@@ -2937,6 +2937,15 @@ export function ServisIsListesi({
                   : undefined,
                 onYenile: () => void liste.refetch(),
                 yenileniyor: liste.isFetching,
+                // Sunucu varsayılanı (is_emirleri.liste_sorgusu, LISTE_KAPALI_GUN):
+                // durum/KPI/kalite süzgeci yokken 90 günden eski kapalı işler
+                // gelmez; düğme toplamı listeyle bu yüzden tutmaz (2026-12-15).
+                not:
+                  suzgec.durum?.length || suzgec.durum_grubu || suzgec.kpi || suzgec.kapali_dahil || suzgec.kalite
+                    ? undefined
+                    : "Açık işler + son 90 günde kapananlar",
+                notIpucu:
+                  "Düğme seçili değilken 90 günden eski tamamlanan, kapatılan ve iptal edilen işler listelenmez. Hepsini görmek için durum düğmesine basın.",
                 onSuzgec: () => setSuzgecAcik(!suzgecAcik),
                 suzgecAcik,
                 suzgecSayisi: ekSuzgecSayisi,
