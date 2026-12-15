@@ -112,3 +112,23 @@ gelecekse istek depoya yönlensin, depolarla koordine olunsun.
   - diğerleri Onarım bitti'de kalır; operasyon karar verir (uyarı düşer).
 - Otomatik geçiş Geçmiş'te "Otomatik: …" gerekçesiyle, 0 dakikalık Onarım bitti adımıyla görünür.
 - K5'teki elle düğmeler (operasyon/muhasebe) istisnalar için aynen durur.
+
+## K10 — İş açılışında satırda seri (2026-12-15, sahip isteği)
+
+"İş açılışında seri numarası girilebilsin; girildiyse kapanışta o cihaz için seri istemesin."
+Yeni servis işindeki cihaz satırlarında (Cihaz 1, 2 …) seri kutusu Haberleşme'de de
+var (önceden yalnız Güvenlik normal işte; sahip: "söylediğim her şey haberleşme içindi",
+diğer birimler değişmedi). Haberleşme'de üstteki okutma kutusu da durur. Serisi girilen cihaz seri ile, boş bırakılan
+"seri bekliyor" olarak açılır; kapanış kontrolü cihaz cihaz baktığı için yalnız boş
+kalanların serisi istenir. Elle yazılan seride okutmama nedeni sorulur (mevcut kural).
+Ön yüz: `CihazGruplari.tsx`, `ServisIsFormu.tsx`. Test:
+`test_servis_acilis_seri_konfig_2026_12_15.py`.
+
+## K11 — Telsiz/repeater konfigürasyon dosyası eki (2026-12-15, sahip isteği)
+
+Haberleşme servis işinin Ekler sekmesine "Telsiz ve repeater konfigürasyon dosyaları"
+bölümü (ek türü `KONFIGURASYON`). Programlama yazılımlarının dosyaları üreticiye özel
+uzantılı olduğundan bu türde dosya uzantısına bakılmadan ham (`application/octet-stream`)
+saklanır ve yalnız indirilir (attachment + nosniff); çalıştırılabilir ve tarayıcıda
+yorumlanan uzantılar (.exe, .bat, .js, .html, .svg …) reddedilir. Diğer ek türlerinde
+beyaz liste değişmedi. Ek türü yalnız uygulamada denetlendiği için migration gerekmedi.
