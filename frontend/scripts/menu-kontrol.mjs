@@ -18,7 +18,7 @@ const kok = join(dirname(fileURLToPath(import.meta.url)), "..");
 const paket = await build({
   stdin: {
     contents: `
-      export { MENU_AGACI, yapraklar, yolKismi } from "./src/fiori/menu.ts";
+      export { MENU_AGACI, MENU_DISI_YOLLAR, yapraklar, yolKismi } from "./src/fiori/menu.ts";
       export { SAYFALAR } from "./src/fiori/uygulamalar.ts";
     `,
     resolveDir: kok,
@@ -41,7 +41,7 @@ try {
 } finally {
   rmSync(gecici, { recursive: true, force: true });
 }
-const { MENU_AGACI, yapraklar, yolKismi, SAYFALAR } = modul;
+const { MENU_AGACI, MENU_DISI_YOLLAR, yapraklar, yolKismi, SAYFALAR } = modul;
 
 const main = readFileSync(join(kok, "src", "main.tsx"), "utf8");
 const rotalar = [...main.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]).filter((p) => p !== "*");
@@ -70,6 +70,11 @@ for (const s of SAYFALAR) {
   // Kişisel sayfalar kullanıcı menüsündedir (Kabuk), sol menüde değil; rotası olmalı.
   if (s.kisisel) {
     if (!rotaDesenleri.some((d) => d.test(yolKismi(s.yol)))) hatalar.push(`Rotası olmayan kişisel sayfa: ${s.baslik} (${s.yol})`);
+    continue;
+  }
+  // 2026-12-15: bilerek menü dışı bırakılan sayfalar (menu.ts MENU_DISI_YOLLAR).
+  if (MENU_DISI_YOLLAR.includes(yolKismi(s.yol))) {
+    if (!rotaDesenleri.some((d) => d.test(yolKismi(s.yol)))) hatalar.push(`Rotası olmayan menü dışı sayfa: ${s.baslik} (${s.yol})`);
     continue;
   }
   if (!menuYollari.has(yolKismi(s.yol))) hatalar.push(`Menüde olmayan sayfa: ${s.baslik} (${s.yol})`);
