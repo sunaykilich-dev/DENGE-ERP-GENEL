@@ -74,6 +74,8 @@ _PARAM_HEDEFLERI = {
     "kiralik_id": "kiralik",
     "katalog_id": "katalog",
     "tahsis_id": "tahsis",
+    # Kiralık envanter hareketi (giriş silme, kiralık satış geri alma).
+    "hareket_id": "hareket",
     "yonlendirme_id": "yonlendirme",
     "kod": "kiralik",  # kiralık cihaz karekodu
 }
@@ -100,6 +102,7 @@ _BIRIM_HEDEFLERI = {
     "katalog",
     "tahsis",
     "yonlendirme",
+    "hareket",
 }
 
 # Yazma sızıntısını yakalamak için sayılan tablolar: kaydın kendisi dışında
@@ -202,7 +205,20 @@ async def _kiralama_hedefleri(db, musteri) -> dict[str, Any]:
         bitis=kiralama.bitis,
     )
     db.add(tahsis)
-    from app.models import ServisYonlendirme
+    from datetime import UTC, datetime
+
+    from app.models import RentalInventoryMovement, ServisYonlendirme
+
+    hareket = RentalInventoryMovement(
+        at=datetime(2026, 11, 1, tzinfo=UTC),
+        kind="GIRIS",
+        product_id=urun.id,
+        asset_id=kiralik.id,
+        qty=1,
+        to_warehouse_id=depo.id,
+        to_durum="HAZIR",
+    )
+    db.add(hareket)
 
     yonlendirme = ServisYonlendirme(kaynak="KIRALAMA", rental_id=kiralama.id, birim="HABERLESME")
     db.add(yonlendirme)
@@ -213,6 +229,7 @@ async def _kiralama_hedefleri(db, musteri) -> dict[str, Any]:
         "katalog": katalog,
         "tahsis": tahsis,
         "yonlendirme": yonlendirme,
+        "hareket": hareket,
     }
 
 

@@ -63,6 +63,7 @@ from app.services.teknik_servis.kapsam import (
     kapsam_birim,
     katalog_birim_yasak_mi,
 )
+from app.services.urun_kodu import kod_arama_kosulu, urun_bul
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -157,14 +158,24 @@ def birim_dogrula(birim: str | None) -> str:
 # --- Kapsam ------------------------------------------------------------------------
 
 
+def _bariyer(stmt: Select, user: User, sutun) -> Select:
+    """Bariyer kuralı (KARARLAR 2026-12-11 K5, `services/alt_stok.py`)."""
+    from app.services.alt_stok import bariyer_kosulu
+
+    kosul = bariyer_kosulu(user, sutun)
+    return stmt if kosul is None else stmt.where(kosul)
+
+
 def kiralik_kosulu(stmt: Select, user: User) -> Select:
-    """Seri kiralık cihaz listesine birim kapsamı (birim NOT NULL)."""
-    return kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False, havuz=True)
+    """Seri kiralık cihaz listesine birim kapsamı (birim NOT NULL) + bariyer kuralı."""
+    stmt = kapsam_birim(stmt, user, RentalAsset.birim, birimsiz_gorunur=False, havuz=True)
+    return _bariyer(stmt, user, RentalAsset.birim)
 
 
 def katalog_kosulu(stmt: Select, user: User) -> Select:
-    """Katalog profili (ve toplu stok) için birim kapsamı."""
-    return kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True)
+    """Katalog profili (ve toplu stok) için birim kapsamı + bariyer kuralı."""
+    stmt = kapsam_birim(stmt, user, RentalCatalogItem.birim, birimsiz_gorunur=False, havuz=True)
+    return _bariyer(stmt, user, RentalCatalogItem.birim)
 
 
 async def kapsamli_kiralik(
@@ -393,6 +404,7 @@ async def kiralama_depolari(
     if ikinci_el is not None:
         stmt = stmt.where(Warehouse.ikinci_el.is_(ikinci_el))
     stmt = kapsam_birim(stmt, user, Warehouse.birim, birimsiz_gorunur=True, havuz=True)
+    stmt = _bariyer(stmt, user, Warehouse.birim)
     return list((await db.scalars(stmt.order_by(Warehouse.code))).all())
 
 
@@ -2143,7 +2155,7 @@ def envanter_sorgusu(user: User, s: EnvanterSuzgeci, *, an=None, uzun_gun: int =
         stmt = stmt.where(RentalAsset.birim.in_(sorted(kiralama_havuzu(s.birim))))
     if s.q:
         anahtar = normalize_seri(s.q)
-        kosul = [Product.code.ilike(f"%{s.q.strip()}%"), Product.name.ilike(f"%{s.q.strip()}%")]
+        kosul = [kod_arama_kosulu(f"%{s.q.strip()}%"), Product.name.ilike(f"%{s.q.strip()}%")]
         if anahtar:
             kosul.append(RentalAsset.serial_key.contains(anahtar))
         stmt = stmt.where(or_(*kosul))
@@ -2261,7 +2273,7 @@ async def _toplu_dogrula(
         adet_ham = (ham.get("adet") or "").strip()
         adet: int | None = None
         if kod not in urunler:
-            urunler[kod] = await db.scalar(select(Product).where(Product.code == kod))
+            urunler[kod] = await urun_bul(db, kod, silinmis_dahil=True)
         urun = urunler[kod]
         if depo_kodu not in depolar:
             depolar[depo_kodu] = await db.scalar(

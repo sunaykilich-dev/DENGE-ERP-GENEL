@@ -160,6 +160,8 @@ _SAHA_IK_EKLERI = {
 _OPERASYON_EKLERI = {"servis_tayin_suresi_kritik_gun", "servis_tayin_suresi_gun"}
 # 2026-11-23: cihazlı servis işinde açılış/kapanış seri okutma zorunluluğu.
 _SERI_OKUTMA_EKLERI = {"servis_seri_okutma_zorunlu"}
+# KARARLAR 2026-12-11 K7/K8: servis teklif onay eşiği, cihaz tipine göre işçilik ücreti.
+_ATOLYE_TEKLIF_EKLERI = {"servis_teklif_onay_esigi", "atolye_iscilik_ucretleri"}
 
 
 def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
@@ -173,6 +175,7 @@ def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
         | _SAHA_IK_EKLERI
         | _OPERASYON_EKLERI
         | _SERI_OKUTMA_EKLERI
+        | _ATOLYE_TEKLIF_EKLERI
     )
     assert beklenen <= set(ayar.DEFAULTS)
     # Her yeni anahtar sınır tablosunda; tablo yalnız yeni anahtarları kapsar.

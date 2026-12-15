@@ -31,20 +31,21 @@ export const TAYIN = {
 } as const;
 
 /** Servis işi durum kodu → SAP tarzı BÜYÜK HARF gösterim etiketi (rehber §5). */
+// 2026-12-15 kullanıcı kararı: sütun etiketi durum çubuğundaki düğmeyle
+// AYNI kelime (çubukta ne yazıyorsa satırda o yazar).
 export const SERVIS_DURUM_ETIKETLERI: Record<string, string> = {
-  MUSTERI_TALEBI: "YENİ KAYIT",
-  TEKRAR_ACILDI: "YENİ KAYIT-TEKRAR AÇILDI",
-  PLANLAMADA: "TAYİN BEKLİYOR",
+  MUSTERI_TALEBI: "YENİ",
+  TEKRAR_ACILDI: "YENİ-TEKRAR AÇILDI",
+  PLANLAMADA: "PLANLANIYOR",
   PLANLANDI: "TAYİN EDİLDİ",
-  YOLA_CIKILDI: "İŞLEM-YOLA ÇIKILDI",
-  SAHADA: "İŞLEM-SAHADA",
-  ISLEMDE: "İŞLEM-BAŞLADI",
-  ATOLYEDE: "İŞLEM-ATÖLYEDE",
-  // Rol testi B9 (2026-11-04): durum çubuğundaki grup adıyla TEK terim ("ASKIDA").
-  BEKLEMEDE: "ASKIDA",
+  YOLA_CIKILDI: "YOLDA",
+  SAHADA: "SAHADA",
+  ISLEMDE: "İŞLEMDE",
+  ATOLYEDE: "ATÖLYEDE",
+  BEKLEMEDE: "BEKLEMEDE",
   TAMAMLANDI: "TAMAMLANDI",
-  KAPATILDI: "TAMAMLANDI-KAPATILDI",
-  IPTAL: "YAPILAMADI-İPTAL",
+  KAPATILDI: "KAPATILDI",
+  IPTAL: "İPTAL",
 };
 
 /**
@@ -79,14 +80,14 @@ export function kodOkunur(kod: string): string {
 }
 
 /**
- * Durum etiketi; beklemedeki iş, bekleme nedeni biliniyorsa "ASKIDA-<NEDEN>"
- * olarak yazılır (fotoğraf 1: "ASKIDA-DİĞER BİRİM İLERLEME"). Neden kod ya da
+ * Durum etiketi; beklemedeki iş, bekleme nedeni biliniyorsa "BEKLEMEDE-<NEDEN>"
+ * olarak yazılır (ör. "BEKLEMEDE-MALZEME BEKLENİYOR"). Neden kod ya da
  * ad olarak gelebilir; kod ise ada çevrilir.
  */
 export function servisDurumEtiketi(kod: string, beklemeNedeni?: string | null): string {
   if (kod === "BEKLEMEDE" && beklemeNedeni) {
     const ad = BEKLEME_NEDENI_ADLARI[beklemeNedeni] ?? kodOkunur(beklemeNedeni);
-    return `ASKIDA-${ad.toLocaleUpperCase("tr")}`;
+    return `BEKLEMEDE-${ad.toLocaleUpperCase("tr")}`;
   }
   return SERVIS_DURUM_ETIKETLERI[kod] ?? kodOkunur(kod);
 }
@@ -99,19 +100,28 @@ export interface FioriDurumGrubu {
   durumlar: string[];
 }
 
-/** Durum filtre çubuğu: YENİ · TAYİN · İŞLEM · ASKIDA · TAMAMLANDI · YAPILAMADI. */
+/**
+ * Durum filtre çubuğu (2026-12-15 kullanıcı kararı): her durumun kendi
+ * düğmesi; yalnız "Yeni kayıt" ile "Tekrar açıldı" tek düğmede (YENİ).
+ * Düğme adı = sütun etiketi (`SERVIS_DURUM_ETIKETLERI`).
+ */
 export const SERVIS_DURUM_GRUPLARI: FioriDurumGrubu[] = [
   { kod: "YENI", ad: "YENİ", durumlar: ["MUSTERI_TALEBI", "TEKRAR_ACILDI"] },
-  { kod: "TAYIN", ad: "TAYİN", durumlar: ["PLANLAMADA", "PLANLANDI"] },
-  { kod: "ISLEM", ad: "İŞLEM", durumlar: ["YOLA_CIKILDI", "SAHADA", "ISLEMDE", "ATOLYEDE"] },
-  { kod: "ASKIDA", ad: "ASKIDA", durumlar: ["BEKLEMEDE"] },
-  { kod: "TAMAMLANDI", ad: "TAMAMLANDI", durumlar: ["TAMAMLANDI", "KAPATILDI"] },
-  { kod: "YAPILAMADI", ad: "YAPILAMADI", durumlar: ["IPTAL"] },
+  { kod: "PLANLAMADA", ad: "PLANLANIYOR", durumlar: ["PLANLAMADA"] },
+  { kod: "PLANLANDI", ad: "TAYİN EDİLDİ", durumlar: ["PLANLANDI"] },
+  { kod: "YOLA_CIKILDI", ad: "YOLDA", durumlar: ["YOLA_CIKILDI"] },
+  { kod: "SAHADA", ad: "SAHADA", durumlar: ["SAHADA"] },
+  { kod: "ISLEMDE", ad: "İŞLEMDE", durumlar: ["ISLEMDE"] },
+  { kod: "ATOLYEDE", ad: "ATÖLYEDE", durumlar: ["ATOLYEDE"] },
+  { kod: "BEKLEMEDE", ad: "BEKLEMEDE", durumlar: ["BEKLEMEDE"] },
+  { kod: "TAMAMLANDI", ad: "TAMAMLANDI", durumlar: ["TAMAMLANDI"] },
+  { kod: "KAPATILDI", ad: "KAPATILDI", durumlar: ["KAPATILDI"] },
+  { kod: "IPTAL", ad: "İPTAL", durumlar: ["IPTAL"] },
 ];
 
-/** Planlı bakım çubuğu (fotoğraf 9: ASKIDA yok). */
+/** Planlı bakım çubuğu (fotoğraf 9: beklemedeki bakım düğmesi yok). */
 export const BAKIM_DURUM_GRUPLARI: FioriDurumGrubu[] = SERVIS_DURUM_GRUPLARI.filter(
-  (g) => g.kod !== "ASKIDA",
+  (g) => g.kod !== "BEKLEMEDE",
 );
 
 /** Seçili `durum` listesine birebir uyan grubun kodu (yoksa undefined). */

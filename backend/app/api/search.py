@@ -25,6 +25,7 @@ from app.models import Account, Device, Product, SimCard, User, Vehicle
 from app.services import accounts as hesap_svc
 from app.services import sirket_kapsami, sirketler
 from app.services.normalize import tr_normkey
+from app.services.urun_kodu import kod_arama_kosulu
 
 router = APIRouter(prefix="/api/arama", tags=["arama"])
 
@@ -119,7 +120,7 @@ async def _urun_ara(db: AsyncSession, user: User, terim: str, limit: int) -> lis
         select(Product)
         .where(
             Product.is_deleted.is_(False),
-            Product.name_key.contains(anahtar) | Product.code.ilike(f"%{terim}%"),
+            Product.name_key.contains(anahtar) | kod_arama_kosulu(f"%{terim}%"),
         )
         .limit(limit)
     )

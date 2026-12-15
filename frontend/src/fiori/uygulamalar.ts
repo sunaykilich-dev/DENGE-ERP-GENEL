@@ -496,6 +496,7 @@ export const UYGULAMALAR: Uygulama[] = [
   { id: "/hesaplar", baslik: "Cari Hesaplar", ikon: TeamOutlined, yol: "/hesaplar", izin: "hesap.gor", grup: "mobilite" },
   { id: "/urunler", baslik: "Ürün Kataloğu", ikon: ContainerOutlined, yol: "/urunler", izin: "urun.gor", grup: "mobilite" },
   { id: "/cihazlar", baslik: "Cihazlar", ikon: HddOutlined, yol: "/cihazlar", izin: "cihaz.gor", grup: "mobilite", yalnizMobilite: true },
+  { id: "/depolar", baslik: "Depolar ve Lokasyonlar", ikon: DatabaseOutlined, yol: "/depolar", izin: ["cihaz.gor", "kiralama.gor", "parca.gor"], grup: "depo" },
   { id: "/stok", baslik: "Stok ve Transfer", ikon: ContainerOutlined, yol: "/stok", izin: "cihaz.gor", grup: "depo" },
   { id: "/hatlar", baslik: "Hatlar (SIM)", ikon: WifiOutlined, yol: "/hatlar", izin: "hat.gor", grup: "depo" },
   { id: "/araclar", baslik: "Araçlar", ikon: CarOutlined, yol: "/araclar", izin: "arac.gor", grup: "mobilite", yalnizMobilite: true },

@@ -1849,8 +1849,13 @@ def liste_sorgusu(user: User, f: ListeFiltresi, clock: Clock) -> Select:
     varsayilan = not (f.durum or f.durum_grubu or f.kpi or f.kapali_dahil or f.kalite)
     if varsayilan:
         sinir = clock.now() - timedelta(days=LISTE_KAPALI_GUN)
+        # Kapanış tarihi boş kapalı iş (ör. tarihsiz iptal) son değişikliğe
+        # göre değerlendirilir; yoksa varsayılan listede hiç görünmezdi.
         kapanis = func.coalesce(
-            ServiceOrder.closed_at, ServiceOrder.cancelled_at, ServiceOrder.completed_at
+            ServiceOrder.closed_at,
+            ServiceOrder.cancelled_at,
+            ServiceOrder.completed_at,
+            ServiceOrder.updated_at,
         )
         stmt = stmt.where(
             or_(

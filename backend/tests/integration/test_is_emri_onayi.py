@@ -81,9 +81,11 @@ def test_kapanan_isler_on_yuz_kaydi() -> None:
     if not ON_YUZ.is_dir():
         pytest.skip("frontend/src yok (yalnız backend)")
     menu = (ON_YUZ / "fiori" / "menu.ts").read_text(encoding="utf-8")
-    # Servis İşleri grubunda, "Tüm Servis İşleri"nin hemen altında.
-    tum, kapanan = menu.index('sayfa("/servis-isleri"'), menu.index('sayfa("/kapanan-isler")')
-    assert tum < kapanan < menu.index('sayfa("/yonlendirmeler")')
+    # 2026-12-15 kullanıcı kararı: Servis İşleri menüsünde yalnız Tüm/Arıza/
+    # Kurulum/Bakım/Keşif; sayfa menü dışı (MENU_DISI_YOLLAR), rotası yaşar.
+    disi = menu[menu.index("MENU_DISI_YOLLAR") :]
+    assert '"/kapanan-isler"' in disi[: disi.index("];")]
+    assert 'sayfa("/kapanan-isler")' not in menu
     rotalar = (ON_YUZ / "main.tsx").read_text(encoding="utf-8")
     assert 'path="/kapanan-isler"' in rotalar and 'path="/kapanan-isler/:id"' in rotalar
 

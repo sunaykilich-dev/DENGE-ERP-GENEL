@@ -46,6 +46,7 @@ from app.services import stock as stok_svc
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
 from app.services.imports.urun import _sirket_coz
 from app.services.normalize import clean_cell, normalize_seri, tr_normkey
+from app.services.urun_kodu import urun_bul
 
 KIRALAMA_BIRIMLERI = tuple(b for b in BIRIM_KODLARI if b not in ("MOBILITE", "ARAC_TAKIP"))
 DURUMLAR = ("HAZIR", "KONTROLDE", "HAZIR_DEGIL")
@@ -102,9 +103,7 @@ class KiralamaAktarimProfili(Profil):
         for i, ham in enumerate(satirlar, start=1):
             r = SatirSonucu(satir_no=i, ham={k: str(v) for k, v in ham.items()})
             kod = clean_cell(ham.get("urun_kodu"))
-            urun = await db.scalar(
-                select(Product).where(Product.code == kod, Product.is_deleted.is_(False))
-            )
+            urun = await urun_bul(db, kod)
             birim = clean_cell(ham.get("birim")).upper()
             if birim not in KIRALAMA_BIRIMLERI:
                 r.hatalar.append(f"Kiralama birimi tanınmadı: {birim or '(boş)'}")
@@ -307,7 +306,7 @@ class KiralamaAktarimProfili(Profil):
                 else:
                     kod_ = v["urun_kodu"]
                     if kod_ not in acilan:
-                        urun_ = await db.scalar(select(Product).where(Product.code == kod_))
+                        urun_ = await urun_bul(db, kod_, silinmis_dahil=True)
                         if urun_ is None:
                             serili = bool(v.get("seri_no"))
                             urun_ = Product(

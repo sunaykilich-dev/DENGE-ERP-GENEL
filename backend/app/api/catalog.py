@@ -16,6 +16,7 @@ from app.schemas.catalog import PaketKalemi, UrunIn, UrunOut, UrunPatch
 from app.services import audit, sirketler
 from app.services import sirket_kapsami as kapsam
 from app.services.normalize import tr_normkey
+from app.services.urun_kodu import eski_kod_yaz, eski_kodlar, kod_arama_kosulu, kod_kullanimda
 
 router = APIRouter(prefix="/api/urunler", tags=["katalog"])
 
@@ -23,8 +24,9 @@ Okuyucu = Annotated[User, Depends(require_permission("urun.gor"))]
 Yazici = Annotated[User, Depends(require_permission("urun.yaz"))]
 
 
-def _cikti(urun: Product) -> UrunOut:
+def _cikti(urun: Product, eskiler: list[str] | None = None) -> UrunOut:
     out = UrunOut.model_validate(urun)
+    out.eski_kodlar = eskiler or []
     out.paket_kalemleri = [
         PaketKalemi(
             product_id=k.product_id,
@@ -94,7 +96,7 @@ async def listele(
         anahtar = tr_normkey(q)
         stmt = stmt.where(
             Product.name_key.contains(anahtar)
-            | Product.code.ilike(f"%{q}%")
+            | kod_arama_kosulu(f"%{q}%")
             | Product.brand.ilike(f"%{q}%")
             | Product.model.ilike(f"%{q}%")
         )
@@ -112,7 +114,7 @@ async def getir(urun_id: int, db: DbDep, user: Okuyucu) -> UrunOut:
     # Başka şirketin ürünü yokmuş gibi 404 (fcl000000001).
     if urun is None or not kapsam.urun_gorunur_mu(user, urun.sirket):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Ürün bulunamadı")
-    out = _cikti(urun)
+    out = _cikti(urun, await eski_kodlar(db, urun.id))
     out.stok_adedi = await _stok_adedi(db, urun, user)
     return out
 
@@ -167,8 +169,15 @@ def _sirket_yazilabilir_mi(user: User, sirket: str | None) -> None:
 
 @router.post("", response_model=UrunOut, status_code=status.HTTP_201_CREATED)
 async def olustur(payload: UrunIn, request: Request, db: DbDep, user: Yazici) -> UrunOut:
-    if await db.scalar(select(Product).where(Product.code == payload.code)):
-        raise HTTPException(status.HTTP_409_CONFLICT, f"'{payload.code}' kodlu ürün zaten var")
+    if await kod_kullanimda(db, payload.code):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"'{payload.code}' kodu başka bir ürünün kodu, Logo kodu ya da eski kodu",
+        )
+    if payload.logo_kodu and await kod_kullanimda(db, payload.logo_kodu):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"'{payload.logo_kodu}' Logo kodu başka bir üründe"
+        )
     veri = payload.model_dump()
     # Gönderilmezse etkin şirket; açıkça null = ortak ürün (fcl000000001).
     if "sirket" not in payload.model_fields_set:
@@ -242,9 +251,17 @@ async def guncelle(
             "Bu kaydı siz görüntülerken başka biri değiştirdi. Sayfayı yenileyip tekrar deneyin.",
         )
     degisen = payload.model_dump(exclude_unset=True, exclude={"version"})
+    eski_kod = None
     if degisen.get("code") and degisen["code"] != urun.code:
-        if await db.scalar(select(Product.id).where(Product.code == degisen["code"])):
-            raise HTTPException(status.HTTP_409_CONFLICT, "Bu ürün kodu zaten kayıtlı.")
+        if await kod_kullanimda(db, degisen["code"], haric_id=urun.id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Bu kod başka bir ürünün kodu, Logo kodu ya da eski kodu.",
+            )
+        eski_kod = urun.code
+    if degisen.get("logo_kodu") and degisen["logo_kodu"] != urun.logo_kodu:
+        if await kod_kullanimda(db, degisen["logo_kodu"], haric_id=urun.id):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Bu Logo kodu başka bir üründe.")
     if "sirket" in degisen:
         _sirket_yazilabilir_mi(user, degisen["sirket"])
     if degisen.get("identity_kind") and degisen["identity_kind"] != urun.identity_kind:
@@ -252,7 +269,10 @@ async def guncelle(
     for alan, deger in degisen.items():
         setattr(urun, alan, deger)
     urun.updated_by = user.id
+    if eski_kod:
+        # Eski kodla gelen Excel/arama aynı karta düşsün (services/urun_kodu).
+        await eski_kod_yaz(db, urun.id, eski_kod, yeni_kod=urun.code)
     await audit.log_change(db, urun, "guncelle", user_id=user.id, ip=client_ip(request))
     await db.commit()
     await db.refresh(urun, ["bundle_items"])
-    return _cikti(urun)
+    return _cikti(urun, await eski_kodlar(db, urun.id))

@@ -84,6 +84,7 @@ from app.services.teknik_servis import gecmis, kancalar, kapsam
 from app.services.teknik_servis import uyarilar as ts_uyarilar
 from app.services.teknik_servis.kancalar import ServisGirdiHatasi, ServisHatasi
 from app.services.teknik_servis.yerel_zaman import yerel_bugun, yerel_gun_araligi
+from app.services.urun_kodu import kod_arama_kosulu
 from app.services.uyarilar import Uyari
 
 if TYPE_CHECKING:
@@ -1587,7 +1588,7 @@ def stok_sorgusu(user: User, s: StokSuzgeci) -> Select:
         desen = f"%{s.q.strip()}%"
         stmt = stmt.where(
             Product.name_key.contains(anahtar)
-            | Product.code.ilike(desen)
+            | kod_arama_kosulu(desen)
             | Product.brand.ilike(desen)
             | Product.model.ilike(desen)
             | Product.supplier_code.ilike(desen)

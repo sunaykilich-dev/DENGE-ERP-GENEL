@@ -115,6 +115,20 @@ function tur(kod: string, baslik: string, birimler?: string[]): MenuYapragi {
  * yaprakları (Keşif, Toplama ...) yalnız o türü kullanan birim etkin
  * şirketteyse görünür (`birimler`). Yollar (URL) değişmedi.
  */
+/**
+ * Bilerek sol menüde OLMAYAN sayfalar (2026-12-15 kullanıcı kararı: Servis
+ * İşleri ve Planlama yalnız istenen yapraklar). Adresle, ana panel
+ * kutucuklarından ve uygulama listesinden açılır; `menu-kontrol` rotalarını
+ * yine denetler.
+ */
+export const MENU_DISI_YOLLAR: readonly string[] = [
+  "/kapanan-isler",
+  "/yonlendirmeler",
+  "/bakim-acilisi",
+  "/atolye",
+  "/bakim",
+];
+
 export const MENU_AGACI: MenuOgesi[] = [
   // Anahtar eski favori/son açılan kayıtları bozulmasın diye "ana-panel".
   sayfa(ANA_PANEL_YOLU, undefined, "ana-panel"),
@@ -127,17 +141,13 @@ export const MENU_AGACI: MenuOgesi[] = [
     "Servis İşleri",
     [
       sayfa("/servis-isleri", "Tüm Servis İşleri"),
-      // 2026-11-25: kapatılan işler onay bölümünden ayrı, birim sekmeli.
-      sayfa("/kapanan-isler"),
-      sayfa("/yonlendirmeler"),
       tur("ARIZA", "Arıza"),
       tur("KURULUM", "Kurulum"),
       tur("PLANSIZ_BAKIM", "Bakım"),
-      { ...sayfa("/bakim-acilisi"), birimler: ["GUVENLIK"] },
       tur("KESIF", "Keşif", ["HABERLESME"]),
-      tur("TOPLAMA", "Toplama", ["BARIYER"]),
-      tur("TASIMA", "Taşıma", ["BARIYER"]),
-      sayfa("/atolye", "Atölye / Laboratuvar"),
+      // 2026-12-15 kullanıcı kararı: Servis İşleri yalnız bu beş yaprak.
+      // Kapanan İşler, Yönlendirmeler, Bakım Açılışı, Toplama, Taşıma ve
+      // Atölye menüden kalktı; sayfalar adresle ve ana panelden açılır.
       // Kapanış Onayı ve Kalite Onayı Bekleyen → İş Emri Onayı modülü (2026-11-10).
       // 2026-11-18 UI/UX: Servis Paneli (Ana Panel'in kopyası) ve yalnız süzgeç
       // olan "Tayin Edilmemiş / Askıdaki İşler" yaprakları kaldırıldı; aynı
@@ -152,9 +162,7 @@ export const MENU_AGACI: MenuOgesi[] = [
       sayfa("/servis-planlama"),
       sayfa("/operasyon"),
       sayfa("/zaman-takibi"),
-      // 2026-11-18 UI/UX: bakımın tek yaprağı; sözleşme/dönem/açık/geciken
-      // görünümleri sayfanın sekmeleri ve Ana Panel kutucuklarıdır.
-      sayfa("/bakim"),
+      // 2026-12-15 kullanıcı kararı: Planlı Bakım menüden kalktı.
       sayfa("/gorevler"),
     ],
     { ikon: CalendarOutlined },
@@ -197,7 +205,7 @@ export const MENU_AGACI: MenuOgesi[] = [
   grup(
     "depo",
     "Depo",
-    [sayfa("/yedek-parca"), sayfa("/servis-ekipman"), sayfa("/stok"), sayfa("/hatlar")],
+    [sayfa("/depolar"), sayfa("/yedek-parca"), sayfa("/servis-ekipman"), sayfa("/stok"), sayfa("/hatlar")],
     { ikon: DatabaseOutlined },
   ),
   grup(

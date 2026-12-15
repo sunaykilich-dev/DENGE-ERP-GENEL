@@ -615,7 +615,10 @@ async def test_kart_ac_ve_stok_alanlari(ortam, db) -> None:
     assert (urun.type, urun.identity_kind, urun.yedek_parca) == ("AKSESUAR", "YOK", True)
     assert urun.list_price is None
     r = await ortam.depocu.post(f"{URL}/kartlar", json={"code": "YP-K1", "name": "Kablo 2"})
-    assert r.status_code == 409 and r.json()["detail"] == "Bu parça kodu zaten kayıtlı."
+    assert (
+        r.status_code == 409
+        and r.json()["detail"] == "Bu parça kodu başka bir ürünün kodu ya da eski kodu."
+    )
     r = await ortam.depocu.post(
         f"{URL}/kartlar", json={"code": "YP-K2", "name": "Kablo", "list_price": 5}
     )
