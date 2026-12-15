@@ -269,7 +269,7 @@ export default function ServisIsFormu({
     mevcutAnahtarlar.has(seriAnahtari(s)) ? null : (kaynaklar[seriAnahtari(s)] ?? "ELLE");
   const elleSeriVar =
     (seriler ?? []).some((s) => kaynakBul(s) === "ELLE") ||
-    (satirdaSeri && seriliCihazlar(cihazGruplari).some((c) => c.kaynak === "ELLE"));
+    seriliCihazlar(cihazGruplari).some((c) => c.kaynak === "ELLE");
   const seriEtiketleri = Object.fromEntries([
     ...(mevcut?.seriler ?? []).map((s) => [seriAnahtari(s.seri_no), s.okuma_etiketi ?? "eski kayıt"]),
     ...(seriler ?? [])
@@ -453,8 +453,9 @@ export default function ServisIsFormu({
 
   function govdeKur(v: FormDegeri): IsGirdisi {
     const { duz, okumalar } = seriAyir(v);
-    // Satırda girilen seriler (Güvenlik): kaynağı satırdan; marka/model/not cihaz bilgisine.
-    const satir = satirdaSeri ? seriliCihazlar(v.cihaz_gruplari) : [];
+    // Cihaz satırında girilen seriler (2026-12-15: her birimde): kaynağı satırdan;
+    // marka/model/not cihaz bilgisine. Serisi boş satır serisiz cihaz olur.
+    const satir = seriliCihazlar(v.cihaz_gruplari);
     for (const c of satir) {
       if (c.kaynak === "OKUTMA") okumalar.push({ seri_no: c.seri_no, okuma_kaynagi: "OKUTMA" });
       else if (v.elle_gerekce)
@@ -869,7 +870,8 @@ export default function ServisIsFormu({
                 !duzenleme &&
                 !satirdaSeri &&
                 !dolu.length &&
-                !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length
+                !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length &&
+                !seriliCihazlar(form.getFieldValue("cihaz_gruplari")).length
               )
                 return Promise.reject(
                   new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),

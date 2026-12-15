@@ -56,6 +56,28 @@ UZANTI_TIPLERI = {
     ".txt": "text/plain",
 }
 
+# Ham ikili dosya (2026-12-15): telsiz/repeater konfigürasyonu gibi üreticiye
+# özel uzantılı dosyalar. Yalnız `HAM_EK_TURLERI` türündeki eke ve yalnız
+# indirme (Content-Disposition: attachment, nosniff) ile verilir; tarayıcıda
+# açılmadığı için içerik denetimine gerek yoktur. Çalıştırılabilir ve
+# tarayıcıda yorumlanan uzantılar yine de reddedilir.
+HAM_TIP = "application/octet-stream"
+YASAK_UZANTILAR = frozenset(
+    (
+        ".exe .com .bat .cmd .msi .msp .dll .scr .cpl .ps1 .psm1 .vbs .vbe .js .jse"
+        " .wsf .wsh .hta .lnk .reg .jar .sh .html .htm .xhtml .svg .xml .mht .mhtml"
+    ).split()
+)
+
+
+def ham_tip_coz(dosya_adi: str) -> str:
+    """Ham ek türü için MIME: tanınan uzantı kendi tipini korur, diğeri HAM_TIP."""
+    uzanti = Path(dosya_adi or "").suffix.lower()
+    if uzanti in YASAK_UZANTILAR:
+        raise DepoHatasi(f"Bu dosya türü kabul edilmiyor: {uzanti}")
+    return UZANTI_TIPLERI.get(uzanti, HAM_TIP)
+
+
 # Tarayıcının "bilmiyorum" dediği tipler; bunlarda uzantıya bakılır.
 BELIRSIZ_TIPLER = {
     "",
@@ -129,13 +151,17 @@ async def sinirli_oku(dosya) -> bytes:
     return b"".join(parcalar)
 
 
-def yaz(icerik: bytes, *, mime_type: str) -> Kayit:
-    """İçeriği diske yazar ve üstverisini döndürür."""
+def yaz(icerik: bytes, *, mime_type: str, ham_izinli: bool = False) -> Kayit:
+    """İçeriği diske yazar ve üstverisini döndürür.
+
+    `ham_izinli`: yalnız ham ek türünde `HAM_TIP` kabul edilir (`.bin`)."""
     if not icerik:
         raise DepoHatasi("Dosya boş")
     if len(icerik) > MAKS_BOYUT:
         raise DepoHatasi(f"Dosya {MAKS_BOYUT // (1024 * 1024)} MB'ı aşamaz")
     uzanti = IZINLI_TIPLER.get(mime_type)
+    if uzanti is None and ham_izinli and mime_type == HAM_TIP:
+        uzanti = ".bin"
     if uzanti is None:
         raise DepoHatasi(f"Bu dosya türü kabul edilmiyor: {mime_type}")
 

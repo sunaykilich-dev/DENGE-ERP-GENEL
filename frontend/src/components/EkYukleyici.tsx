@@ -178,7 +178,12 @@ export default function EkYukleyici({
                 >
                   <Space orientation="vertical" size={2}>
                     <FileOutlined style={{ fontSize: 22 }} />
-                    <Tag>{e.mime_type.split("/").pop()?.slice(0, 8)}</Tag>
+                    <Tag>
+                      {(e.mime_type === "application/octet-stream"
+                        ? (e.file_name.includes(".") ? e.file_name.split(".").pop() : "dosya")
+                        : e.mime_type.split("/").pop()
+                      )?.slice(0, 8)}
+                    </Tag>
                   </Space>
                 </a>
               )}

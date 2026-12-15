@@ -178,6 +178,9 @@ _HEIC_MARKALARI = {b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"
 
 def _uyusuyor(icerik: bytes, mime: str) -> bool:
     bas = icerik[:16]
+    if mime == "application/octet-stream":
+        # Ham ek (konfigürasyon dosyası): biçimi üreticiye özel, yalnız indirilir.
+        return True
     if mime == "image/jpeg":
         return bas.startswith(b"\xff\xd8\xff")
     if mime == "image/png":

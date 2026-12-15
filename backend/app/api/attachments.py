@@ -28,7 +28,7 @@ from sqlalchemy import text as sa_text
 
 from app.api.deps import ClockDep, DbDep, client_ip, current_user, require_permission
 from app.models import Attachment, User
-from app.models.attachment import EK_SAHIPLERI, EK_TURLERI
+from app.models.attachment import EK_SAHIPLERI, EK_TURLERI, HAM_EK_TURLERI
 from app.services import audit
 from app.services import settings as ayar_svc
 from app.services import storage as depo
@@ -325,14 +325,21 @@ async def yukle(
 
     try:
         icerik = await depo.sinirli_oku(file)
-        mime = depo.mime_coz(file.content_type or "", file.filename or "")
+        ham = kind in HAM_EK_TURLERI
+        # Ham türde (konfigürasyon) beyan edilen MIME'a bakılmaz: tanınan
+        # uzantı kendi tipini alır, gerisi indirilecek ikili dosyadır.
+        mime = (
+            depo.ham_tip_coz(file.filename or "")
+            if ham
+            else depo.mime_coz(file.content_type or "", file.filename or "")
+        )
         # İçerik beyanla uyuşmalı (magic byte). Teknik servis türlerinde her
         # zaman; canlı türlerde ayar açıksa (TS-218, kuru koşu ile başlar).
         canli_zorunlu = bool(await ayar_svc.get(db, "ek_icerik_denetimi_canli_turler"))
         icerik_uyusuyor = ek_kapsam.icerik_dogrula(
             entity, icerik, mime, canli_zorunlu=canli_zorunlu
         )
-        kayit = depo.yaz(icerik, mime_type=mime)
+        kayit = depo.yaz(icerik, mime_type=mime, ham_izinli=ham)
     except ek_kapsam.IcerikUyusmazligi as exc:
         raise HTTPException(exc.durum, str(exc)) from exc
     except depo.DepoHatasi as exc:

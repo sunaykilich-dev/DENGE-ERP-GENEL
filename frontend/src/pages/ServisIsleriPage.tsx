@@ -1355,6 +1355,17 @@ export function IsDetayCekmecesi({
                       yazabilir={ekYazabilir}
                       accept="image/*,application/pdf"
                     />
+                    {d.birim === "HABERLESME" && (
+                      <EkYukleyici
+                        entity="service_orders"
+                        entityId={d.id}
+                        kind="KONFIGURASYON"
+                        yalnizTur
+                        baslik="Telsiz ve repeater konfigürasyon dosyaları"
+                        aciklama="Programlama yazılımının kaydettiği dosya (codeplug) her uzantıda yüklenebilir; tıklayınca indirilir. En fazla 25 MB."
+                        yazabilir={ekYazabilir}
+                      />
+                    )}
                     <EkYukleyici
                       entity="service_orders"
                       entityId={d.id}

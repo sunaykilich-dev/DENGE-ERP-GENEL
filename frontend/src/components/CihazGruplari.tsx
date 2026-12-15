@@ -1,5 +1,7 @@
 /**
  * Seri numarası sonra girilecek toplu cihazlar (2026-12-03 sahip kararı).
+ * 2026-12-15: Haberleşme'de seri açılışta cihaz satırında girilebilir (Güvenlik
+ * normal işteki gibi); boş bırakılan cihazın serisi kapanışta istenir.
  *
  * - `CihazGruplariAlani`: açılış formunda cihaz türü + marka/model + adet (+ Güvenlik
  *   Bakım işinde bakım formu türü). Adet yazılınca aşağıda o kadar cihaz kartı
@@ -116,7 +118,7 @@ function SatirSeriKutusu({
 export function CihazGruplariAlani({
   birim,
   bakimFormlu,
-  satirdaSeri = false,
+  satirdaSeri: satirdaSeriProp = false,
 }: {
   birim?: string;
   bakimFormlu: boolean;
@@ -124,6 +126,8 @@ export function CihazGruplariAlani({
   satirdaSeri?: boolean;
 }) {
   const form = Form.useFormInstance();
+  // Haberleşme: üstteki okutma kutusu durur, ayrıca satırda da seri girilir.
+  const satirdaSeri = satirdaSeriProp || (birim === "HABERLESME" && !bakimFormlu);
   const [anahtarlar, setAnahtarlar] = useState<string[]>([]);
   const sayac = useRef(0);
   const degerler: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);

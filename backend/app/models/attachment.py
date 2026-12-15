@@ -84,8 +84,14 @@ EK_TURLERI = (
     "GOZLEM_FOTOGRAFI",
     "DUZELTICI_KANIT",
     "SERTIFIKA",
+    # 2026-12-15: telsiz ve repeater konfigürasyon (codeplug) dosyası. Üreticiye
+    # özel uzantılı ikili dosya; ham saklanır, yalnız indirilir (storage.HAM_TIP).
+    "KONFIGURASYON",
     "DIGER",
 )
+
+# Uzantısı beyaz listede olmayan dosyayı ham (indirilecek ikili) kabul eden türler.
+HAM_EK_TURLERI = frozenset({"KONFIGURASYON"})
 
 
 class Attachment(Base, PkMixin):
