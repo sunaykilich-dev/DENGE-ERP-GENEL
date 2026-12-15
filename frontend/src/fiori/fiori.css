@@ -386,3 +386,6 @@
 .fl-durum-satiri-sol { flex: 1 1 auto; min-width: 0; }
 .fl-ust-eylem { flex: 0 0 auto; padding: 0 12px 8px 0; }
 @media (max-width: 575px) { .fl-ust-eylem { padding: 0 8px 8px 0; } }
+
+/* Saha / Atölye anahtarı durum çubuğunun başında (2026-12-15). */
+.fl-alan-anahtari { margin: 0 6px 0 2px; }

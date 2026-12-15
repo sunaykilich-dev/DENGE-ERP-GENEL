@@ -102,6 +102,8 @@ interface FormDegeri {
   sistem?: string;
   /** Haberleşme saha işinin niteliği (çoktan seçmeli, zorunlu). */
   nitelikler?: string[];
+  /** SAHA / ATOLYE (2026-12-15). */
+  calisma_yeri?: string;
   uzaktan: boolean;
   cozum_kanali?: "TELEFON" | "UZAKTAN";
   yapilan_islem?: string;
@@ -127,6 +129,8 @@ interface FormDegeri {
 }
 
 const GECIS_GEREKCE_ALT = 10;
+/** Çalışma yeri verilmezse ATOLYE önerilen türler (sunucu `ATOLYE_VARSAYILAN_TURLER`). */
+const ATOLYE_VARSAYILAN_TURLER = new Set(["ATOLYE", "FREKANS_AYARLAMA"]);
 const KURULUM = "KURULUM";
 
 const KAPALI = ["TAMAMLANDI", "KAPATILDI", "IPTAL"];
@@ -237,6 +241,12 @@ export default function ServisIsFormu({
   });
   const gecis = !!Form.useWatch("gecis_kaydi", form) && gecisYetkili;
   const nitelikVar = nitelikSorulur(birim, turDegeri);
+  // Yeni işte çalışma yeri türden önerilir (frekans ayarlama laboratuvarda);
+  // kullanıcı değiştirdiyse tür değişikliği seçimini ezmez.
+  useEffect(() => {
+    if (duzenleme || !turDegeri || form.isFieldTouched("calisma_yeri")) return;
+    form.setFieldValue("calisma_yeri", ATOLYE_VARSAYILAN_TURLER.has(turDegeri) ? "ATOLYE" : "SAHA");
+  }, [duzenleme, turDegeri, form]);
   // 2026-11-24: tek cihaz yalnız planlı bakımda (1 cihaz = 1 iş).
   const tekCihaz = turDegeri === "PB";
   // 2026-12-04 sahip isteği: Güvenlik normal işte seri üstteki okutma kutusunda
@@ -319,6 +329,7 @@ export default function ServisIsFormu({
         proje: mevcut.proje ?? undefined,
         sistem: mevcut.sistem ?? undefined,
         nitelikler: mevcut.nitelikler ?? undefined,
+        calisma_yeri: mevcut.calisma_yeri,
         uzaktan: false,
         kategori: mevcut.kategori,
       };
@@ -501,6 +512,7 @@ export default function ServisIsFormu({
         : {}),
       ...(okumalar.length ? { seri_okumalari: okumalar } : {}),
       ...(nitelikSorulur(v.birim, v.tur) ? { nitelikler: v.nitelikler ?? [] } : {}),
+      ...(v.calisma_yeri ? { calisma_yeri: v.calisma_yeri } : {}),
       ...(tayinYetkili && !v.uzaktan && v.tayin_kisiler?.length
         ? { atamalar: tayinSatirlari(v.tayin_kisiler, v.tayin_sorumlu) }
         : {}),
@@ -658,6 +670,7 @@ export default function ServisIsFormu({
       const eskiN = [...(mevcut.nitelikler ?? [])].sort().join(",");
       if (yeni !== eskiN) degisen.nitelikler = v.nitelikler ?? [];
     }
+    if (v.calisma_yeri && v.calisma_yeri !== mevcut.calisma_yeri) degisen.calisma_yeri = v.calisma_yeri;
     if (kapali || v.gerekce || degisen.kategori) degisen.gerekce = v.gerekce?.trim() || undefined;
     const ayrik = seriAyir(v);
     const yeniSeriler = ayrik.tum;
@@ -1032,6 +1045,22 @@ export default function ServisIsFormu({
           </Form.Item>
         </Col>
       </Row>
+
+      {turDegeri !== "ATOLYE" && (
+        <Form.Item
+          name="calisma_yeri"
+          label="Çalışma yeri"
+          extra="Laboratuvarda yapılan iş (ör. cihaz programlama, frekans ayarı) Atölye / Laboratuvar seçilir; Servis İşleri'nde o tarafta listelenir."
+        >
+          <Radio.Group
+            optionType="button"
+            options={[
+              { value: "SAHA", label: "Saha" },
+              { value: "ATOLYE", label: "Atölye / Laboratuvar" },
+            ]}
+          />
+        </Form.Item>
+      )}
 
       {nitelikVar && (
         <Form.Item

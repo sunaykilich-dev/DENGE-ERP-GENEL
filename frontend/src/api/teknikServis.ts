@@ -167,6 +167,8 @@ export interface IsSatiri {
   birim: string;
   tur: string;
   kategori: string;
+  /** SAHA / ATOLYE (2026-12-15). */
+  calisma_yeri: string;
   status: string;
   durum_grubu: string;
   oncelik: string;
@@ -347,12 +349,15 @@ export interface IsSuzgeci {
    * "teklif sunulacak" olan işler (satış destek "teklif hazırlanacak" listesi).
    */
   sonuc?: string;
+  /** Çalışma yeri (2026-12-15): SAHA / ATOLYE; "TUMU" sunucuya gönderilmez. */
+  alan?: string;
 }
 
 export function suzgecParametreleri(s: IsSuzgeci): URLSearchParams {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(s)) {
     if (v === undefined || v === null || v === "" || v === false) continue;
+    if (k === "alan" && v === "TUMU") continue;
     if (Array.isArray(v)) v.forEach((x) => p.append(k, String(x)));
     else p.set(k, String(v));
   }
@@ -388,6 +393,8 @@ export interface IsGirdisi {
   gecis_gerekcesi?: string | null;
   /** Haberleşme saha işinde zorunlu, çoktan seçmeli (KARARLAR §10). */
   nitelikler?: string[] | null;
+  /** SAHA / ATOLYE; verilmezse türün varsayılanı (frekans ayarlama ATOLYE). */
+  calisma_yeri?: string | null;
   /** Açılışta tayin (yalnız `servis.planla`; kurallar `/atama` ile aynı). */
   atamalar?: AtamaSatiri[];
   /** Cihaz başına bilgi (seriye göre eşlenir). */

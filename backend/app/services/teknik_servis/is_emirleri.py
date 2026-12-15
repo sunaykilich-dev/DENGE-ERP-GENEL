@@ -43,6 +43,8 @@ from app.models import (
 )
 from app.models.rbac import BIRIM_KODLARI
 from app.models.teknik_servis import (
+    ATOLYE_VARSAYILAN_TURLER,
+    CALISMA_YERLERI,
     DURUM_GRUPLARI,
     ILISKI_TURLERI,
     ONCELIKLER,
@@ -283,6 +285,7 @@ DUZELTILEBILIR = (
     "proje",
     "sistem",
     "nitelikler",
+    "calisma_yeri",
     "talep_kanali",
     "reported_at",
     "iletisim_ad",
@@ -307,6 +310,18 @@ def tur_kategorisi(tur: str) -> str:
 
 def kapali_mi(so: ServiceOrder) -> bool:
     return so.status in DURUM_GRUPLARI["KAPALI"]
+
+
+def calisma_yeri_dogrula(tur: str, calisma_yeri: str | None) -> str:
+    """Verilen çalışma yerini doğrular; boşsa türün varsayılanını döndürür.
+    Atölye kabul işi (tur ATOLYE) sahaya alınamaz."""
+    if calisma_yeri is None:
+        return "ATOLYE" if tur in ATOLYE_VARSAYILAN_TURLER else "SAHA"
+    if calisma_yeri not in CALISMA_YERLERI:
+        raise ServisGirdiHatasi(f"Bilinmeyen çalışma yeri: {calisma_yeri}")
+    if tur == "ATOLYE" and calisma_yeri != "ATOLYE":
+        raise IsEmriHatasi("Atölye kabul işi saha işine çevrilemez")
+    return calisma_yeri
 
 
 def seri_sayisi_dogrula(tur: str, seriler: list[str], serisiz: int = 0) -> None:
@@ -416,6 +431,8 @@ class ServisIsiGirdisi:
     # açılışında zorunlu (`nitelik_zorunlu`); sistem açılışında türden doldurulur.
     nitelikler: list[str] | None = None
     nitelik_zorunlu: bool = False
+    # Saha / atölye-laboratuvar; None = türün varsayılanı (`varsayilan_calisma_yeri`).
+    calisma_yeri: str | None = None
     # --- sistem açılışları (PB/atölye/kiralama) ---
     contract_item_id: int | None = None
     maintenance_period_id: int | None = None
@@ -560,6 +577,7 @@ async def olustur(
         birim=girdi.birim,
         tur=girdi.tur,
         kategori=kural.kategori,
+        calisma_yeri=calisma_yeri_dogrula(girdi.tur, girdi.calisma_yeri),
         oncelik=girdi.oncelik,
         status=baslangic_durumu,
         customer_id=girdi.customer_id,
@@ -927,6 +945,13 @@ async def guncelle(
         )
         if yeni["nitelikler"] == so.nitelikler:
             del yeni["nitelikler"]
+    if "calisma_yeri" in yeni or "tur" in yeni:
+        hedef_tur = yeni.get("tur", so.tur)
+        yeni["calisma_yeri"] = calisma_yeri_dogrula(
+            hedef_tur, yeni.get("calisma_yeri", so.calisma_yeri)
+        )
+        if yeni["calisma_yeri"] == so.calisma_yeri:
+            del yeni["calisma_yeri"]
     if "oncelik" in yeni and yeni["oncelik"] not in ONCELIKLER:
         raise ServisGirdiHatasi(f"Bilinmeyen öncelik: {yeni['oncelik']}")
     if "talep_kanali" in yeni and yeni["talep_kanali"] not in (None, *TALEP_KANALLARI):
@@ -1731,9 +1756,21 @@ class ListeFiltresi:
     # Rol testi tur 2 (6_satis O11): geçerli sonucu bu olan işler (ör.
     # `TEKLIF_SUNULACAK` = satış destek "teklif hazırlanacak" listesi).
     sonuc: str | None = None
+    # 2026-12-15: SAHA / ATOLYE (`alan_kosulu`).
+    alan: str | None = None
 
 
 SIRALAMALAR = ("yeni", "eski", "oncelik", "no")
+
+
+def alan_kosulu(alan: str) -> ColumnElement[bool]:
+    """Atölye/laboratuvar tarafı: çalışma yeri ATOLYE olan iş ya da şu an
+    atölyede duran saha işi (ATOLYEDE). Saha tarafı bunun tersidir; iki taraf
+    birlikte bütün işleri tam bir kez kapsar."""
+    atolye = or_(ServiceOrder.calisma_yeri == "ATOLYE", ServiceOrder.status == "ATOLYEDE")
+    return atolye if alan == "ATOLYE" else not_(atolye)
+
+
 _ONCELIK_SIRASI = {"KRITIK": 0, "YUKSEK": 1, "NORMAL": 2}
 
 
@@ -1757,6 +1794,8 @@ def _filtre_dogrula(f: ListeFiltresi) -> None:
         raise ServisGirdiHatasi(f"Bilinmeyen kalite süzgeci: {f.kalite}")
     if f.sonuc is not None and f.sonuc not in SERVIS_SONUCLARI:
         raise ServisGirdiHatasi(f"Bilinmeyen sonuç: {f.sonuc}")
+    if f.alan is not None and f.alan not in CALISMA_YERLERI:
+        raise ServisGirdiHatasi(f"Bilinmeyen çalışma yeri: {f.alan}")
     if f.bas is not None and f.bit is not None and f.bit < f.bas:
         raise ServisGirdiHatasi("Bitiş tarihi başlangıçtan önce olamaz")
 
@@ -1777,6 +1816,8 @@ def liste_sorgusu(user: User, f: ListeFiltresi, clock: Clock) -> Select:
         stmt = stmt.where(ServiceOrder.kategori == f.kategori)
     if f.tur:
         stmt = stmt.where(ServiceOrder.tur == f.tur)
+    if f.alan:
+        stmt = stmt.where(alan_kosulu(f.alan))
     if f.durum:
         stmt = stmt.where(ServiceOrder.status.in_(f.durum))
     if f.durum_grubu:

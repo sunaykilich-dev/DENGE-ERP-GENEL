@@ -10,6 +10,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { Badge, Tooltip } from "antd";
+import type { ReactNode } from "react";
 
 import { TAYIN, type FioriDurumGrubu } from "./etiketler";
 import "./fiori.css";
@@ -32,6 +33,8 @@ export interface DurumCubuguProps {
   /** Çubuğun yanında küçük açıklama (ör. düğme seçili değilken listenin kapsamı). */
   not?: string;
   notIpucu?: string;
+  /** Durum düğmelerinden önce çizilir (ör. Saha / Atölye anahtarı). */
+  onEk?: ReactNode;
 }
 
 export default function DurumCubugu({
@@ -48,6 +51,7 @@ export default function DurumCubugu({
   suzgecSayisi = 0,
   not,
   notIpucu,
+  onEk,
 }: DurumCubuguProps) {
   return (
     <>
@@ -82,6 +86,7 @@ export default function DurumCubugu({
               </button>
             </Tooltip>
           )}
+          {onEk}
           {gruplar.map((g) => (
             <button
               key={g.kod}

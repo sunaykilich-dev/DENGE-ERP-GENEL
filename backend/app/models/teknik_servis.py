@@ -141,6 +141,23 @@ HABERLESME_NITELIKLERI = (
     "DIGER",
 )
 SERVIS_KATEGORILERI = ("GUNLUK_SERVIS", "PLANLI_BAKIM", "ATOLYE", "PROJE")
+# İşin yapıldığı yer (2026-12-15 kullanıcı kararı): Servis İşleri ve Planlama
+# saha / atölye-laboratuvar diye ayrılır. Atölye kabul işi (tur ATOLYE) her
+# zaman ATOLYE; laboratuvarda yapılan diğer işler (ör. P.O.C. programlama,
+# frekans ayarlama) açılışta ya da düzeltmeyle ATOLYE seçilir.
+CALISMA_YERLERI = ("SAHA", "ATOLYE")
+# Çalışma yeri verilmezse ATOLYE sayılan türler (frekans ayarlama laboratuvar
+# işidir; ekranda değiştirilebilir).
+ATOLYE_VARSAYILAN_TURLER = frozenset({"ATOLYE", "FREKANS_AYARLAMA"})
+
+
+def _varsayilan_calisma_yeri(ctx: Any) -> str:
+    """INSERT'te `calisma_yeri` verilmezse türden: her yol (göç, içe aktarma,
+    test fikstürü) atölye işini doğru yere yazar."""
+    tur = ctx.get_current_parameters().get("tur")
+    return "ATOLYE" if tur in ATOLYE_VARSAYILAN_TURLER else "SAHA"
+
+
 ONCELIKLER = ("KRITIK", "YUKSEK", "NORMAL")
 TALEP_KANALLARI = (
     "TELEFON",
@@ -403,6 +420,7 @@ class ServiceOrder(
         CheckConstraint(birim_check("birim"), name="ck_so_birim"),
         CheckConstraint(_in("tur", SERVIS_TURLERI), name="ck_so_tur"),
         CheckConstraint(_in("kategori", SERVIS_KATEGORILERI), name="ck_so_kategori"),
+        CheckConstraint(_in("calisma_yeri", CALISMA_YERLERI), name="ck_so_calisma_yeri"),
         CheckConstraint(_in("oncelik", ONCELIKLER), name="ck_so_oncelik"),
         CheckConstraint(_in("status", SERVIS_DURUMLARI), name="ck_so_durum"),
         CheckConstraint(_in("talep_kanali", TALEP_KANALLARI, bos=True), name="ck_so_kanal"),
@@ -513,6 +531,9 @@ class ServiceOrder(
     birim: Mapped[str] = mapped_column(String(20))
     tur: Mapped[str] = mapped_column(String(20))
     kategori: Mapped[str] = mapped_column(String(20))
+    calisma_yeri: Mapped[str] = mapped_column(
+        String(10), server_default=text("'SAHA'"), default=_varsayilan_calisma_yeri
+    )
     oncelik: Mapped[str] = mapped_column(
         String(10), server_default=text("'NORMAL'"), default="NORMAL"
     )
@@ -1358,6 +1379,8 @@ class ServiceFrekansBilgisi(Base, PkMixin, TimestampMixin, ActorMixin, Versioned
 
 
 __all__ = [
+    "ATOLYE_VARSAYILAN_TURLER",
+    "CALISMA_YERLERI",
     "HABERLESME_NITELIKLERI",
     "ServiceRoleMontaj",
     "ServiceFrekansBilgisi",

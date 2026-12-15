@@ -258,6 +258,8 @@ class IsAcIn(BaseModel):
     # bildirim tarihi 7 günden eski olabilir, SLA ölçülmez (`sla_kaynak=GECIS`).
     # Haberleşme saha işinde zorunlu, çoktan seçmeli (KARARLAR §10).
     nitelikler: list[str] | None = Field(default=None, max_length=8)
+    # SAHA / ATOLYE (2026-12-15); verilmezse türün varsayılanı.
+    calisma_yeri: str | None = Field(default=None, max_length=10)
     gecis_kaydi: bool = False
     gecis_gerekcesi: str | None = Field(default=None, max_length=500)
     # Serilerin nasıl girildiği (cihazlı işte ayar açıkken her seri için zorunlu).
@@ -329,6 +331,7 @@ class IsPatch(BaseModel):
     proje: str | None = Field(default=None, max_length=120)
     sistem: str | None = Field(default=None, max_length=120)
     nitelikler: list[str] | None = Field(default=None, max_length=8)
+    calisma_yeri: str | None = Field(default=None, max_length=10)
     talep_kanali: str | None = Field(default=None, max_length=20)
     reported_at: datetime | None = None
     iletisim_ad: str | None = Field(default=None, max_length=120)
@@ -714,6 +717,7 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                 "birim": s.birim,
                 "tur": s.tur,
                 "kategori": s.kategori,
+                "calisma_yeri": s.calisma_yeri,
                 "status": s.status,
                 "durum_grubu": durum_grubu_hesapla(s.status),
                 "oncelik": s.oncelik,
@@ -907,6 +911,7 @@ def _girdi(payload: IsAcIn) -> is_emirleri.ServisIsiGirdisi:
         gecis_kaydi=payload.gecis_kaydi,
         nitelikler=payload.nitelikler,
         nitelik_zorunlu=True,
+        calisma_yeri=payload.calisma_yeri,
         seri_okumalari=_okumalar(payload.seri_okumalari),
         okutma_denetimi=True,
         cihaz_gruplari=[
@@ -1212,7 +1217,7 @@ async def mukerrer_kontrol(
 def _filtre(
     birim, kategori, tur, durum, durum_grubu_, oncelik, musteri_id, adres_id, teknisyen_id,
     atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite=None, sef_id=None,
-    sonuc_=None,
+    sonuc_=None, alan=None,
 ) -> is_emirleri.ListeFiltresi:  # fmt: skip
     return is_emirleri.ListeFiltresi(
         birim=birim,
@@ -1235,6 +1240,7 @@ def _filtre(
         kalite=kalite,
         sef_id=sef_id,
         sonuc=sonuc_,
+        alan=alan,
     )
 
 
@@ -1275,6 +1281,7 @@ async def listele(
     kalite: str | None = Query(default=None, max_length=10),
     sef_id: int | None = None,
     sonuc_: Annotated[str | None, Query(alias="sonuc", max_length=20)] = None,
+    alan: str | None = Query(default=None, max_length=10),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
@@ -1288,6 +1295,7 @@ async def listele(
     f = _filtre(
         birim, kategori, tur, durum, durum_grubu, oncelik, musteri_id, adres_id, teknisyen_id,
         atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite, sef_id, sonuc_,
+        alan,
     )  # fmt: skip
     stmt = _sorgu(user, f, clock)
     satirlar = await sayfala(db, response, stmt, limit=limit, offset=offset)
@@ -1350,6 +1358,7 @@ async def disa_aktar(
     siralama: str = "yeni",
     kalite: str | None = Query(default=None, max_length=10),
     sonuc_: Annotated[str | None, Query(alias="sonuc", max_length=20)] = None,
+    alan: str | None = Query(default=None, max_length=10),
 ) -> Response:
     """Ekrandaki süzgecin AYNISIYLA Excel (Servis İşleri + Durum Özeti).
 
@@ -1360,6 +1369,7 @@ async def disa_aktar(
     f = _filtre(
         birim, kategori, tur, durum, durum_grubu, oncelik, musteri_id, adres_id, teknisyen_id,
         atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite, sonuc_=sonuc_,
+        alan=alan,
     )  # fmt: skip
     stmt = _sorgu(user, f, clock)
     toplam = await db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))

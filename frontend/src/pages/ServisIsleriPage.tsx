@@ -58,6 +58,7 @@ import {
   Popover,
   Radio,
   Row,
+  Segmented,
   Select,
   Space,
   Tabs,
@@ -149,6 +150,7 @@ function suzgecOku(p: URLSearchParams): IsSuzgeci {
     kapali_dahil: p.get("kapali_dahil") === "true" || undefined,
     kpi: p.get("kpi") ?? undefined,
     donem: p.get("donem") ?? undefined,
+    alan: p.get("alan") ?? undefined,
     teknisyen_id: p.get("teknisyen_id") ? Number(p.get("teknisyen_id")) : undefined,
     // Ana Panel bağlantıları (2026-11-04 §4): şef süzgeci ve açılış tarih aralığı.
     sef_id: p.get("sef_id") ? Number(p.get("sef_id")) : undefined,
@@ -1029,6 +1031,10 @@ export function IsDetayCekmecesi({
                       <Descriptions.Item label="Birim">{BIRIM_ETIKETLERI[d.birim] ?? d.birim}</Descriptions.Item>
                       <Descriptions.Item label="Tür">
                         {sozluk?.turler.find((t) => t.kod === d.tur)?.ad ?? d.tur}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Çalışma yeri">
+                        {d.calisma_yeri === "ATOLYE" ? "Atölye / Laboratuvar" : "Saha"}
+                        {d.calisma_yeri !== "ATOLYE" && d.status === "ATOLYEDE" && " (şu an atölyede)"}
                       </Descriptions.Item>
                       {d.nitelikler && (
                         <Descriptions.Item label="İşin niteliği" span={2}>
@@ -2003,6 +2009,8 @@ export interface ServisIsListesiProps {
    * ya da müdür son onayı/kapatma; `POST /isler/toplu-onay`).
    */
   onayEkrani?: boolean;
+  /** Saha / Atölye-Laboratuvar / Tümü anahtarı (2026-12-15; yalnız Servis İşleri). */
+  alanAnahtari?: boolean;
 }
 
 /**
@@ -2018,7 +2026,22 @@ const HATIRLANAN_SUZGECLER = [
   "kapali_dahil",
   "kalite",
   "teknisyen_id",
+  "alan",
 ] as const;
+/** Çalışma yeri anahtarı (2026-12-15 kullanıcı kararı). */
+const ALAN_SECENEKLERI = [
+  { value: "SAHA", label: "Saha" },
+  { value: "ATOLYE", label: "Atölye / Lab" },
+  { value: "TUMU", label: "Tümü" },
+];
+const LAB_ROLLERI = new Set(["ATOLYE"]);
+const SAHA_ROLLERI = new Set(["SERVIS_TEKNISYEN", "SAHA_TEKNISYEN"]);
+function varsayilanAlan(rol: string | undefined): string {
+  if (rol && LAB_ROLLERI.has(rol)) return "ATOLYE";
+  if (rol && SAHA_ROLLERI.has(rol)) return "SAHA";
+  return "TUMU";
+}
+
 const hatirlananAlan = (k: string) => (HATIRLANAN_SUZGECLER as readonly string[]).includes(k);
 
 /**
@@ -2076,6 +2099,7 @@ export function ServisIsListesi({
   kategoriSecimi,
   kategoriBasligi,
   onayEkrani = false,
+  alanAnahtari = false,
 }: ServisIsListesiProps) {
   const { yetkili, kullanici } = useAuth();
   const { message, modal } = App.useApp();
@@ -2137,13 +2161,22 @@ export function ServisIsListesi({
     !uyanKategori && varsayilanKategori && !kategoriAlanlari.some((a) => urlSuzgeci[a])
       ? kategoriler.find((k) => k.kod === varsayilanKategori)
       : undefined;
+  // Adreste (ya da hatırlanan süzgeçte) seçim yoksa rolden: laboratuvar
+  // teknisyeni atölyeyi, saha teknisyeni sahayı, öteki herkes tümünü görür.
+  const alan = alanAnahtari ? (urlSuzgeci.alan ?? varsayilanAlan(kullanici?.role.code)) : undefined;
   const suzgec = useMemo<IsSuzgeci>(() => {
-    const s = varsayilan ? { ...urlSuzgeci, ...varsayilan.suzgec } : urlSuzgeci;
+    const ham = varsayilan ? { ...urlSuzgeci, ...varsayilan.suzgec } : urlSuzgeci;
+    const s = alan ? { ...ham, alan } : ham;
     // İş Emri Onayı'nda durum çubuğu/süzgeç paneli yok: liste yalnız
     // kategori (kpi + birim) ve aramayla süzülür; eski adresteki durum vb.
     // görünmez bir süzgeç olarak kalmaz (UI/UX revize S5).
     return onayEkrani ? { kpi: s.kpi, birim: s.birim, q: s.q } : s;
-  }, [urlSuzgeci, varsayilan, onayEkrani]);
+  }, [urlSuzgeci, varsayilan, onayEkrani, alan]);
+  // Atölye tarafında yol/saha düğmeleri, saha tarafında ATÖLYEDE düğmesi
+  // hep boş liste verirdi (ATOLYEDE işi atölye tarafında sayılır).
+  const gorunenGruplar = durumGruplari.filter((g) =>
+    alan === "ATOLYE" ? !["YOLA_CIKILDI", "SAHADA"].includes(g.kod) : alan === "SAHA" ? g.kod !== "ATOLYEDE" : true,
+  );
   const seciliKategori = (uyanKategori ?? varsayilan)?.kod;
 
   const sozluk = useQuery({
@@ -2231,7 +2264,7 @@ export function ServisIsListesi({
   const durumAdi = (k: string) => sozluk.data?.durumlar.find((d) => d.kod === k)?.ad ?? k;
   const beklemeAdi = (k: string | null) => beklemeNedeniAdi(k, sozluk.data?.bekleme_nedenleri);
   const banaAit = !!kullanici && suzgec.teknisyen_id === kullanici.id;
-  const seciliGrup = durumGrubuBul(durumGruplari, suzgec.durum);
+  const seciliGrup = durumGrubuBul(gorunenGruplar, suzgec.durum);
   const planlayabilir = yetkili("servis.planla");
   const yazabilir = yetkili("servis.yaz");
   // Yeni iş: `servis.yaz` ya da yalnız KURULUM açan satış destek
@@ -2421,6 +2454,9 @@ export function ServisIsListesi({
           <span className="fl-kucuk-gri">
             {SERVIS_TUR_ETIKETLERI[r.tur]?.ad ?? sozluk.data?.turler.find((t) => t.kod === r.tur)?.ad ?? r.tur}
           </span>
+          {alan !== "ATOLYE" && (r.calisma_yeri === "ATOLYE" || r.status === "ATOLYEDE") && (
+            <span className="fl-kucuk-gri">· Atölye / Lab</span>
+          )}
         </>
       ),
     },
@@ -2935,7 +2971,23 @@ export function ServisIsListesi({
           onayEkrani
             ? undefined
             : {
-                gruplar: durumGruplari,
+                gruplar: gorunenGruplar,
+                onEk: alan ? (
+                  <Segmented
+                    size="small"
+                    className="fl-alan-anahtari"
+                    value={alan}
+                    options={ALAN_SECENEKLERI}
+                    onChange={(v) => {
+                      const yeni: IsSuzgeci = { ...urlSuzgeci, alan: String(v) };
+                      // Öteki tarafta karşılığı olmayan durum seçimi düşer.
+                      const grup = durumGrubuBul(durumGruplari, urlSuzgeci.durum);
+                      if (grup && (v === "ATOLYE" ? ["YOLA_CIKILDI", "SAHADA"] : ["ATOLYEDE"]).includes(grup))
+                        delete yeni.durum;
+                      suzgecDegistir(yeni);
+                    }}
+                  />
+                ) : undefined,
                 secili: seciliGrup,
                 onSec: (kod) =>
                   suzgecDegistir({
@@ -3193,6 +3245,7 @@ export default function ServisIsleriPage() {
   return (
     <ServisIsListesi
       hatirlaAnahtari="servis-isleri"
+      alanAnahtari
       detayId={id ? Number(id) : null}
       detayAc={(x) => git(x ? `/servis-isleri/${x}${yolEki}` : `/servis-isleri${yolEki}`)}
     />
