@@ -44,10 +44,12 @@ TUR_ADLARI = {
     "TAAHHUTNAME": "Taahhütname",
     "KVKK": "KVKK metni",
     "DIGER": "Belge",
+    "ZIMMET": "Zimmet formu",
 }
 BEKLEYEN_DURUMLAR = ("GONDERILDI", "GORULDU")
 IZIN_BORDRO = "bordro.yonet"
 IZIN_BELGE = "ik_belge.yonet"
+IZIN_ZIMMET = "zimmet.yonet"
 
 
 class IkBelgeHatasi(ValueError):
@@ -63,7 +65,9 @@ class DogrulamaHatasi(IkBelgeHatasi):
 
 
 def tur_izni(tur: str) -> str:
-    return IZIN_BORDRO if tur == "BORDRO" else IZIN_BELGE
+    if tur == "BORDRO":
+        return IZIN_BORDRO
+    return IZIN_ZIMMET if tur == "ZIMMET" else IZIN_BELGE
 
 
 def yonetebilir_mi(user: User, tur: str) -> bool:

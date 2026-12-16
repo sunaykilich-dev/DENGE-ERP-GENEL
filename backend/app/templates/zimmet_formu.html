@@ -1,0 +1,73 @@
+{#
+  Personel zimmet formu (İK ekleri 2026-12-16, Z2). Bağlam:
+  `services/zimmet._form_baglami`. Kişiye "Bordro ve Belgeler" akışıyla ZIMMET
+  türünde gider; onay ERP'deki olay zincirindedir. ERP girişi olmayan personel
+  için aynı form yazdırılıp ıslak imzayla alınır (imza alanları bunun için).
+  BİLEREK: değer (TL) basılmaz — personel formu, envanter değeri değil.
+#}
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Zimmet formu {{ teslim_no }}</title>
+<style>
+{% include "_belge_fontlari.html" %}
+  .metin { margin: 4mm 0; line-height: 1.5; }
+  .imzalar { display: flex; gap: 10mm; margin-top: 14mm; }
+  .imzalar div { flex: 1; border-top: 0.3mm solid #333; padding-top: 1.5mm; font-size: 8.5pt; }
+</style>
+</head>
+<body>
+  <div class="ust">
+    <div class="firma">
+      <div class="ad">Personel Zimmet Formu</div>
+    </div>
+    <div class="belge">
+      <div class="baslik">ZİMMET</div>
+      <div class="mono">{{ teslim_no }}</div>
+      <div>Teslim tarihi: {{ teslim_tarihi }}</div>
+    </div>
+  </div>
+  <div class="bolum">Teslim alan personel</div>
+  <table class="bilgi">
+    <tr><th>Ad soyad</th><td>{{ kisi }}</td></tr>
+    {% if sicil_no %}<tr><th>Sicil no</th><td class="mono">{{ sicil_no }}</td></tr>{% endif %}
+    {% if unvan %}<tr><th>Unvan</th><td>{{ unvan }}</td></tr>{% endif %}
+    <tr><th>Teslim eden</th><td>{{ veren }}</td></tr>
+    {% if aciklama %}<tr><th>Açıklama</th><td>{{ aciklama }}</td></tr>{% endif %}
+  </table>
+  <div class="bolum">Teslim edilenler</div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:8mm">#</th>
+        <th style="width:34mm">Tür</th>
+        <th>Tanım</th>
+        <th style="width:42mm">Seri no / IMEI / plaka</th>
+        <th class="sag" style="width:14mm">Adet</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for k in kalemler %}
+      <tr>
+        <td class="mono">{{ loop.index }}</td>
+        <td>{{ k.tur }}</td>
+        <td>{{ k.tanim }}</td>
+        <td class="mono">{{ k.seri_no }}</td>
+        <td class="sag mono">{{ k.adet }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="metin">
+    Yukarıda yazılı demirbaşları eksiksiz ve çalışır durumda teslim aldım. Bunları
+    yalnız iş amacıyla, özenle kullanacağımı; işten ayrılışımda ya da istendiğinde
+    eksiksiz iade edeceğimi; kaybolması ya da kusurumla hasar görmesi halinde
+    durumu derhal bildireceğimi kabul ederim.
+  </p>
+  <div class="imzalar">
+    <div>Teslim eden<br>{{ veren }}</div>
+    <div>Teslim alan<br>{{ kisi }}</div>
+  </div>
+</body>
+</html>

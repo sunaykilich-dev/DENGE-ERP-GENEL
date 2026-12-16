@@ -62,6 +62,7 @@ from app.api import users as users_api
 from app.api import vehicles as vehicles_api
 from app.api import workorders as workorders_api
 from app.api import yedek_parca as yedek_parca_api
+from app.api import zimmet as zimmet_api
 from app.api.deps import MOBILITE_KAPISI
 from app.config import YapilandirmaHatasi, get_config, uretim_kontrolu
 
@@ -249,6 +250,7 @@ def create_app() -> FastAPI:
     app.include_router(izin_api.public_router)
     # İK ekleri 2026-12-16: şirket rehberi + org şeması (herkes okur).
     app.include_router(rehber_api.router)
+    app.include_router(zimmet_api.router)
     app.include_router(search_api.router)
     app.include_router(settings_api.router)
     app.include_router(audit_api.router)

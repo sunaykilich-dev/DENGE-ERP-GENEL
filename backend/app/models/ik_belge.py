@@ -42,8 +42,10 @@ from app.db import Base
 from app.models.mixins import ActorMixin, PkMixin, TimestampMixin, VersionedMixin
 
 # BORDRO ayrı izinle (`bordro.yonet`) yönetilir; diğerleri `ik_belge.yonet`.
-BELGE_TURLERI = ("BORDRO", "FORM", "TALIMAT", "TAAHHUTNAME", "KVKK", "DIGER")
-SABLON_TURLERI = tuple(t for t in BELGE_TURLERI if t != "BORDRO")
+# ZIMMET (2026-12-16, fdp000000001): zimmet formu; `services/zimmet` gönderir,
+# `zimmet.yonet` ile yönetilir; şablon türü değildir.
+BELGE_TURLERI = ("BORDRO", "FORM", "TALIMAT", "TAAHHUTNAME", "KVKK", "DIGER", "ZIMMET")
+SABLON_TURLERI = tuple(t for t in BELGE_TURLERI if t not in ("BORDRO", "ZIMMET"))
 BELGE_DURUMLARI = ("GONDERILDI", "GORULDU", "ONAYLANDI", "ITIRAZ", "GERI_ALINDI")
 # Yanıt verilmiş ya da geri alınmış belge bir daha değişmez.
 SON_DURUMLAR = ("ONAYLANDI", "ITIRAZ", "GERI_ALINDI")

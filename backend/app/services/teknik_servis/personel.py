@@ -1157,6 +1157,16 @@ async def cikis_onizleme(
             f"Mobilite iş emirlerinde {mobilite} açık tayini var; bu akış onları "
             "değiştirmez (iş emri ekranından devredin)."
         )
+    # İK ekleri 2026-12-16: açık zimmet çıkışı UYARIR, engellemez.
+    from app.services import zimmet as zimmet_svc  # noqa: PLC0415 — döngüsel import
+
+    zimmetler = await zimmet_svc.acik_kalemler(db, kisi.id)
+    if zimmetler:
+        ornek = ", ".join(z.tanim for z in zimmetler[:5]) + (" …" if len(zimmetler) > 5 else "")
+        uyarilar.append(
+            f"İade alınmamış {len(zimmetler)} zimmet kalemi var ({ornek}). Çıkıştan önce "
+            "Zimmetler ekranından iade alın; çıkış bunu engellemez."
+        )
 
     return CikisOnizleme(
         personel_id=kisi.id,

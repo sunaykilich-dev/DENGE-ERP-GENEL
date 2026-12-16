@@ -215,7 +215,7 @@ function SemaSorunlari({ ac }: { ac: (id: number) => void }) {
       <Alert
         type="info"
         showIcon
-        message="İzin talebi onayı (ve PDKS düzeltme onayı) bu bağlara göre yürür."
+        title="İzin talebi onayı (ve PDKS düzeltme onayı) bu bağlara göre yürür."
         description="Genel müdür gibi bilerek yöneticisiz bırakılan kişiler de listede görünür."
       />
       <Table

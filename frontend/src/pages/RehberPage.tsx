@@ -92,7 +92,7 @@ function SantralYukleme({ acik, kapat }: { acik: boolean; kapat: () => void }) {
               <Alert
                 type="warning"
                 showIcon
-                message={`${onizleme.eslesmeyen.length} satır hiçbir çalışanla eşleşmedi`}
+                title={`${onizleme.eslesmeyen.length} satır hiçbir çalışanla eşleşmedi`}
                 description={onizleme.eslesmeyen.map((e) => `Satır ${e.excel_satiri}: ${e.kisi}`).join(" · ")}
               />
             )}
@@ -100,7 +100,7 @@ function SantralYukleme({ acik, kapat }: { acik: boolean; kapat: () => void }) {
               <Alert
                 type="error"
                 showIcon
-                message={`${onizleme.hatali.length} satır atlanacak`}
+                title={`${onizleme.hatali.length} satır atlanacak`}
                 description={onizleme.hatali.map((e) => `Satır ${e.excel_satiri} (${e.kisi}): ${e.hata}`).join(" · ")}
               />
             )}
@@ -108,7 +108,7 @@ function SantralYukleme({ acik, kapat }: { acik: boolean; kapat: () => void }) {
               <Alert
                 type="info"
                 showIcon
-                message="Aynı dahili birden fazla kişide (ortak hat değilse kontrol edin)"
+                title="Aynı dahili birden fazla kişide (ortak hat değilse kontrol edin)"
                 description={onizleme.mukerrer_dahili.map((m) => `${m.dahili_no}: ${m.kisiler.join(", ")}`).join(" · ")}
               />
             )}

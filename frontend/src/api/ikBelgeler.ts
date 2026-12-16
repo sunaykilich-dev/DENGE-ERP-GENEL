@@ -9,7 +9,7 @@ import { ApiError, api } from "./client";
 
 const K = "/api/ik";
 
-export type BelgeTuru = "BORDRO" | "FORM" | "TALIMAT" | "TAAHHUTNAME" | "KVKK" | "DIGER";
+export type BelgeTuru = "BORDRO" | "FORM" | "TALIMAT" | "TAAHHUTNAME" | "KVKK" | "DIGER" | "ZIMMET";
 export type BelgeDurumu = "GONDERILDI" | "GORULDU" | "ONAYLANDI" | "ITIRAZ" | "GERI_ALINDI";
 
 export const TUR_ETIKETLERI: Record<BelgeTuru, string> = {
@@ -19,6 +19,7 @@ export const TUR_ETIKETLERI: Record<BelgeTuru, string> = {
   TAAHHUTNAME: "Taahhütname",
   KVKK: "KVKK metni",
   DIGER: "Diğer belge",
+  ZIMMET: "Zimmet formu",
 };
 export const SABLON_TURLERI: BelgeTuru[] = ["FORM", "TALIMAT", "TAAHHUTNAME", "KVKK", "DIGER"];
 

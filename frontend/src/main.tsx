@@ -59,6 +59,7 @@ import IzinKararPage from "./pages/IzinKararPage";
 import IzinTalepleriPage from "./pages/IzinTalepleriPage";
 import OrganizasyonPage from "./pages/OrganizasyonPage";
 import RehberPage from "./pages/RehberPage";
+import ZimmetlerPage from "./pages/ZimmetlerPage";
 import StokPage from "./pages/StokPage";
 import TahsilatPage from "./pages/TahsilatPage";
 import TekliflerPage from "./pages/TekliflerPage";
@@ -198,6 +199,7 @@ function KorumaliUygulama() {
         <Route path="/izin-talepleri" element={<IzinTalepleriPage />} />
         <Route path="/rehber" element={<RehberPage />} />
         <Route path="/organizasyon" element={<OrganizasyonPage />} />
+        <Route path="/zimmetler" element={<ZimmetlerPage />} />
         <Route path="/is-emri-onayi/:id" element={<IsEmriOnayiPage />} />
         <Route path="/servis-planlama" element={<ServisPlanlamaPage />} />
         <Route path="/benim-islerim" element={<BenimIslerimPage />} />

@@ -170,6 +170,7 @@ from app.models.workorder import (
     WorkOrder,
     WorkOrderItem,
 )
+from app.models.zimmet import Zimmet, ZimmetKategorisi, ZimmetTeslimi
 
 __all__ = [
     "RmaCase",
@@ -337,4 +338,8 @@ __all__ = [
     # --- Personel özlük dosyası (2026-11-20) ---
     "OzlukBelgeTuru",
     "OzlukBelgesi",
+    # --- Personel zimmeti (2026-12-16) ---
+    "Zimmet",
+    "ZimmetKategorisi",
+    "ZimmetTeslimi",
 ]

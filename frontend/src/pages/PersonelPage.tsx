@@ -61,6 +61,7 @@ import {
   type PersonelSuzgeci,
 } from "../api/personel";
 import { cepBicimi } from "../api/rehber";
+import { zimmetApi } from "../api/zimmet";
 import { useAuth } from "../auth/AuthContext";
 import { useSirket } from "../auth/SirketContext";
 import OzlukDosyasi, { OzlukBekleyenler } from "../components/OzlukDosyasi";
@@ -93,6 +94,23 @@ const sahaSecenekleri = [
   { value: "EKSIK", label: "Saha rolü girilmemiş" },
 ];
 
+
+/** Personel kartında açık zimmetler (İK ekleri 2026-12-16); yönetim Zimmetler ekranında. */
+function ZimmetOzeti({ kisiId }: { kisiId: number }) {
+  const q = useQuery({
+    queryKey: ["zimmet", "kisi", kisiId],
+    queryFn: () => zimmetApi.liste({ kapsam: "tum", kisi_id: kisiId, durum: "ACIK" }),
+  });
+  if (q.isLoading) return <>…</>;
+  const acik = q.data ?? [];
+  if (acik.length === 0) return <>Üzerinde zimmet yok</>;
+  return (
+    <Link to="/zimmetler">
+      {acik.length} kalem: {acik.slice(0, 3).map((z) => z.tanim).join(", ")}
+      {acik.length > 3 ? " …" : ""}
+    </Link>
+  );
+}
 
 interface KartFormu {
   full_name: string;
@@ -952,6 +970,11 @@ export default function PersonelPage() {
               <Descriptions.Item label="Yönetici">
                 <YoneticiAlani p={p} yazabilir={yazabilir} bitti={tazele} />
               </Descriptions.Item>
+              {yetkili("zimmet.yonet") && (
+                <Descriptions.Item label="Zimmet">
+                  <ZimmetOzeti kisiId={p.id} />
+                </Descriptions.Item>
+              )}
               {p.username !== undefined && (
                 <Descriptions.Item label="Kullanıcı adı">
                   <span className="mono">{p.username}</span>

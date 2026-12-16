@@ -318,6 +318,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     # KARARLAR 2026-11-20 §7: izin talebi. Kendi talebini herkes girer; bu izin
     # başkası adına girmek ve bütün talepleri görmek içindir.
     "izin.yonet": ("İzin Talepleri", "Başkası adına izin talebi girer, bütün talepleri görür"),
+    # İK ekleri 2026-12-16 (Z1/Z2, migration fdp000000001): kişi kendi
+    # zimmetini, yönetici ekibininkini izinsiz görür; bu izin ver/iade/hepsi.
+    "zimmet.yonet": (
+        "Personel Zimmeti",
+        "Personele zimmet verir, iade alır, bütün zimmetleri görür",
+    ),
     # KARARLAR 2026-11-20 §5-6: satış/kiralama talebini birime yönlendirme.
     "servis.yonlendir": (
         "Teknik Servis",
@@ -917,6 +923,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "bordro.yonet",
             "ik_belge.yonet",
             "izin.yonet",
+            "zimmet.yonet",
             "egitim.gor",
             "egitim.detay",
             "egitim.yaz",
