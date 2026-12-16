@@ -4,13 +4,13 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.api.deps import ClockDep, DbDep, client_ip, require_permission
+from app.api.deps import DISA_AKTARIM, ClockDep, DbDep, client_ip, require_permission
 from app.models import Account, Payment, User
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services import payments as svc
 
 router = APIRouter(prefix="/api/tahsilat", tags=["tahsilat"])
@@ -69,6 +69,40 @@ async def _cikti(db: DbDep, p: Payment) -> TahsilatOut:
     h = await db.get(Account, p.account_id)
     out.account_title = h.title if h else None
     return out
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_tahsilat(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    hesap_id: int | None = None,
+    yon: str | None = None,
+) -> Response:
+    """Tahsilat Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel)."""
+    kayitlar = await listele(
+        db, user, hesap_id=hesap_id, yon=yon, limit=liste_excel.AZAMI_SATIR + 1
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="payments",
+        dosya_adi="tahsilat.xlsx",
+        sayfa_adi="Tahsilat",
+        kolonlar=[
+            liste_excel.Kolon("Tarih", "paid_at", "tarih"),
+            liste_excel.Kolon("Hesap", "account_title"),
+            liste_excel.Kolon("Yön", "direction"),
+            liste_excel.Kolon("Tutar", "amount", "ondalik"),
+            liste_excel.Kolon("Yöntem", "method"),
+            liste_excel.Kolon("Dekont / referans", "reference"),
+            liste_excel.Kolon("Dönem", "period"),
+            liste_excel.Kolon("Not", "notes"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, TahsilatOut) for k in kayitlar],
+        suzgec={"hesap_id": hesap_id, "yon": yon},
+    )
 
 
 @router.get("", response_model=list[TahsilatOut])

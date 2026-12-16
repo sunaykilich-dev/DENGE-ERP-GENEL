@@ -23,6 +23,7 @@ import dayjs from "dayjs";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { ADRES_TURU_ETIKET, anaVeriApi, AnaVeriHatasi, type Lokasyon } from "../api/anaVeri";
 import { api, type ApiError } from "../api/client";
 import BirlestirmePenceresi from "../components/BirlestirmePenceresi";
@@ -290,11 +291,22 @@ export default function HesaplarPage() {
     <Card
       title="Hesaplar"
       extra={
-        yetkili("hesap.yaz") && (
-          <Button type="primary" onClick={() => duzenle(null)}>
-            Yeni hesap
-          </Button>
-        )
+        <Space>
+          <ExcelDugmesi
+            yol="/api/hesaplar/liste.xlsx"
+            suzgec={{
+              q: arama,
+              rol: rol !== "HEPSI" ? rol : undefined,
+              eksigi_olanlar: yalnizEksik,
+              dogrulanmamis: yalnizDogrulanmamis,
+            }}
+          />
+          {yetkili("hesap.yaz") && (
+            <Button type="primary" onClick={() => duzenle(null)}>
+              Yeni hesap
+            </Button>
+          )}
+        </Space>
       }
     >
       <Space wrap style={{ marginBottom: 16 }}>

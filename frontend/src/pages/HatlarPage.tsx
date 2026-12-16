@@ -17,6 +17,7 @@ import dayjs from "dayjs";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api, type ApiError } from "../api/client";
 import Statistic from "../components/Statistic";
 import { useAuth } from "../auth/AuthContext";
@@ -137,6 +138,7 @@ export default function HatlarPage() {
       title="Hatlar (SIM)"
       extra={
         <Space>
+          <ExcelDugmesi yol="/api/hatlar/liste.xlsx" suzgec={{ q: arama, taahhudu_bitenler: taahhut }} />
           {yetkili("hat.senkron") && (
             <Button onClick={() => senkron.mutate()} loading={senkron.isPending}>
               Operatörden senkronize et

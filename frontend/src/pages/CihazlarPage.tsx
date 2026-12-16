@@ -20,6 +20,7 @@ import dayjs from "dayjs";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api, type ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { KameraDugmesi } from "../components/barkod/KameraOkuyucu";
@@ -229,6 +230,10 @@ export default function CihazlarPage() {
               setArama(m);
               setSayfa(1);
             }}
+          />
+          <ExcelDugmesi
+            yol="/api/cihazlar/liste.xlsx"
+            suzgec={{ q: arama, durum: durum !== "HEPSI" ? durum : undefined, kimligi_gecici: gecici }}
           />
         </Space>
       }

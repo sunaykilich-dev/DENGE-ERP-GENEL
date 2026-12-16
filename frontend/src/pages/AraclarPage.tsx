@@ -3,6 +3,7 @@ import { Alert, Card, Input, Space, Table, Tag, Tooltip, Typography } from "antd
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api } from "../api/client";
 
 interface Arac {
@@ -50,16 +51,19 @@ export default function AraclarPage() {
     <Card
       title="Araçlar"
       extra={
-        <Input.Search
-          placeholder="Plaka, şase veya ruhsat no"
-          defaultValue={arama}
-          allowClear
-          onSearch={(v) => {
+        <Space>
+          <ExcelDugmesi yol="/api/araclar/liste.xlsx" suzgec={{ q: arama }} />
+          <Input.Search
+            placeholder="Plaka, şase veya ruhsat no"
+            defaultValue={arama}
+            allowClear
+            onSearch={(v) => {
               setArama(v);
               setSayfa(1);
             }}
-          style={{ width: 280 }}
-        />
+            style={{ width: 280 }}
+          />
+        </Space>
       }
     >
       {dogrulanmamis > 0 && (

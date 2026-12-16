@@ -21,6 +21,7 @@ import {
 import dayjs from "dayjs";
 import { useState } from "react";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api, type ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 
@@ -229,6 +230,7 @@ export default function TahsilatPage() {
                   title="Tahsilat ve ödemeler"
                   extra={
                     <Space>
+                      <ExcelDugmesi yol="/api/tahsilat/liste.xlsx" suzgec={{ yon, hesap_id: hesapId }} />
                       <Select
                         allowClear
                         showSearch

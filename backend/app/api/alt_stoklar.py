@@ -21,11 +21,11 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exists, or_, select
 
-from app.api.deps import DbDep, client_ip, require_any_permission, require_permission
+from app.api.deps import DISA_AKTARIM, DbDep, client_ip, require_any_permission, require_permission
 from app.models import (
     BirimSirketi,
     DepoLokasyonu,
@@ -37,7 +37,7 @@ from app.models import (
 from app.models.rbac import BIRIM_KODLARI
 from app.models.stock import DEPO_AMACLARI, amac_bayraklari
 from app.permissions import BIRIMLER, SIRKETLER
-from app.services import audit, sirketler
+from app.services import audit, liste_excel, sirketler
 from app.services.alt_stok import alt_stok_kosulu
 
 router = APIRouter(prefix="/api/alt-stoklar", tags=["alt-stok"])
@@ -261,6 +261,39 @@ async def _ciktilar(db, depolar: list[Warehouse]) -> list[dict[str, Any]]:
         else {}
     )
     return [_alt_stok_cikti(d, lok, sirketi, sahipler) for d in depolar]
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_alt_stoklar(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    pasifler: bool = False,
+    lokasyon_id: int | None = None,
+    amac: str | None = None,
+) -> Response:
+    """Depolar Excel'i — kullanıcının gördüğü alt stoklar, ekrandaki süzgeçle."""
+    kayitlar = await alt_stoklar(db, user, pasifler=pasifler, lokasyon_id=lokasyon_id, amac=amac)
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="warehouses",
+        dosya_adi="depolar.xlsx",
+        sayfa_adi="Depolar",
+        kolonlar=[
+            liste_excel.Kolon("Kod", "code"),
+            liste_excel.Kolon("Ad", "name"),
+            liste_excel.Kolon("Lokasyon", "lokasyon.ad"),
+            liste_excel.Kolon("Şirket", "sirket_adi"),
+            liste_excel.Kolon("Birim", "birim_adi"),
+            liste_excel.Kolon("Amaç", "amac_adi"),
+            liste_excel.Kolon("Araç deposu", "arac"),
+            liste_excel.Kolon("Aktif", "is_active"),
+        ],
+        satirlar=kayitlar,
+        suzgec={"pasifler": pasifler, "lokasyon_id": lokasyon_id, "amac": amac},
+    )
 
 
 @router.get("")

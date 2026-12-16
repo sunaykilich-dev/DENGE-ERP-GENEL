@@ -35,6 +35,7 @@ import {
   type Lokasyon,
   MOBILITE_BIRIMLERI,
 } from "../api/altStok";
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { BIRIM_ETIKETLERI, BIRIM_KODLARI } from "../api/personel";
 import { useAuth } from "../auth/AuthContext";
 import { useSirket } from "../auth/SirketContext";
@@ -135,6 +136,7 @@ export default function DepolarPage() {
             <Switch size="small" checked={pasifler} onChange={setPasifler} />
             <span>Pasifleri göster</span>
           </Space>
+          <ExcelDugmesi yol="/api/alt-stoklar/liste.xlsx" suzgec={{ pasifler }} />
           {tanimci && (
             <>
               <Button onClick={() => setPencere("lokasyon")}>Yeni lokasyon</Button>

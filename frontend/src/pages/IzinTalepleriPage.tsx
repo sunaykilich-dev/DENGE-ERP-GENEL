@@ -30,6 +30,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { IZIN_TURLERI, izinApi, ONAY_DURUM_ADLARI, type IzinTalebi } from "../api/izin";
 import { useAuth } from "../auth/AuthContext";
 
@@ -262,9 +263,15 @@ export default function IzinTalepleriPage() {
     <Card
       title="İzin Talepleri"
       extra={
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setYeni(true)}>
-          Yeni izin talebi
-        </Button>
+        <Space>
+          <ExcelDugmesi
+            yol="/api/izin/liste.xlsx"
+            suzgec={{ kapsam: sekme === "onay" ? "onayimda" : sekme === "tum" ? "tum" : "benim" }}
+          />
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setYeni(true)}>
+            Yeni izin talebi
+          </Button>
+        </Space>
       }
     >
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>

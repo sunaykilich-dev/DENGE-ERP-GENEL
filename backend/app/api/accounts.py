@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
+    DISA_AKTARIM,
     TOPLAM_BASLIGI,
     ClockDep,
     DbDep,
@@ -19,7 +20,7 @@ from app.api.deps import (
 from app.models import Account, InstallationPartner, User
 from app.schemas.accounts import HesapIn, HesapOut, HesapPatch, MukerrerAday
 from app.services import accounts as svc
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services.normalize import normalize_msisdn
 from app.services.teknik_servis import ana_veri
 
@@ -121,6 +122,63 @@ def _cikti(hesap: Account) -> HesapOut:
     out.eksik_alanlar = svc.eksik_alanlar(hesap)
     out.parent_dealer_title = hesap.parent_dealer.title if hesap.parent_dealer else None
     return out
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_hesaplar(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    q: str | None = None,
+    rol: str | None = None,
+    eksigi_olanlar: bool = False,
+    dogrulanmamis: bool = False,
+) -> Response:
+    """Cari hesaplar Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel)."""
+    kayitlar = await listele(
+        db,
+        user,
+        q=q,
+        rol=rol,
+        eksigi_olanlar=eksigi_olanlar,
+        dogrulanmamis=dogrulanmamis,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="accounts",
+        dosya_adi="cari-hesaplar.xlsx",
+        sayfa_adi="Cari Hesaplar",
+        kolonlar=[
+            liste_excel.Kolon("Unvan", "title"),
+            liste_excel.Kolon("Roller", "roller"),
+            liste_excel.Kolon("Bağlı bayi", "parent_dealer_title"),
+            liste_excel.Kolon("Vergi no", "tax_no"),
+            liste_excel.Kolon("Vergi dairesi", "tax_office"),
+            liste_excel.Kolon("Telefon", "phone"),
+            liste_excel.Kolon("E-posta", "email"),
+            liste_excel.Kolon("Segment", "segment"),
+            liste_excel.Kolon("Bölge", "region"),
+            liste_excel.Kolon("IBAN", "iban"),
+            liste_excel.Kolon("Doğrulandı", "is_verified"),
+            liste_excel.Kolon("Eksik alanlar", "eksik_alanlar"),
+            liste_excel.Kolon("Aktif", "is_active"),
+            liste_excel.Kolon("Dış referans", "dis_referans"),
+            liste_excel.Kolon("Not", "notes"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, HesapOut) for k in kayitlar],
+        suzgec={
+            "q": q,
+            "rol": rol,
+            "eksigi_olanlar": eksigi_olanlar,
+            "dogrulanmamis": dogrulanmamis,
+        },
+        kisisel=True,
+    )
 
 
 @router.get("", response_model=list[HesapOut])

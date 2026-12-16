@@ -3,6 +3,7 @@ import { Card, Drawer, Input, Space, Table, Tabs, Tag, Timeline, Tooltip, Typogr
 import dayjs from "dayjs";
 import { useState } from "react";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import IsEmriFormu from "./IsEmriFormu";
@@ -156,12 +157,15 @@ export default function IsEmirleriPage() {
       title="İş Emirleri"
       extra={
         sekme === "liste" && (
-          <Input.Search
-            placeholder="Dönem (2026-06)"
-            allowClear
-            onSearch={setDonem}
-            style={{ width: 200 }}
-          />
+          <Space>
+            <ExcelDugmesi yol="/api/is-emirleri/liste.xlsx" suzgec={{ donem }} />
+            <Input.Search
+              placeholder="Dönem (2026-06)"
+              allowClear
+              onSearch={setDonem}
+              style={{ width: 200 }}
+            />
+          </Space>
         )
       }
     >

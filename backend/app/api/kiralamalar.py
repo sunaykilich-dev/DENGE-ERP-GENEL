@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import ClockDep, DbDep, client_ip, require_permission, sayfala
+from app.api.deps import DISA_AKTARIM, ClockDep, DbDep, client_ip, require_permission, sayfala
 from app.models import (
     Account,
     Address,
@@ -51,7 +51,7 @@ from app.models import (
     Warehouse,
 )
 from app.permissions import BIRIMLER, kiralama_havuzu
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services import export as export_svc
 from app.services.accounts import kapsam_disinda_mi
 from app.services.pdf import PdfUretilemedi
@@ -1483,6 +1483,35 @@ async def envanter(
     stmt = envanter_svc.envanter_sorgusu(user, s, an=clock.now(), uzun_gun=await _uzun_gun(db))
     kayitlar = await sayfala(db, response, stmt, limit=limit, offset=offset)
     return await _cihaz_satirlari(db, list(kayitlar), clock)
+
+
+@router.get("/envanter/bakiyeler.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_bakiyeler(
+    request: Request, db: DbDep, user: Okuyucu, ikinci_el: Sinif, sinif: str = "KIRALIK"
+) -> Response:
+    """Kiralama Depo bakiye tablosu Excel'i (depo × ürün × durum adetleri)."""
+    satirlar = await envanter_svc.bakiye_tablosu(db, user, ikinci_el=ikinci_el)
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="rental_assets",
+        dosya_adi="kiralama-depo-bakiyeleri.xlsx",
+        sayfa_adi="Depo Bakiyeleri",
+        kolonlar=[
+            liste_excel.Kolon("Ürün kodu", "urun_kodu"),
+            liste_excel.Kolon("Ürün", "urun_adi"),
+            liste_excel.Kolon("Marka", "marka"),
+            liste_excel.Kolon("Model", "model"),
+            liste_excel.Kolon("Depo", "depo_adi"),
+            liste_excel.Kolon("Durum", "durum"),
+            liste_excel.Kolon("Adet", "adet", "tamsayi"),
+            liste_excel.Kolon("Seri takipli", "seri_takipli"),
+            liste_excel.Kolon("İkinci el", "ikinci_el"),
+        ],
+        satirlar=satirlar,
+        suzgec={"sinif": sinif},
+    )
 
 
 @router.get("/envanter/bakiyeler")

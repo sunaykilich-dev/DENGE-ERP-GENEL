@@ -161,6 +161,11 @@ def require_any_permission(*codes: str):
     return _guard
 
 
+# Liste ekranlarının Excel çıktısı (2026-12-16): listeyi görme izninin yanında
+# dışa aktarma izni (genel ya da teknik servis) ister.
+DISA_AKTARIM = Depends(require_any_permission("rapor.disaaktar", "servis_rapor.disaaktar"))
+
+
 AdminUser = Annotated[User, Depends(require_permission("sistem.kullanici"))]
 
 

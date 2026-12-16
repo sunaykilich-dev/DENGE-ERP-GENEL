@@ -3,6 +3,7 @@ import { Card, Input, Space, Table, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api } from "../api/client";
 
 interface DenetimKaydi {
@@ -59,12 +60,15 @@ export default function AuditPage() {
     <Card
       title="Denetim İzi"
       extra={
-        <Input.Search
-          placeholder="Tabloya göre filtrele (users, settings…)"
-          allowClear
-          onSearch={setEntity}
-          style={{ width: 300 }}
-        />
+        <Space>
+          <ExcelDugmesi yol="/api/denetim/liste.xlsx" suzgec={{ entity }} />
+          <Input.Search
+            placeholder="Tabloya göre filtrele (users, settings…)"
+            allowClear
+            onSearch={setEntity}
+            style={{ width: 300 }}
+          />
+        </Space>
       }
     >
       <Typography.Paragraph type="secondary">

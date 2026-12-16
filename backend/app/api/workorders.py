@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import ClockDep, DbDep, client_ip, require_permission, sayfala
+from app.api.deps import DISA_AKTARIM, ClockDep, DbDep, client_ip, require_permission, sayfala
 from app.models import (
     Account,
     Device,
@@ -25,7 +25,7 @@ from app.models import (
 from app.models.workorder import ODENMEME_NEDENLERI
 from app.services import accounts as hesap_svc
 from app.services import assignments as atama_svc
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services import workorders as svc
 
 router = APIRouter(prefix="/api/is-emirleri", tags=["is emirleri"])
@@ -264,6 +264,60 @@ async def olustur(
         select(WorkOrder).where(WorkOrder.id == wo.id).options(selectinload(WorkOrder.items))
     )
     return await _cikti(db, yeniden)
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_is_emirleri(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    donem: str | None = None,
+    montaj_noktasi_id: int | None = None,
+    arac_id: int | None = None,
+    durum: str | None = None,
+) -> Response:
+    """İş emirleri Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel)."""
+    kayitlar = await listele(
+        db,
+        user,
+        donem=donem,
+        montaj_noktasi_id=montaj_noktasi_id,
+        arac_id=arac_id,
+        durum=durum,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="work_orders",
+        dosya_adi="is-emirleri.xlsx",
+        sayfa_adi="İş Emirleri",
+        kolonlar=[
+            liste_excel.Kolon("İş no", "wo_no"),
+            liste_excel.Kolon("Tarih", "completed_at", "zaman"),
+            liste_excel.Kolon("Dönem", "settlement_period"),
+            liste_excel.Kolon("Tip", "type"),
+            liste_excel.Kolon("Durum", "status"),
+            liste_excel.Kolon("Araç", "vehicle_plate"),
+            liste_excel.Kolon("Kilometre", "odometer_km", "tamsayi"),
+            liste_excel.Kolon("Müşteri", "customer_title"),
+            liste_excel.Kolon("Montaj noktası", "assigned_title"),
+            liste_excel.Kolon("Kalem sayısı", lambda s: len(s.get("kalemler") or []), "tamsayi"),
+            liste_excel.Kolon("Yol (km)", "travel_km", "ondalik"),
+            liste_excel.Kolon("Tutar", "toplam_tutar", "ondalik"),
+            liste_excel.Kolon("Blokajlı", "blokajli"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, IsEmriOut) for k in kayitlar],
+        suzgec={
+            "donem": donem,
+            "montaj_noktasi_id": montaj_noktasi_id,
+            "arac_id": arac_id,
+            "durum": durum,
+        },
+    )
 
 
 @router.get("", response_model=list[IsEmriOut])

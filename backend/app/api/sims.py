@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 
 from app.api.deps import (
+    DISA_AKTARIM,
     ClockDep,
     DbDep,
     client_ip,
@@ -21,7 +22,7 @@ from app.integrations.turk_telekom import AdaptorHazirDegil
 from app.models import Device, SimCard, User
 from app.models.sim import OPERATORLER
 from app.schemas.devices import HatOzeti
-from app.services import audit, normalize
+from app.services import audit, liste_excel, normalize
 from app.services import devices as cihaz_svc
 from app.services import settings as ayar_svc
 from app.services import sims as sim_svc
@@ -131,6 +132,66 @@ async def _hat_getir(db: DbDep, user: User, hat_id: int) -> SimCard:
     if hat is None or hat.is_deleted or not kapsam.hat_gorunur_mu(user, hat):
         raise HTTPException(status.HTTP_404_NOT_FOUND, _HAT_YOK)
     return hat
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_hatlar(
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: Okuyucu,
+    q: str | None = None,
+    durum: str | None = None,
+    taahhudu_bitenler: bool = False,
+    iccid_eksik: bool = False,
+) -> Response:
+    """Hatlar (SIM) Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel).
+    Maliyet alanları liste ucunun verdiği gibi gelir (yetkisize boş)."""
+    kayitlar = await listele(
+        db,
+        clock,
+        user,
+        q=q,
+        durum=durum,
+        taahhudu_bitenler=taahhudu_bitenler,
+        iccid_eksik=iccid_eksik,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="sim_cards",
+        dosya_adi="hatlar.xlsx",
+        sayfa_adi="Hatlar",
+        kolonlar=[
+            liste_excel.Kolon("Numara", "msisdn"),
+            liste_excel.Kolon("ICCID", "iccid"),
+            liste_excel.Kolon("Operatör", "operator"),
+            liste_excel.Kolon("Durum", "status"),
+            liste_excel.Kolon("Paket", "plan_name"),
+            liste_excel.Kolon("Kota (MB)", "data_allowance_mb", "tamsayi"),
+            liste_excel.Kolon("Kullanım (MB)", "data_used_mb", "tamsayi"),
+            liste_excel.Kolon("Şebeke", "enabled_network_tech"),
+            liste_excel.Kolon("APN", "apn"),
+            liste_excel.Kolon("Aylık maliyet", "aylik_maliyet", "ondalik"),
+            liste_excel.Kolon("Aylık ücret", "monthly_charge", "ondalik"),
+            liste_excel.Kolon("Taahhüt (ay)", "commitment_months", "tamsayi"),
+            liste_excel.Kolon("Taahhüt bitişi", "commitment_end_date", "tarih"),
+            liste_excel.Kolon("Taahhüt kalan gün", "taahhut_kalan_gun", "tamsayi"),
+            liste_excel.Kolon("Takılı cihaz", "takili_cihaz_kimligi"),
+            liste_excel.Kolon("Şirket", "sirket"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, HatDetay) for k in kayitlar],
+        suzgec={
+            "q": q,
+            "durum": durum,
+            "taahhudu_bitenler": taahhudu_bitenler,
+            "iccid_eksik": iccid_eksik,
+        },
+    )
 
 
 @router.get("", response_model=list[HatDetay])

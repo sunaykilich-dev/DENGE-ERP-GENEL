@@ -22,6 +22,7 @@ import {
 import dayjs from "dayjs";
 import { useState } from "react";
 
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { api, type ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import EkYukleyici from "../components/EkYukleyici";
@@ -249,6 +250,7 @@ export default function RmaPage() {
                 title="RMA / Teknik servis"
                 extra={
                   <Space>
+                    <ExcelDugmesi yol="/api/rma/liste.xlsx" suzgec={{ durum }} />
                     <Select
                       allowClear
                       placeholder="Durum"

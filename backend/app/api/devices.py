@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, or_, select
 
 from app.api.deps import (
+    DISA_AKTARIM,
     ClockDep,
     DbDep,
     client_ip,
@@ -31,7 +32,7 @@ from app.schemas.devices import (
     HatOzeti,
 )
 from app.services import accounts as hesap_svc
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services import devices as svc
 from app.services import sirket_kapsami as kapsam
 from app.services.statemachine import CIHAZ, IzinsizGecis
@@ -49,6 +50,59 @@ def _cikti(cihaz: Device, urun: Product | None) -> CihazOut:
     if urun is not None:
         out.product_code, out.product_name, out.product_family = urun.code, urun.name, urun.family
     return out
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_cihazlar(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    q: str | None = None,
+    durum: str | None = None,
+    kimligi_gecici: bool = False,
+) -> Response:
+    """Cihazlar Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel)."""
+    kayitlar = await listele(
+        db,
+        user,
+        q=q,
+        durum=durum,
+        kimligi_gecici=kimligi_gecici,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="devices",
+        dosya_adi="cihazlar.xlsx",
+        sayfa_adi="Cihazlar",
+        kolonlar=[
+            liste_excel.Kolon("Kimlik", "kimlik"),
+            liste_excel.Kolon("IMEI", "imei"),
+            liste_excel.Kolon("Seri no", "serial_no"),
+            liste_excel.Kolon("Geçici kimlik", "is_identity_provisional"),
+            liste_excel.Kolon("Ürün kodu", "product_code"),
+            liste_excel.Kolon("Ürün", "product_name"),
+            liste_excel.Kolon("Ürün ailesi", "product_family"),
+            liste_excel.Kolon("Hat (MSISDN)", "hat_msisdn"),
+            liste_excel.Kolon("Hat ICCID", "hat_iccid"),
+            liste_excel.Kolon("Araç", "arac_plaka"),
+            liste_excel.Kolon("Firma", "musteri_unvan"),
+            liste_excel.Kolon("Durum", "status"),
+            liste_excel.Kolon("BTK durumu", "btk_status"),
+            liste_excel.Kolon("Kanal", "channel_no", "tamsayi"),
+            liste_excel.Kolon("Üst cihaz", "parent_kimlik"),
+            liste_excel.Kolon("İlk aktivasyon", "first_activation_date", "tarih"),
+            liste_excel.Kolon("Garanti bitişi", "warranty_end_date", "tarih"),
+            liste_excel.Kolon("Garanti geçerli", "garanti_gecerli"),
+            liste_excel.Kolon("Not", "notes"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, CihazOut) for k in kayitlar],
+        suzgec={"q": q, "durum": durum, "kimligi_gecici": kimligi_gecici},
+    )
 
 
 @router.get("", response_model=list[CihazOut])

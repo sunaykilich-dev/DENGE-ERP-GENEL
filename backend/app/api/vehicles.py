@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 
-from app.api.deps import DbDep, client_ip, require_permission, sayfala
+from app.api.deps import DISA_AKTARIM, DbDep, client_ip, require_permission, sayfala
 from app.models import Account, User, Vehicle
 from app.models.vehicle import ARAC_TIPLERI
 from app.services import accounts as hesap_svc
-from app.services import audit, normalize
+from app.services import audit, liste_excel, normalize
 
 router = APIRouter(prefix="/api/araclar", tags=["araclar"])
 
@@ -65,6 +65,58 @@ class AracOut(BaseModel):
     version: int
 
     model_config = {"from_attributes": True}
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_araclar(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    q: str | None = None,
+    musteri_id: int | None = None,
+    okul_servisi: bool = False,
+    dogrulanmamis: bool = False,
+) -> Response:
+    """Araçlar Excel'i — ekrandaki süzgeçle, aynı kapsamda (liste_excel)."""
+    kayitlar = await listele(
+        db,
+        user,
+        q=q,
+        musteri_id=musteri_id,
+        okul_servisi=okul_servisi,
+        dogrulanmamis=dogrulanmamis,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="vehicles",
+        dosya_adi="araclar.xlsx",
+        sayfa_adi="Araçlar",
+        kolonlar=[
+            liste_excel.Kolon("Plaka", "plate"),
+            liste_excel.Kolon("Plaka doğrulandı", "is_plate_verified"),
+            liste_excel.Kolon("Marka", "brand"),
+            liste_excel.Kolon("Model", "model"),
+            liste_excel.Kolon("Yıl", "model_year", "tamsayi"),
+            liste_excel.Kolon("Tür", "vehicle_type"),
+            liste_excel.Kolon("Şase no", "chassis_no"),
+            liste_excel.Kolon("Ruhsat", "registration_no"),
+            liste_excel.Kolon("Müşteri", "customer_title"),
+            liste_excel.Kolon("Okul servisi", "is_school_service"),
+            liste_excel.Kolon("Not", "notes"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, AracOut) for k in kayitlar],
+        suzgec={
+            "q": q,
+            "musteri_id": musteri_id,
+            "okul_servisi": okul_servisi,
+            "dogrulanmamis": dogrulanmamis,
+        },
+    )
 
 
 @router.get("", response_model=list[AracOut])

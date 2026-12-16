@@ -38,6 +38,7 @@ import {
   kiralamaApi,
   type SonGiris,
 } from "../api/kiralama";
+import ExcelDugmesi from "../components/ExcelDugmesi";
 import { useAuth } from "../auth/AuthContext";
 import { useKiralamaBirimleri } from "../components/kiralamaBirimleri";
 import {
@@ -112,17 +113,24 @@ export default function KiralamaDepoPage() {
       <Card
         title="Kiralama Depo"
         extra={
-          envanterci && (
-            <Space wrap>
-              <Button type="primary" disabled={depoYok} onClick={() => setPencere("giris")}>
-                İkinci el girişi
-              </Button>
-              <Button danger disabled={depoYok} onClick={() => setPencere("cikis")}>
-                Envanterden çıkar
-              </Button>
-              <Button onClick={() => setPencere("depo")}>İkinci el deposu ekle</Button>
-            </Space>
-          )
+          <Space wrap>
+            <ExcelDugmesi
+              yol="/api/kiralama/envanter/bakiyeler.xlsx"
+              suzgec={{ sinif }}
+              etiket="Bakiyeler Excel"
+            />
+            {envanterci && (
+              <>
+                <Button type="primary" disabled={depoYok} onClick={() => setPencere("giris")}>
+                  İkinci el girişi
+                </Button>
+                <Button danger disabled={depoYok} onClick={() => setPencere("cikis")}>
+                  Envanterden çıkar
+                </Button>
+                <Button onClick={() => setPencere("depo")}>İkinci el deposu ekle</Button>
+              </>
+            )}
+          </Space>
         }
       >
         <Space orientation="vertical" style={{ width: "100%" }}>

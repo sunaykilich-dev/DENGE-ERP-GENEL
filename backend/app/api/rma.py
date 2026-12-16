@@ -25,11 +25,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.api.deps import ClockDep, DbDep, client_ip, require_permission, sayfala, sees_cost
+from app.api.deps import (
+    DISA_AKTARIM,
+    ClockDep,
+    DbDep,
+    client_ip,
+    require_permission,
+    sayfala,
+    sees_cost,
+)
 from app.models import Account, Device, RmaCase, User, Vehicle
 from app.models.service import COZUM_TIPLERI
 from app.services import accounts as hesap_svc
-from app.services import audit
+from app.services import audit, liste_excel
 from app.services import rma as svc
 from app.services.statemachine import RMA, IzinsizGecis
 
@@ -154,6 +162,57 @@ async def _cihaz_bul(db: DbDep, device_id: int | None, kimlik: str | None, user:
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cihaz bulunamadı")
     return cihaz
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_rma(
+    request: Request,
+    db: DbDep,
+    user: Okuyucu,
+    durum: str | None = None,
+    cihaz_id: int | None = None,
+    musteri_id: int | None = None,
+) -> Response:
+    """RMA Excel'i — ekrandaki süzgeçle, aynı kapsamda (maliyet liste ucundaki gibi)."""
+    kayitlar = await listele(
+        db,
+        user,
+        durum=durum,
+        cihaz_id=cihaz_id,
+        musteri_id=musteri_id,
+        limit=liste_excel.AZAMI_SATIR + 1,
+        offset=0,
+        response=Response(),
+    )
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="rma_cases",
+        dosya_adi="rma.xlsx",
+        sayfa_adi="RMA",
+        kolonlar=[
+            liste_excel.Kolon("RMA no", "rma_no"),
+            liste_excel.Kolon("Cihaz", "device_kimlik"),
+            liste_excel.Kolon("Müşteri", "customer_title"),
+            liste_excel.Kolon("Araç", "vehicle_plate"),
+            liste_excel.Kolon("Durum", "status"),
+            liste_excel.Kolon("Geliş", "received_at", "tarih"),
+            liste_excel.Kolon("Arıza", "fault_description"),
+            liste_excel.Kolon("Garanti", "warranty_status"),
+            liste_excel.Kolon("Garanti bitişi", "warranty_end_date", "tarih"),
+            liste_excel.Kolon("Çözüm", "resolution"),
+            liste_excel.Kolon("Çözüm notu", "resolution_note"),
+            liste_excel.Kolon("Yerine verilen", "replacement_kimlik"),
+            liste_excel.Kolon("Maliyet", "cost", "ondalik"),
+            liste_excel.Kolon("Tedarikçi RMA no", "supplier_rma_no"),
+            liste_excel.Kolon("Tedarikçiye gönderim", "sent_to_supplier_at", "tarih"),
+            liste_excel.Kolon("Tedarikçiden dönüş", "returned_from_supplier_at", "tarih"),
+            liste_excel.Kolon("Kapanış", "closed_at", "zaman"),
+        ],
+        satirlar=[liste_excel.satira_cevir(k, RmaOut) for k in kayitlar],
+        suzgec={"durum": durum, "cihaz_id": cihaz_id, "musteri_id": musteri_id},
+    )
 
 
 @router.get("", response_model=list[RmaOut])

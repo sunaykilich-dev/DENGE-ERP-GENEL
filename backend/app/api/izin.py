@@ -9,12 +9,13 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import ClockDep, CurrentUser, DbDep, client_ip, require_permission
+from app.api.deps import DISA_AKTARIM, ClockDep, CurrentUser, DbDep, client_ip, require_permission
 from app.models import IzinOnayi, IzinTalebi, User
 from app.services import izin as svc
+from app.services import liste_excel
 
 router = APIRouter(prefix="/api/izin", tags=["izin"])
 public_router = APIRouter(prefix="/api/public/izin", tags=["izin (public)"])
@@ -69,6 +70,65 @@ async def _talep(db, talep_id: int, user: User) -> IzinTalebi:
 @router.get("/benim")
 async def benim(db: DbDep, user: CurrentUser) -> list[dict[str, Any]]:
     return [await svc.cikti(db, t) for t in await svc.benim(db, user)]
+
+
+@router.get("/liste.xlsx", dependencies=[DISA_AKTARIM])
+async def liste_excel_izin(
+    request: Request,
+    db: DbDep,
+    user: CurrentUser,
+    kapsam: str = Query(default="benim", pattern="^(benim|onayimda|tum)$"),
+    durum: str | None = Query(default=None, max_length=12),
+) -> Response:
+    """İzin talepleri Excel'i — ekrandaki sekme: kendi talepleri, onayına gelenler
+    ya da (izin yöneticisine) hepsi. Kişisel veridir (KVKK izi)."""
+    if kapsam == "benim":
+        talepler = await svc.benim(db, user)
+    elif kapsam == "onayimda":
+        talepler = await svc.onayimda(db, user, hepsi=True)
+    else:
+        if not user.has(svc.YONETIM_IZNI):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Tüm izin talepleri için yetkiniz yok")
+        return await _izin_excel(
+            request, db, user, await tumu(db, user, durum=durum), kapsam, durum
+        )
+    return await _izin_excel(
+        request, db, user, [await svc.cikti(db, t) for t in talepler], kapsam, durum
+    )
+
+
+async def _izin_excel(
+    request: Request,
+    db: DbDep,
+    user: User,
+    satirlar: list[dict[str, Any]],
+    kapsam: str,
+    durum: str | None,
+) -> Response:
+    return await liste_excel.yanit(
+        request,
+        db,
+        user,
+        varlik="izin_talepleri",
+        dosya_adi="izin-talepleri.xlsx",
+        sayfa_adi="İzin Talepleri",
+        kolonlar=[
+            liste_excel.Kolon("Personel", "personel"),
+            liste_excel.Kolon("Tür", "tur_adi"),
+            liste_excel.Kolon("Başlangıç", "baslangic", "tarih"),
+            liste_excel.Kolon("Bitiş", "bitis", "tarih"),
+            liste_excel.Kolon("Gün", "gun_sayisi", "ondalik"),
+            liste_excel.Kolon("Vekil", "vekil"),
+            liste_excel.Kolon("İl", "izin_ili"),
+            liste_excel.Kolon("Durum", "durum_adi"),
+            liste_excel.Kolon("Talep tarihi", "created_at", "zaman"),
+            liste_excel.Kolon("Sonuç tarihi", "sonuc_at", "zaman"),
+            liste_excel.Kolon("Açıklama", "aciklama"),
+        ],
+        satirlar=[s for s in satirlar if not durum or s.get("durum") == durum],
+        suzgec={"kapsam": kapsam, "durum": durum},
+        kisisel=True,
+    )
 
 
 @router.get("/onayimda")
