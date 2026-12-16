@@ -181,6 +181,7 @@ class IsFinansiOut(BaseModel):
     malzeme: Decimal | None
     malzeme_durumu: str
     diger: Decimal
+    harcirah: Decimal = Decimal("0.00")
     diger_maliyet: Decimal | None
     diger_maliyet_notu: str | None = None
     gelir: Decimal | None
@@ -446,6 +447,7 @@ async def analiz_xlsx(
             S("İşçilik", "ondalik"),
             S("Malzeme", "ondalik"),
             S("Diğer", "ondalik"),
+            S("Harcırah", "ondalik"),
             S("Gelir", "ondalik"),
             S("Fark", "ondalik"),
             *durum_sutunlari,
@@ -461,6 +463,7 @@ async def analiz_xlsx(
                 s["iscilik"],
                 s["malzeme"],
                 s["diger"],
+                s["harcirah"],
                 s["gelir"],
                 s["fark"],
                 _ad(s["iscilik_durumu"]),
@@ -481,6 +484,7 @@ async def analiz_xlsx(
                     "iscilik": Decimal("0"),
                     "malzeme": Decimal("0"),
                     "diger": Decimal("0"),
+                    "harcirah": Decimal("0"),
                     "gelir": Decimal("0"),
                     "fark": Decimal("0"),
                     "sure_eksik": 0,
@@ -496,7 +500,7 @@ async def analiz_xlsx(
             g["gelir_yok"] += s["gelir_durumu"] in ("KAYIT_YOK", "SOZLESME_KAPSAMI")
             if s["fark"] is not None:  # toplamlar yalnız tam satırlardan (E07-21)
                 g["tam"] += 1
-                for a in ("iscilik", "malzeme", "diger", "gelir", "fark"):
+                for a in ("iscilik", "malzeme", "diger", "harcirah", "gelir", "fark"):
                     g[a] += Decimal(str(s[a]))
         sutunlar = [
             S("Müşteri"),
@@ -505,6 +509,7 @@ async def analiz_xlsx(
             S("İşçilik", "ondalik"),
             S("Malzeme", "ondalik"),
             S("Diğer", "ondalik"),
+            S("Harcırah", "ondalik"),
             S("Gelir", "ondalik"),
             S("Fark", "ondalik"),
             S("Süre Eksik", "tamsayi"),
@@ -517,7 +522,10 @@ async def analiz_xlsx(
                 ad or "Müşteri belirtilmemiş",
                 g["adet"],
                 g["tam"],
-                *(g[a] if g["tam"] else None for a in ("iscilik", "malzeme", "diger", "gelir")),
+                *(
+                    g[a] if g["tam"] else None
+                    for a in ("iscilik", "malzeme", "diger", "harcirah", "gelir")
+                ),
                 g["fark"] if g["tam"] else None,
                 g["sure_eksik"],
                 g["tarife_eksik"],

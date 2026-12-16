@@ -32,6 +32,12 @@ const SECENEKLER = [
   { value: YURT_DISI, label: "Yurt dışı (ülke yazılır)" },
 ];
 
+/** 81 il + "Yurt dışı" (harcırah il grupları gibi çoklu seçimler için). */
+export const IL_SECENEKLERI = [
+  ...[...IL_ADLARI].sort((a, b) => a.localeCompare(b, "tr")).map((il) => ({ value: il, label: il })),
+  { value: YURT_DISI, label: "Yurt dışı (bütün ülkeler)" },
+];
+
 const kucuk = (s: string) => s.toLocaleLowerCase("tr");
 
 /** "Yurt dışı (Nijerya)" / "Yurt dışı - Nijerya" / "Yurt dışı" → ülke; değilse null. */

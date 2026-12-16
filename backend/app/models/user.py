@@ -76,6 +76,11 @@ class User(Base, PkMixin, TimestampMixin, VersionedMixin):
             "(iskonto_limiti_yuzde >= 0 AND iskonto_limiti_yuzde <= 100)",
             name="ck_users_iskonto_limiti",
         ),
+        # Şirket rehberi (2026-12-16, fdn000000001): servis normalleştirir.
+        CheckConstraint(
+            "dahili_no IS NULL OR dahili_no ~ '^[0-9]{2,6}$'", name="ck_users_dahili_no"
+        ),
+        CheckConstraint("is_cep IS NULL OR is_cep ~ '^05[0-9]{9}$'", name="ck_users_is_cep"),
     )
 
     full_name: Mapped[str] = mapped_column(String(100))
@@ -103,6 +108,13 @@ class User(Base, PkMixin, TimestampMixin, VersionedMixin):
     )
     sicil_no: Mapped[str | None] = mapped_column(String(30))
     unvan: Mapped[str | None] = mapped_column(String(80))
+    # Yol harcırahı kademesi (2026-12-16): TEKNISYEN | SEF | MUHENDIS; boş =
+    # Teknisyen. Tarife il grubu × kademe (models/harcirah.py).
+    harcirah_kademesi: Mapped[str | None] = mapped_column(String(12))
+    # Şirket rehberi (2026-12-16 R1): iş iletişimi, herkese görünür. Kişisel
+    # cep burada DEĞİL (özlükte, yalnız İK).
+    dahili_no: Mapped[str | None] = mapped_column(String(6))
+    is_cep: Mapped[str | None] = mapped_column(String(11))
     # 2026-11-24 sahip kararı: yeni servis kaydında hazır gelen iş türü
     # (ör. operasyon uzmanı için ARIZA). Formda değiştirilebilir; birimin o
     # türü yoksa yok sayılır. Varsayılan birim = birincil birim.

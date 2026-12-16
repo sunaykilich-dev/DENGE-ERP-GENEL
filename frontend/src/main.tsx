@@ -57,6 +57,8 @@ import SiparislerPage from "./pages/SiparislerPage";
 import TeklifPublicPage from "./pages/TeklifPublicPage";
 import IzinKararPage from "./pages/IzinKararPage";
 import IzinTalepleriPage from "./pages/IzinTalepleriPage";
+import OrganizasyonPage from "./pages/OrganizasyonPage";
+import RehberPage from "./pages/RehberPage";
 import StokPage from "./pages/StokPage";
 import TahsilatPage from "./pages/TahsilatPage";
 import TekliflerPage from "./pages/TekliflerPage";
@@ -194,6 +196,8 @@ function KorumaliUygulama() {
         <Route path="/is-emri-onayi" element={<IsEmriOnayiPage />} />
         <Route path="/yonlendirmeler" element={<YonlendirmelerPage />} />
         <Route path="/izin-talepleri" element={<IzinTalepleriPage />} />
+        <Route path="/rehber" element={<RehberPage />} />
+        <Route path="/organizasyon" element={<OrganizasyonPage />} />
         <Route path="/is-emri-onayi/:id" element={<IsEmriOnayiPage />} />
         <Route path="/servis-planlama" element={<ServisPlanlamaPage />} />
         <Route path="/benim-islerim" element={<BenimIslerimPage />} />

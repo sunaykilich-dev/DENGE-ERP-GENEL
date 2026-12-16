@@ -656,7 +656,14 @@ async def _takma_ad_bul(db: AsyncSession, arama: VeriBulAramasi) -> list[dict]:
 # zaman baktı sorusunun cevabı KVKK'nın kendisidir).
 
 PERSONEL_ANONIM_EYLEMI = "kvkk.personel_anonimlestir"
-PERSONEL_TEMIZLENEN_ALANLAR = ("personel_notu", "ayrilis_nedeni", "email", "totp_secret")
+PERSONEL_TEMIZLENEN_ALANLAR = (
+    "personel_notu",
+    "ayrilis_nedeni",
+    "email",
+    "totp_secret",
+    "dahili_no",
+    "is_cep",
+)
 
 # Personel anonimleştirme kayıt defterleri (Dalga 4, D4-A): hesap kancalarının
 # kişi karşılığı. Kişinin başka tablolarda tuttuğu serbest metin (müsaitlik
@@ -743,6 +750,8 @@ async def personeli_anonimlestir(
     kisi.ayrilis_nedeni = "DIGER"
     kisi.email = None
     kisi.totp_secret = None
+    kisi.dahili_no = None
+    kisi.is_cep = None
     kisi.mfa_enabled = False
     await db.flush()
 

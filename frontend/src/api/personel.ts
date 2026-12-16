@@ -40,10 +40,15 @@ export interface Personel {
   sicil_no: string | null;
   unvan: string | null;
   saha_rolu: string | null;
+  /** Yol harcırahı kademesi; boş = Teknisyen (2026-12-16). */
+  harcirah_kademesi?: string | null;
   /** Rolü saha rolü gerektiriyor mu (sunucudaki tek liste). */
   saha_rolu_bekleniyor: boolean;
   ise_giris_tarihi: string | null;
   ayrilis_tarihi: string | null;
+  /** Şirket rehberi (2026-12-16): iş iletişimi. */
+  dahili_no?: string | null;
+  is_cep?: string | null;
   is_active: boolean;
   calisiyor: boolean;
   giris_acik: boolean;
@@ -97,6 +102,9 @@ export interface PersonelGirdisi {
   ise_giris_tarihi?: string | null;
   personel_notu?: string | null;
   birimler?: PersonelBirimi[];
+  harcirah_kademesi?: string | null;
+  dahili_no?: string | null;
+  is_cep?: string | null;
 }
 
 export function suzgecParametreleri(s: PersonelSuzgeci): URLSearchParams {

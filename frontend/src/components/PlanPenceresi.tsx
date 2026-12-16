@@ -26,6 +26,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Alert,
   App,
+  Button,
   Checkbox,
   Col,
   DatePicker,
@@ -57,6 +58,7 @@ import {
   planlamaApi,
   sorunluIsler,
 } from "../api/servisPlanlama";
+import GorevlendirmePenceresi from "./GorevlendirmePenceresi";
 import { TAYIN } from "../fiori/etiketler";
 
 export type PlanModu = "tekli" | "toplu" | "yeniden";
@@ -136,6 +138,8 @@ export default function PlanPenceresi({
   // 409 GECMIS_TARIH: sunucunun mesajı (null = pencere kapalı) ve gerekçe.
   const [gecmisMesaji, setGecmisMesaji] = useState<string | null>(null);
   const [gecmisGerekce, setGecmisGerekce] = useState("");
+  // Yol görevlendirmesi ve harcırah (2026-12-16): ekip ve gün plandan gelir.
+  const [gorev, setGorev] = useState<{ personel: number[]; gidis: string | null } | null>(null);
 
   const kisiler = useQuery({
     queryKey: ["atanabilir", birim],
@@ -341,6 +345,27 @@ export default function PlanPenceresi({
         okText="Kaydet"
         cancelText="Vazgeç"
         confirmLoading={kaydet.isPending}
+        footer={(_, { OkBtn, CancelBtn }) => (
+          <>
+            {tekIs != null && (
+              <Button
+                style={{ float: "left" }}
+                onClick={() => {
+                  const v = form.getFieldsValue();
+                  const sefler = v.sef_sahada ? (v.sef_idler ?? []) : [];
+                  setGorev({
+                    personel: [...new Set([...sefler, ...(v.teknisyen_idler ?? [])])],
+                    gidis: v.plan_tarihi ? v.plan_tarihi.format("YYYY-MM-DD") : null,
+                  });
+                }}
+              >
+                Görevlendirme ve harcırah
+              </Button>
+            )}
+            <CancelBtn />
+            <OkBtn />
+          </>
+        )}
         width={720}
         style={{ maxWidth: "calc(100vw - 16px)" }}
         destroyOnHidden
@@ -561,6 +586,16 @@ export default function PlanPenceresi({
           autoSize={{ minRows: 2, maxRows: 4 }}
         />
       </Modal>
+      {tekIs != null && (
+        <GorevlendirmePenceresi
+          acik={gorev !== null}
+          isId={tekIs}
+          birim={birim}
+          varsayilanPersonel={gorev?.personel}
+          varsayilanGidis={gorev?.gidis}
+          onKapat={() => setGorev(null)}
+        />
+      )}
     </>
   );
 }

@@ -22,6 +22,7 @@ from app.api import devices as devices_api
 from app.api import egitim as egitim_api
 from app.api import ekran_duzeni as ekran_duzeni_api
 from app.api import gorevler as gorevler_api
+from app.api import harcirah as harcirah_api
 from app.api import ik_belgeler as ik_belgeler_api
 from app.api import imports as imports_api
 from app.api import irsaliyeler as irsaliyeler_api
@@ -38,6 +39,7 @@ from app.api import pricing as pricing_api
 from app.api import public_quotes as public_quotes_api
 from app.api import purchasing as purchasing_api
 from app.api import quotes as quotes_api
+from app.api import rehber as rehber_api
 from app.api import reports as reports_api
 from app.api import rma as rma_api
 from app.api import satis_takip as satis_takip_api
@@ -245,6 +247,8 @@ def create_app() -> FastAPI:
     # KARARLAR 2026-11-20 §7: izin talebi; e-posta düğmesi için tek kullanımlık anahtarlı uç.
     app.include_router(izin_api.router)
     app.include_router(izin_api.public_router)
+    # İK ekleri 2026-12-16: şirket rehberi + org şeması (herkes okur).
+    app.include_router(rehber_api.router)
     app.include_router(search_api.router)
     app.include_router(settings_api.router)
     app.include_router(audit_api.router)
@@ -269,6 +273,7 @@ def create_app() -> FastAPI:
     app.include_router(atolye_api.router)
     app.include_router(yedek_parca_api.router)
     app.include_router(servis_maliyet_api.router)
+    app.include_router(harcirah_api.router)
     app.include_router(kiralamalar_api.router)
     app.include_router(egitim_api.router)
     # --- Teknik servis (Dalga 3, D3-S) --------------------------------------

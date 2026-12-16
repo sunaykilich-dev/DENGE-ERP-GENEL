@@ -13,6 +13,7 @@
  */
 import {
   AlertOutlined,
+  ApartmentOutlined,
   AppstoreOutlined,
   AuditOutlined,
   BarChartOutlined,
@@ -23,6 +24,7 @@ import {
   CheckSquareOutlined,
   ClockCircleOutlined,
   ClusterOutlined,
+  ContactsOutlined,
   ContainerOutlined,
   DashboardOutlined,
   DatabaseOutlined,
@@ -479,6 +481,25 @@ export const UYGULAMALAR: Uygulama[] = [
     altBaslik: "İzin iste, onayla",
     ikon: CalendarOutlined,
     yol: "/izin-talepleri",
+    izin: [],
+    grup: "ik",
+  },
+  {
+    // İK ekleri 2026-12-16 (O1/R1): herkese açık; düzenleme İK'da (personel.yaz).
+    id: "/rehber",
+    baslik: "Şirket Rehberi",
+    altBaslik: "Dahili, iş cep, e-posta",
+    ikon: ContactsOutlined,
+    yol: "/rehber",
+    izin: [],
+    grup: "ik",
+  },
+  {
+    id: "/organizasyon",
+    baslik: "Organizasyon Şeması",
+    altBaslik: "Kim kime bağlı",
+    ikon: ApartmentOutlined,
+    yol: "/organizasyon",
     izin: [],
     grup: "ik",
   },

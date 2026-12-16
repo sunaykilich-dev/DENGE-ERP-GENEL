@@ -38,6 +38,13 @@ from app.models.gorev import (
     CardLabel,
     CardMember,
 )
+from app.models.harcirah import (
+    HarcirahIlEslesmesi,
+    HarcirahIlGrubu,
+    HarcirahTarifesi,
+    ServisGorevlendirme,
+    ServisGorevlendirmeKisisi,
+)
 from app.models.ik_belge import IkBelge, IkBelgeOlayi, IkBelgeSablonu, IkGonderim
 from app.models.import_batch import ImportBatch
 from app.models.irsaliye import BelgeSayaci, Irsaliye, IrsaliyeKalemi
@@ -99,7 +106,6 @@ from app.models.servis_kiralama import (
     RentalItem,
 )
 from app.models.servis_maliyet import ServiceLaborRate, ServiceOrderFinancial
-from app.models.servis_programlama import ServiceProgramlama
 from app.models.servis_parca import (
     ServicePartRequest,
     ServicePartUsageReview,
@@ -114,6 +120,7 @@ from app.models.servis_planlama import (
     ServiceVehicle,
     ServiceVisit,
 )
+from app.models.servis_programlama import ServiceProgramlama
 from app.models.servis_yonlendirme import ServisYonlendirme
 from app.models.setting import Setting
 from app.models.settlement import (
@@ -284,6 +291,11 @@ __all__ = [
     "ServiceLaborRate",
     "ServiceOrderFinancial",
     "ServiceProgramlama",
+    "HarcirahIlEslesmesi",
+    "HarcirahIlGrubu",
+    "HarcirahTarifesi",
+    "ServisGorevlendirme",
+    "ServisGorevlendirmeKisisi",
     "ServicePartRequest",
     "ServicePartUsageReview",
     "ServiceRemovedPart",

@@ -74,7 +74,7 @@ from app.permissions import (
     SCOPE_ALL,
     SCOPE_OWN_JOBS,
 )
-from app.services import audit, sirketler, yetki
+from app.services import audit, rehber, sirketler, yetki
 from app.services import auth as auth_service
 from app.services.normalize import tr_normkey
 from app.services.teknik_servis import kancalar, kapsam
@@ -86,9 +86,21 @@ VARSAYILAN_PERSONEL_ROLU = "SERVIS_TEKNISYEN"
 # Personel kartında düzenlenebilen alanlar. Rol/izin/parola/giriş/e-posta
 # BURADA YOK (kullanıcı yönetimi). Ayrılış alanları işten çıkış akışının
 # (TS-165), yönetici ilişkisi "Ekibim"in (TS-199) işidir.
-KART_ALANLARI = ("full_name", "sicil_no", "unvan", "saha_rolu", "ise_giris_tarihi", "personel_notu")
+KART_ALANLARI = (
+    "full_name",
+    "sicil_no",
+    "unvan",
+    "saha_rolu",
+    "ise_giris_tarihi",
+    "personel_notu",
+    # Yol harcırahı kademesi (2026-12-16).
+    "harcirah_kademesi",
+    # Şirket rehberi (2026-12-16 R1): iş iletişimi.
+    "dahili_no",
+    "is_cep",
+)
 # Üst yetkili hedefte ADMIN olmayan aktörün de düzeltebileceği künye alanları.
-UST_YETKILIDE_SERBEST = frozenset({"sicil_no", "unvan", "ise_giris_tarihi"})
+UST_YETKILIDE_SERBEST = frozenset({"sicil_no", "unvan", "ise_giris_tarihi", "dahili_no", "is_cep"})
 
 PERSONEL_DURUMLARI = ("CALISIYOR", "AYRILDI")
 GIRIS_DURUMLARI = ("ACIK", "KAPALI")
@@ -499,6 +511,20 @@ async def personel_guncelle(
         degisiklik["saha_rolu"] = _saha_rolu_dogrula(degisiklik["saha_rolu"])
     if "unvan" in degisiklik:
         degisiklik["unvan"] = (degisiklik["unvan"] or "").strip() or None
+    if "harcirah_kademesi" in degisiklik:
+        from app.models.harcirah import KADEMELER
+
+        kademe = degisiklik["harcirah_kademesi"] or None
+        if kademe is not None and kademe not in KADEMELER:
+            raise PersonelGirdiHatasi("Bilinmeyen harcırah kademesi.")
+        degisiklik["harcirah_kademesi"] = kademe
+    try:
+        if "dahili_no" in degisiklik:
+            degisiklik["dahili_no"] = rehber.dahili_temizle(degisiklik["dahili_no"])
+        if "is_cep" in degisiklik:
+            degisiklik["is_cep"] = rehber.cep_temizle(degisiklik["is_cep"])
+    except rehber.RehberGirdiHatasi as exc:
+        raise PersonelGirdiHatasi(str(exc)) from exc
 
     for alan, deger in degisiklik.items():
         setattr(hedef, alan, deger)

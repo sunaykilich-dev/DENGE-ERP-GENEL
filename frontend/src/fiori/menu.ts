@@ -225,7 +225,14 @@ export const MENU_AGACI: MenuOgesi[] = [
     "İnsan Kaynakları",
     // Belgelerim ve Gelişim Kartım kişisel sayfalar: kullanıcı menüsünde
     // (avatar), İK yöneticisinin ekranlarıyla aynı bölümde değil (2026-11-18).
-    [sayfa("/personel"), sayfa("/egitim"), sayfa("/ik-belgeler"), sayfa("/izin-talepleri")],
+    [
+      sayfa("/personel"),
+      sayfa("/egitim"),
+      sayfa("/ik-belgeler"),
+      sayfa("/izin-talepleri"),
+      sayfa("/rehber"),
+      sayfa("/organizasyon"),
+    ],
     { ikon: TeamOutlined },
   ),
   // 2026-11-23: "Mobilite" bölümü kaldırıldı (DENGE MOBİLİTE ayrı şirket, kendi

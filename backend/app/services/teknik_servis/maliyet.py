@@ -274,6 +274,8 @@ class IsFinansi:
     malzeme: Decimal | None
     malzeme_durumu: str  # TAM | YOK | MALIYET_EKSIK
     diger: Decimal  # NULL → 0 (tam sayılır)
+    # Yol harcırahı (görevlendirmenin tahmini toplamı, 2026-12-16); yoksa 0.
+    harcirah: Decimal
     diger_maliyet: Decimal | None  # ham değer (ekranda "—")
     gelir: Decimal | None
     gelir_kaynagi: str | None
@@ -382,6 +384,9 @@ async def is_finansi_toplu(db: AsyncSession, so_idler: list[int]) -> dict[int, I
     from app.services.teknik_servis import parca
 
     malzeme_haritasi = await parca.malzeme_maliyeti_toplu(db, idler)
+    from app.services.teknik_servis import harcirah as harcirah_svc
+
+    harcirahlar = await harcirah_svc.toplamlar(db, idler)
 
     finanslar = {
         f.service_order_id: f
@@ -423,9 +428,10 @@ async def is_finansi_toplu(db: AsyncSession, so_idler: list[int]) -> dict[int, I
             gelir_durumu = "SOZLESME_KAPSAMI" if tur == "PB" else "KAYIT_YOK"
         else:
             gelir_durumu = kaynak or "ELLE"
+        harcirah = harcirahlar.get(so_id, Decimal("0.00"))
         fark = None
         if iscilik is not None and malzeme is not None and gelir is not None:
-            fark = yuvarla(Decimal(str(gelir)) - (malzeme + iscilik + diger))
+            fark = yuvarla(Decimal(str(gelir)) - (malzeme + iscilik + diger + harcirah))
         sonuc[so_id] = IsFinansi(
             so_id=so_id,
             sure_dk=round(sure_sn[so_id] / 60) if so_id in bolum_var and not sure_eksik else None,
@@ -434,6 +440,7 @@ async def is_finansi_toplu(db: AsyncSession, so_idler: list[int]) -> dict[int, I
             malzeme=malzeme,
             malzeme_durumu=malzeme_durumu,
             diger=yuvarla(diger),
+            harcirah=harcirah,
             diger_maliyet=diger_ham,
             gelir=gelir,
             gelir_kaynagi=kaynak,
@@ -911,7 +918,7 @@ async def analiz(db: AsyncSession, user: User, f: AnalizFiltresi) -> dict[str, A
     }
 
 
-_TUTARLAR = ("gelir", "malzeme", "iscilik", "diger", "fark")
+_TUTARLAR = ("gelir", "malzeme", "iscilik", "diger", "harcirah", "fark")
 
 
 def _bos_ozet(anahtar: dict[str, Any]) -> dict[str, Any]:

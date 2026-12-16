@@ -67,8 +67,12 @@ class PersonelOut(BaseModel):
     sicil_no: str | None = None
     unvan: str | None = None
     saha_rolu: str | None = None
+    harcirah_kademesi: str | None = None
     ise_giris_tarihi: date | None = None
     ayrilis_tarihi: date | None = None
+    # Şirket rehberi (2026-12-16 R1): iş iletişimi, rehberde herkese açık.
+    dahili_no: str | None = None
+    is_cep: str | None = None
     is_active: bool
     calisiyor: bool
     giris_acik: bool
@@ -116,6 +120,9 @@ class PersonelPatch(BaseModel):
     saha_rolu: str | None = Field(default=None, max_length=12)
     ise_giris_tarihi: date | None = None
     personel_notu: str | None = Field(default=None, max_length=2000)
+    harcirah_kademesi: str | None = Field(default=None, max_length=12)
+    dahili_no: str | None = Field(default=None, max_length=20)
+    is_cep: str | None = Field(default=None, max_length=30)
     # İyimser kilit ZORUNLU: iki İK uzmanı aynı kartı ezmesin.
     version: int
 
@@ -248,8 +255,11 @@ def _cikti(kisi: User, *, tam: bool, yonetici: dict[str, Any] | None = None) -> 
         sicil_no=kisi.sicil_no,
         unvan=kisi.unvan,
         saha_rolu=kisi.saha_rolu,
+        harcirah_kademesi=kisi.harcirah_kademesi,
         ise_giris_tarihi=kisi.ise_giris_tarihi,
         ayrilis_tarihi=kisi.ayrilis_tarihi,
+        dahili_no=kisi.dahili_no,
+        is_cep=kisi.is_cep,
         is_active=kisi.is_active,
         calisiyor=bool(kisi.is_active) and kisi.ayrilis_tarihi is None,
         giris_acik=kisi.giris_acik,

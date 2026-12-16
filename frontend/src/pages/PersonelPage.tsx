@@ -60,6 +60,7 @@ import {
   type PersonelBirimi,
   type PersonelSuzgeci,
 } from "../api/personel";
+import { cepBicimi } from "../api/rehber";
 import { useAuth } from "../auth/AuthContext";
 import { useSirket } from "../auth/SirketContext";
 import OzlukDosyasi, { OzlukBekleyenler } from "../components/OzlukDosyasi";
@@ -78,6 +79,12 @@ import ListeRaporu from "../fiori/ListeRaporu";
 import KutucukPano from "../fiori/KutucukPano";
 
 const SAYFA_BOYU = 25;
+// Yol harcırahı kademesi (2026-12-16; sunucu: models/harcirah.py KADEMELER).
+const HARCIRAH_KADEMELERI = [
+  { value: "TEKNISYEN", label: "Teknisyen" },
+  { value: "SEF", label: "Şef" },
+  { value: "MUHENDIS", label: "Mühendis / yönetici" },
+];
 
 const birimSecenekleri = BIRIM_KODLARI.map((k) => ({ value: k, label: BIRIM_ETIKETLERI[k] }));
 const sahaSecenekleri = [
@@ -92,10 +99,13 @@ interface KartFormu {
   sicil_no?: string;
   unvan?: string;
   saha_rolu?: string;
+  harcirah_kademesi?: string;
   ise_giris_tarihi?: Dayjs | null;
   personel_notu?: string;
   birimler?: string[];
   birincil_birim?: string;
+  dahili_no?: string;
+  is_cep?: string;
 }
 
 function birimSatirlari(birimler: string[] | undefined, birincil: string | undefined): PersonelBirimi[] {
@@ -497,6 +507,9 @@ export default function PersonelPage() {
         saha_rolu: v.saha_rolu || null,
         ise_giris_tarihi: v.ise_giris_tarihi ? v.ise_giris_tarihi.format("YYYY-MM-DD") : null,
         personel_notu: v.personel_notu || null,
+        harcirah_kademesi: v.harcirah_kademesi || null,
+        dahili_no: v.dahili_no || null,
+        is_cep: v.is_cep || null,
         version: p.version,
       });
       const yeniBirimler = birimSatirlari(v.birimler, v.birincil_birim);
@@ -596,10 +609,13 @@ export default function PersonelPage() {
     sicil_no: p.sicil_no ?? undefined,
     unvan: p.unvan ?? undefined,
     saha_rolu: p.saha_rolu ?? undefined,
+    harcirah_kademesi: p.harcirah_kademesi ?? undefined,
     ise_giris_tarihi: p.ise_giris_tarihi ? dayjs(p.ise_giris_tarihi) : null,
     personel_notu: p.personel_notu ?? undefined,
     birimler: p.birimler.map((b) => b.birim),
     birincil_birim: p.birincil_birim ?? undefined,
+    dahili_no: p.dahili_no ?? undefined,
+    is_cep: p.is_cep ?? undefined,
   };
 
   const kartAlanlari = (form: typeof kartForm, yeni: boolean) => (
@@ -642,7 +658,32 @@ export default function PersonelPage() {
             />
           </Form.Item>
         </Col>
+        {!yeni && (
+          <Col xs={24} sm={12}>
+            <Form.Item
+              name="harcirah_kademesi"
+              label="Harcırah kademesi"
+              extra="Yol harcırahı tarifesi buna bakar; boş = Teknisyen."
+            >
+              <Select allowClear placeholder="Teknisyen" options={HARCIRAH_KADEMELERI} />
+            </Form.Item>
+          </Col>
+        )}
       </Row>
+      {!yeni && (
+        <Row gutter={12}>
+          <Col xs={24} sm={12}>
+            <Form.Item name="dahili_no" label="Dahili" extra="Şirket rehberinde görünür.">
+              <Input className="mono" maxLength={6} inputMode="numeric" />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item name="is_cep" label="İş cep" extra="Şirket hattı; kişisel cep buraya girilmez.">
+              <Input className="mono" placeholder="05XX XXX XX XX" inputMode="tel" />
+            </Form.Item>
+          </Col>
+        </Row>
+      )}
       <Row gutter={12}>
         <Col xs={24} sm={14}>
           <Form.Item name="birimler" label="Birimler">
@@ -989,6 +1030,9 @@ export default function PersonelPage() {
               <Descriptions size="small" column={1} bordered>
                 <Descriptions.Item label="Sicil no">{p.sicil_no ?? "—"}</Descriptions.Item>
                 <Descriptions.Item label="Ünvan">{p.unvan ?? "—"}</Descriptions.Item>
+                <Descriptions.Item label="Dahili / iş cep">
+                  {[p.dahili_no, p.is_cep ? cepBicimi(p.is_cep) : null].filter(Boolean).join(" · ") || "—"}
+                </Descriptions.Item>
                 <Descriptions.Item label="Saha rolü">
                   {p.saha_rolu
                     ? SAHA_ROLU_ETIKETLERI[p.saha_rolu] ?? p.saha_rolu

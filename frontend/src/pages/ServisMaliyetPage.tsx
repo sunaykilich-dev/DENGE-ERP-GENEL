@@ -25,6 +25,7 @@ import {
 import dayjs, { type Dayjs } from "dayjs";
 import { useMemo, useState } from "react";
 
+import HarcirahTarifeSekmesi from "../components/HarcirahTarifeSekmesi";
 import { api, type ApiError } from "../api/client";
 import {
   ANALIZ_KPI,
@@ -73,6 +74,7 @@ export default function ServisMaliyetPage() {
           ? [{ key: "analiz", label: "Maliyet analizi", children: <AnalizSekmesi /> }]
           : []),
         { key: "tarifeler", label: "İşçilik tarifeleri", children: <TarifeSekmesi /> },
+        { key: "harcirah", label: "Harcırah tarifesi", children: <HarcirahTarifeSekmesi /> },
       ]}
     />
   );
