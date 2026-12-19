@@ -15,6 +15,7 @@
 import {
   BarChartOutlined,
   CalendarOutlined,
+  CarOutlined,
   ShopOutlined,
   DatabaseOutlined,
   FieldTimeOutlined,
@@ -31,6 +32,9 @@ import {
   type Yetkili,
   uygulamaYetkili,
 } from "./uygulamalar";
+
+/** Yalnız bu şirkette açılan ekranların (`yalnizMobilite`) şirket kodu. */
+export const MOBILITE_SIRKETI = "MOBILITE";
 
 export interface MenuYapragi {
   tur: "yaprak";
@@ -58,6 +62,10 @@ export interface MenuGrubu {
   birimler?: string[];
   /** Doluysa bölüm yalnız bu izinlerden biri varsa görünür (departman bölümü). */
   izin?: string[];
+  /** Doluysa bölüm yalnız etkin şirket bunlardan biriyse görünür (şirket kodu). */
+  sirketler?: string[];
+  /** Tek yaprağı kalsa da başlığıyla çizilir (ör. Mobilite › Hak Ediş). */
+  baslikliKalsin?: boolean;
   altlar: MenuOgesi[];
 }
 
@@ -92,7 +100,7 @@ function grup(
   anahtar: string,
   baslik: string,
   altlar: MenuOgesi[],
-  ek: { ikon?: IkonBileseni; birimler?: string[]; izin?: string[] } = {},
+  ek: { ikon?: IkonBileseni; birimler?: string[]; izin?: string[]; sirketler?: string[]; baslikliKalsin?: boolean } = {},
 ): MenuGrubu {
   return { tur: "grup", anahtar, baslik, altlar, ...ek };
 }
@@ -238,8 +246,15 @@ export const MENU_AGACI: MenuOgesi[] = [
     { ikon: TeamOutlined },
   ),
   // 2026-11-23: "Mobilite" bölümü kaldırıldı (DENGE MOBİLİTE ayrı şirket, kendi
-  // ERP'si var). Cari/teklif/ürün Satış'ta, Stok/Hatlar Depo'da; diğer mobilite
+  // ERP'si var). Cari/teklif/ürün Satış'ta, Stok/Hatlar Depo'da.
+  // 2026-12-19: bölüm yalnız Hak Ediş ile geri geldi (Mobilite ERP'nin güncel
+  // hak edişi taşındı); yalnız DENGE MOBİLİTE etkinken görünür. Diğer mobilite
   // ekranları menüde yok, adresle açılırsa şirket kapısı çalışır.
+  grup("mobilite", "Mobilite", [sayfa("/hakedis")], {
+    ikon: CarOutlined,
+    sirketler: [MOBILITE_SIRKETI],
+    baslikliKalsin: true,
+  }),
   grup(
     "sistem",
     "Yönetim",
@@ -264,6 +279,8 @@ export interface MenuSuzgeci {
   yetkili: Yetkili;
   /** Etkin şirketin birimleri; null = şirket süzgeci yok (uç henüz yok). */
   aktifBirimler: ReadonlySet<string> | null;
+  /** Etkin şirket kodu; null/yok = şirket bilinmiyor, şirket süzgeci uygulanmaz. */
+  aktifSirket?: string | null;
 }
 
 export function yaprakYetkili(y: MenuYapragi, yetkili: Yetkili): boolean {
@@ -279,15 +296,17 @@ export function gorunurMenu(agac: MenuOgesi[], s: MenuSuzgeci): MenuOgesi[] {
   for (const o of agac) {
     if (o.tur === "yaprak") {
       if (o.birimler && s.aktifBirimler && !o.birimler.some((b) => s.aktifBirimler!.has(b))) continue;
+      if (s.aktifSirket && s.aktifSirket !== MOBILITE_SIRKETI && o.uygulama && KATALOG.get(o.uygulama)?.yalnizMobilite) continue;
       if (yaprakYetkili(o, s.yetkili)) sonuc.push(o);
       continue;
     }
     if (o.birimler && s.aktifBirimler && !o.birimler.some((b) => s.aktifBirimler!.has(b))) continue;
     if (o.izin && !o.izin.some((i) => s.yetkili(i))) continue;
+    if (o.sirketler && s.aktifSirket && !o.sirketler.includes(s.aktifSirket)) continue;
     const altlar = gorunurMenu(o.altlar, s);
     // Tek yaprağı kalan bölüm açılır-kapanır başlık olmasın, yaprak olarak
     // çizilsin (ör. teknisyende Planlama › Görevler; UI/UX 2026-11-18).
-    if (altlar.length === 1 && altlar[0].tur === "yaprak") sonuc.push({ ...altlar[0], ikon: altlar[0].ikon ?? o.ikon });
+    if (altlar.length === 1 && altlar[0].tur === "yaprak" && !o.baslikliKalsin) sonuc.push({ ...altlar[0], ikon: altlar[0].ikon ?? o.ikon });
     else if (altlar.length) sonuc.push({ ...o, altlar });
   }
   return sonuc;

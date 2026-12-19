@@ -23,11 +23,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import Clock
-from app.models import Account, PartnerTariff
+from app.models import Account, PartnerTariff, Product
 from app.models.settlement import HAK_EDIS_IS_TIPLERI
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
 from app.services.imports.ortak import tarih_coz, tutar_coz
 from app.services.normalize import clean_cell, tr_normkey
+from app.services.tariffs import HERHANGI, urun_anahtari
 
 SUTUNLAR = (
     Sutun(
@@ -44,8 +45,8 @@ SUTUNLAR = (
     ),
     Sutun(
         "urun_grubu",
-        ("Ürün Grubu", "Urun Grubu"),
-        aciklama="Boş bırakılırsa * (tüm ürünler).",
+        ("Cihaz Modeli", "Model", "Ürün Kodu", "Urun Kodu", "Ürün Grubu", "Urun Grubu"),
+        aciklama="Ürün kodu ya da adı (ör. H20P). Boş bırakılırsa tüm modeller.",
     ),
     Sutun(
         "birim_fiyat",
@@ -81,6 +82,11 @@ class TarifeProfili(Profil):
             ).all()
         }
 
+        urunler: dict[str, Product] = {}
+        for u in (await db.scalars(select(Product).where(Product.is_deleted.is_(False)))).all():
+            urunler.setdefault(tr_normkey(u.name), u)
+            urunler[tr_normkey(u.code)] = u  # kod, adla çakışırsa önce gelir
+
         sonuclar: list[SatirSonucu] = []
         gorulen: dict[tuple, int] = {}
 
@@ -107,7 +113,15 @@ class TarifeProfili(Profil):
             else:
                 r.veri["work_type"] = is_tipi
 
-            r.veri["product_group"] = clean_cell(ham.get("urun_grubu")) or "*"
+            model_ham = clean_cell(ham.get("urun_grubu"))
+            if not model_ham or model_ham == HERHANGI:
+                r.veri["product_group"] = HERHANGI
+            else:
+                urun = urunler.get(tr_normkey(model_ham))
+                if urun is None:
+                    r.hatalar.append(f"Cihaz modeli bulunamadı: {model_ham} (ürün kodu ya da adı)")
+                else:
+                    r.veri["product_group"] = urun_anahtari(urun.id)
 
             fiyat_ham = clean_cell(ham.get("birim_fiyat"))
             try:

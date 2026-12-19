@@ -10,7 +10,7 @@ değişse bile geçmiş döküm aynı sonucu üretir.
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import Clock
@@ -154,6 +154,103 @@ class KapanisSonucu:
     kilitli_atlanan: list[dict] = field(default_factory=list)
 
 
+def _dokum_adaylari():
+    """Döküme girmesi gereken kalemler — TEK tanım.
+
+    `donem_kapat` dökümü bu kümeden üretir, `dokume_girmemis` aynı kümeden
+    henüz yazılmamış olanları sayar. İkisi ayrı yazılsaydı "ekranda bekliyor
+    görünüyor ama döküm üretince gelmiyor" türünden ayrışmalar doğardı.
+    """
+    return (
+        select(WorkOrder, WorkOrderItem)
+        .join(WorkOrderItem, WorkOrderItem.work_order_id == WorkOrder.id)
+        .where(
+            WorkOrder.settlement_period.is_not(None),
+            WorkOrder.status.in_(("TAMAMLANDI", "ONAYLANDI")),
+            WorkOrder.assigned_type == "MONTAJ_NOKTASI",
+            WorkOrder.assigned_id.is_not(None),
+            WorkOrder.is_deleted.is_(False),
+            WorkOrderItem.payability == "ODENECEK",
+        )
+    )
+
+
+def _dokumde_olmayan():
+    """Bir kalemin henüz HİÇBİR döküm satırında olmadığını söyleyen koşul.
+
+    İki yoldan "dökümde" sayılır:
+
+    1. Satır o kaleme bağlıysa (ERP'nin kendi ürettiği satırlar).
+    2. İş emrine bağlı ama KALEME bağlı olmayan bir iş satırı varsa — eski
+       hak ediş uygulamasından taşınan 83 dökümün satırları böyle: iş emrinin
+       tamamını tek satırla karşılıyorlar. Yalnız 1. koşula bakılsaydı bu
+       işler "hiçbir dökümde değil" görünür, döküm üretimi de onları ÖDEME
+       BEKLİYOR dökümlerin içine ikinci kez yazardı (aynı iş iki kez ödenirdi).
+
+    Yol (YOL_KM) ve kesinti satırları iş emrini "karşılamaz"; onlar ayrı kalem.
+    """
+    kaleme_bagli = select(SettlementLine.work_order_item_id).where(
+        SettlementLine.work_order_item_id.is_not(None)
+    )
+    tasinan_is_emirleri = select(SettlementLine.work_order_id).where(
+        SettlementLine.work_order_item_id.is_(None),
+        SettlementLine.work_order_id.is_not(None),
+        SettlementLine.work_type != "YOL_KM",
+        SettlementLine.is_deduction.is_(False),
+    )
+    return and_(
+        WorkOrderItem.id.not_in(kaleme_bagli),
+        WorkOrderItem.work_order_id.not_in(tasinan_is_emirleri),
+    )
+
+
+async def dokume_girmemis(db: AsyncSession) -> list[dict]:
+    """Döküme girmesi gerekip henüz HİÇBİR döküm satırına yazılmamış kalemler,
+    dönem bazında.
+
+    Canlıda: formdan girilen işler doğru işaretlenmişti ama dökümü üreten
+    `donem_kapat` arayüzden hiç çağrılmıyordu; işler hiçbir dökümde
+    görünmüyordu, dönem de "Dönem Özeti"nde yoktu. Bu sorgu o boşluğu görünür
+    kılar ve arayüz "Dökümleri oluştur" düğmesini buna göre gösterir.
+    """
+    satirlar = (await db.execute(_dokum_adaylari().where(_dokumde_olmayan()))).all()
+
+    donemler: dict[str, dict] = {}
+    for wo, kalem in satirlar:
+        d = donemler.setdefault(
+            wo.settlement_period,
+            {
+                "donem": wo.settlement_period,
+                "kalem": 0,
+                "is_emri": set(),
+                "nokta": set(),
+                "tutar": Decimal(0),
+                "tutarsiz_kalem": 0,
+            },
+        )
+        d["kalem"] += 1
+        d["is_emri"].add(wo.id)
+        d["nokta"].add(wo.assigned_id)
+        if kalem.unit_price is None:
+            # donem_kapat tutarı olmayan kalemi yazmaz; ayrıca sayılır ki
+            # kullanıcı "oluştur dedim, yine bekliyor" diye şaşırmasın.
+            d["tutarsiz_kalem"] += 1
+        else:
+            d["tutar"] += Decimal(str(kalem.unit_price))
+
+    return [
+        {
+            "donem": d["donem"],
+            "kalem": d["kalem"],
+            "is_emri": len(d["is_emri"]),
+            "montaj_noktasi": len(d["nokta"]),
+            "tutar": yuvarla(d["tutar"]),
+            "tutarsiz_kalem": d["tutarsiz_kalem"],
+        }
+        for d in sorted(donemler.values(), key=lambda x: x["donem"], reverse=True)
+    ]
+
+
 async def donem_kapat(
     db: AsyncSession, *, period: str, clock: Clock, partner_id: int | None = None
 ) -> KapanisSonucu:
@@ -165,18 +262,9 @@ async def donem_kapat(
     ile RAPORLANIR; kullanıcı iş emrinin hak ediş dönemini sonraki aya alıp
     (`PATCH /api/is-emirleri/{id}/hakedis-donemi`) yeniden kapatır.
     """
-    stmt = (
-        select(WorkOrder, WorkOrderItem)
-        .join(WorkOrderItem, WorkOrderItem.work_order_id == WorkOrder.id)
-        .where(
-            WorkOrder.settlement_period == period,
-            WorkOrder.status.in_(("TAMAMLANDI", "ONAYLANDI")),
-            WorkOrder.assigned_type == "MONTAJ_NOKTASI",
-            WorkOrder.assigned_id.is_not(None),
-            WorkOrder.is_deleted.is_(False),
-            WorkOrderItem.payability == "ODENECEK",
-        )
-    )
+    # Zaten bir dökümde olan kalemler (taşınan satırlar dahil) baştan elenir;
+    # yalnız döküm içi `mevcut` kontrolü taşınan satırları tanımıyordu.
+    stmt = _dokum_adaylari().where(WorkOrder.settlement_period == period, _dokumde_olmayan())
     if partner_id is not None:
         stmt = stmt.where(WorkOrder.assigned_id == partner_id)
 
@@ -438,3 +526,378 @@ async def donem_paneli(db: AsyncSession, donem: str) -> dict:
             if adet
         ],
     }
+
+
+# --- Montaj noktası iş dökümü ----------------------------------------------
+
+
+async def nokta_isleri(db: AsyncSession, partner_id: int, donem: str | None = None) -> dict:
+    """Bir montaj noktasının bütün işleri, plaka ve cihaz kırılımıyla.
+
+    Döküm yalnız ÖDENECEK kalemleri taşır; burada ödenmeyecek ve karar
+    bekleyenler de var — "bu noktaya hangi araçta ne yaptırdık" sorusunun
+    cevabı ödeme durumundan bağımsız. Her kalemin hangi dökümde olduğu
+    yanında yazar.
+    """
+    from app.models import Device, Product, Vehicle
+
+    kosul = [
+        WorkOrder.is_deleted.is_(False),
+        WorkOrder.assigned_type == "MONTAJ_NOKTASI",
+        WorkOrder.assigned_id == partner_id,
+    ]
+    donemler = sorted(
+        {
+            p
+            for p in (
+                await db.scalars(select(WorkOrder.settlement_period).where(*kosul).distinct())
+            ).all()
+            if p
+        },
+        reverse=True,
+    )
+    if donem:
+        kosul.append(WorkOrder.settlement_period == donem)
+
+    is_emirleri = (
+        await db.scalars(
+            select(WorkOrder)
+            .where(*kosul)
+            .order_by(WorkOrder.completed_at.desc().nulls_last(), WorkOrder.id.desc())
+        )
+    ).all()
+    wo_idler = [wo.id for wo in is_emirleri]
+
+    kalemler: list[WorkOrderItem] = []
+    araclar: dict[int, Vehicle] = {}
+    musteriler: dict[int, str] = {}
+    cihazlar: dict[int, Device] = {}
+    urunler: dict[int, str] = {}
+    kalem_dokumu: dict[int, PartnerSettlement] = {}
+    is_emri_dokumu: dict[int, PartnerSettlement] = {}
+    if wo_idler:
+        kalemler = list(
+            (
+                await db.scalars(
+                    select(WorkOrderItem)
+                    .where(WorkOrderItem.work_order_id.in_(wo_idler))
+                    .order_by(WorkOrderItem.id)
+                )
+            ).all()
+        )
+        if ids := {wo.vehicle_id for wo in is_emirleri if wo.vehicle_id}:
+            araclar = {
+                v.id: v
+                for v in (await db.scalars(select(Vehicle).where(Vehicle.id.in_(ids)))).all()
+            }
+        if ids := {wo.customer_id for wo in is_emirleri if wo.customer_id}:
+            musteriler = {
+                h.id: h.title
+                for h in (await db.scalars(select(Account).where(Account.id.in_(ids)))).all()
+            }
+        if ids := {k.device_id for k in kalemler if k.device_id}:
+            cihazlar = {
+                c.id: c for c in (await db.scalars(select(Device).where(Device.id.in_(ids)))).all()
+            }
+        urun_idleri = {k.product_id for k in kalemler if k.product_id} | {
+            c.product_id for c in cihazlar.values() if c.product_id
+        }
+        if urun_idleri:
+            urunler = {
+                u.id: u.name
+                for u in (
+                    await db.scalars(select(Product).where(Product.id.in_(urun_idleri)))
+                ).all()
+            }
+        # Kaleme bağlı satır → o kalemin dökümü. Göçle taşınan satırlar
+        # yalnız iş emrine bağlı (bkz. `_dokumde_olmayan`) → iş emrinin dökümü.
+        for satir, dokum in (
+            await db.execute(
+                select(SettlementLine, PartnerSettlement)
+                .join(PartnerSettlement, PartnerSettlement.id == SettlementLine.settlement_id)
+                .where(
+                    SettlementLine.work_order_id.in_(wo_idler),
+                    SettlementLine.is_deduction.is_(False),
+                )
+            )
+        ).all():
+            if satir.work_order_item_id:
+                kalem_dokumu[satir.work_order_item_id] = dokum
+            elif satir.work_type != "YOL_KM" and satir.work_order_id:
+                is_emri_dokumu[satir.work_order_id] = dokum
+
+    def dokum_bilgisi(d: PartnerSettlement | None) -> dict | None:
+        return {"id": d.id, "donem": d.period, "durum": d.status} if d else None
+
+    kalemleri: dict[int, list[WorkOrderItem]] = {}
+    for k in kalemler:
+        kalemleri.setdefault(k.work_order_id, []).append(k)
+
+    isler = []
+    toplam = yol_toplam = Decimal(0)
+    sayac = {"ODENECEK": 0, "ODENMEYECEK": 0, "KARAR_BEKLIYOR": 0}
+    for wo in is_emirleri:
+        arac = araclar.get(wo.vehicle_id) if wo.vehicle_id else None
+        yol = yuvarla(Decimal(str(wo.travel_km or 0)) * Decimal(str(wo.travel_unit_price or 0)))
+        yol_toplam += yol
+        satirlar = []
+        for k in kalemleri.get(wo.id, []):
+            cihaz = cihazlar.get(k.device_id) if k.device_id else None
+            urun_id = k.product_id or (cihaz.product_id if cihaz else None)
+            tutar = yuvarla(Decimal(str(k.unit_price or 0)))
+            sayac[k.payability] = sayac.get(k.payability, 0) + 1
+            if k.payability == "ODENECEK":
+                toplam += tutar
+            satirlar.append(
+                {
+                    "id": k.id,
+                    "eylem": k.action,
+                    "rol": k.device_role,
+                    "is_tipi": _is_tipi(wo, k),
+                    "urun": urunler.get(urun_id) if urun_id else None,
+                    "imei": cihaz.imei if cihaz else None,
+                    "seri_no": cihaz.serial_no if cihaz else None,
+                    "odeme": k.payability,
+                    "neden": k.non_payable_reason,
+                    "tutar": tutar,
+                    "dokum": dokum_bilgisi(
+                        kalem_dokumu.get(k.id)
+                        or (is_emri_dokumu.get(wo.id) if k.payability == "ODENECEK" else None)
+                    ),
+                }
+            )
+        isler.append(
+            {
+                "id": wo.id,
+                "wo_no": wo.wo_no,
+                "tip": wo.type,
+                "durum": wo.status,
+                "tarih": wo.completed_at or wo.scheduled_at,
+                "donem": wo.settlement_period,
+                "plaka": arac.plate if arac else None,
+                "sase": arac.chassis_no if arac else None,
+                "musteri": musteriler.get(wo.customer_id) if wo.customer_id else None,
+                "km": wo.odometer_km,
+                "yol_tutari": yol,
+                "notlar": wo.notes,
+                "kalemler": satirlar,
+            }
+        )
+
+    dokumler = (
+        await db.scalars(
+            select(PartnerSettlement)
+            .where(
+                PartnerSettlement.partner_id == partner_id,
+                *([PartnerSettlement.period == donem] if donem else []),
+            )
+            .order_by(PartnerSettlement.period.desc())
+        )
+    ).all()
+
+    return {
+        "partner_id": partner_id,
+        "unvan": await nokta_adi(db, partner_id),
+        "donemler": donemler,
+        "ozet": {
+            "is_emri": len(is_emirleri),
+            "plaka": len({i["plaka"] for i in isler if i["plaka"]}),
+            "kalem": len(kalemler),
+            "odenecek_kalem": sayac.get("ODENECEK", 0),
+            "odenmeyecek_kalem": sayac.get("ODENMEYECEK", 0),
+            "karar_bekleyen": sayac.get("KARAR_BEKLIYOR", 0),
+            "tutar": yuvarla(toplam),
+            "yol_tutari": yuvarla(yol_toplam),
+            "genel_toplam": yuvarla(toplam + yol_toplam),
+        },
+        "dokumler": [
+            {
+                "id": d.id,
+                "donem": d.period,
+                "durum": d.status,
+                "brut": d.gross_amount,
+                "net": d.net_payable,
+            }
+            for d in dokumler
+        ],
+        "isler": isler,
+    }
+
+
+async def satir_ayrintilari(db: AsyncSession, satirlar: list[SettlementLine]) -> dict[int, dict]:
+    """Döküm satırının arkasındaki iş: iş emri no, tarih, plaka, ürün, cihaz.
+
+    Satır yalnız tutar taşır; montaj noktası ise "hangi araca ne yaptık"
+    diye bakar. Göçle taşınan satırlar kaleme bağlı değil (bkz.
+    `_dokumde_olmayan`) — onlar iş emrinin kalemiyle tutardan eşlenir.
+    """
+    from app.models import Device, Product, Vehicle
+
+    wo_idleri = {s.work_order_id for s in satirlar if s.work_order_id}
+    kalem_idleri = {s.work_order_item_id for s in satirlar if s.work_order_item_id}
+
+    # Taşınan satır kaleme bağlı değil; iş emrinin ödenecek kalemlerinden
+    # tutarı tutanla (ya da tek kalemse onunla) eşlenir. Yalnız gösterim
+    # içindir — hiçbir yere yazılmaz.
+    tasinan = [s for s in satirlar if not s.work_order_item_id and s.work_order_id]
+    tahmini: dict[int, int] = {}
+    if tasinan:
+        adaylar: dict[int, list[WorkOrderItem]] = {}
+        for k in (
+            await db.scalars(
+                select(WorkOrderItem)
+                .where(
+                    WorkOrderItem.work_order_id.in_({s.work_order_id for s in tasinan}),
+                    WorkOrderItem.payability == "ODENECEK",
+                )
+                .order_by(WorkOrderItem.id)
+            )
+        ).all():
+            adaylar.setdefault(k.work_order_id, []).append(k)
+        for s in tasinan:
+            if s.is_deduction or s.work_type == "YOL_KM":
+                continue
+            liste = adaylar.get(s.work_order_id, [])
+            secilen = next(
+                (k for k in liste if Decimal(str(k.unit_price or 0)) == Decimal(str(s.amount))),
+                liste[0] if len(liste) == 1 else None,
+            )
+            if secilen:
+                liste.remove(secilen)
+                tahmini[s.id] = secilen.id
+                kalem_idleri.add(secilen.id)
+
+    isler = (
+        {
+            wo.id: wo
+            for wo in (await db.scalars(select(WorkOrder).where(WorkOrder.id.in_(wo_idleri)))).all()
+        }
+        if wo_idleri
+        else {}
+    )
+    arac_idleri = {wo.vehicle_id for wo in isler.values() if wo.vehicle_id}
+    araclar = (
+        {
+            v.id: v
+            for v in (await db.scalars(select(Vehicle).where(Vehicle.id.in_(arac_idleri)))).all()
+        }
+        if arac_idleri
+        else {}
+    )
+    kalemler = (
+        {
+            k.id: k
+            for k in (
+                await db.scalars(select(WorkOrderItem).where(WorkOrderItem.id.in_(kalem_idleri)))
+            ).all()
+        }
+        if kalem_idleri
+        else {}
+    )
+    cihaz_idleri = {k.device_id for k in kalemler.values() if k.device_id}
+    cihazlar = (
+        {
+            c.id: c
+            for c in (await db.scalars(select(Device).where(Device.id.in_(cihaz_idleri)))).all()
+        }
+        if cihaz_idleri
+        else {}
+    )
+    urun_idleri = {k.product_id for k in kalemler.values() if k.product_id} | {
+        c.product_id for c in cihazlar.values() if c.product_id
+    }
+    urunler = (
+        {
+            u.id: u.name
+            for u in (await db.scalars(select(Product).where(Product.id.in_(urun_idleri)))).all()
+        }
+        if urun_idleri
+        else {}
+    )
+
+    sonuc: dict[int, dict] = {}
+    for s in satirlar:
+        wo = isler.get(s.work_order_id) if s.work_order_id else None
+        arac = araclar.get(wo.vehicle_id) if wo and wo.vehicle_id else None
+        kalem_id = s.work_order_item_id or tahmini.get(s.id)
+        kalem = kalemler.get(kalem_id) if kalem_id else None
+        cihaz = cihazlar.get(kalem.device_id) if kalem and kalem.device_id else None
+        urun_id = (kalem.product_id if kalem else None) or (cihaz.product_id if cihaz else None)
+        sonuc[s.id] = {
+            "is_emri_no": wo.wo_no if wo else None,
+            "tarih": wo.completed_at if wo else None,
+            "plaka": arac.plate if arac else None,
+            "sase": arac.chassis_no if arac else None,
+            "urun": urunler.get(urun_id) if urun_id else None,
+            "cihaz": (cihaz.imei or cihaz.serial_no) if cihaz else None,
+        }
+    return sonuc
+
+
+def nokta_isleri_suz(veri: dict, *, odeme: str | None = None, ara: str | None = None) -> dict:
+    """Ekrandaki filtrenin aynısı — dışa aktarılan, ekranda görülenle aynı olsun.
+
+    Arama iş emrinde (plaka, şase, iş emri no, müşteri) ya da kalemde (IMEI,
+    seri no); ödeme filtresi kalem bazında. Kalemi kalmayan iş emri düşer.
+    Özet, süzülmüş işlerden yeniden hesaplanır.
+    """
+    from app.services.normalize import tr_normkey
+
+    def anahtar(v: str | None) -> str:
+        return tr_normkey(v).replace(" ", "")
+
+    q = anahtar(ara)
+    isler = []
+    for i in veri["isler"]:
+        is_eslesir = not q or any(q in anahtar(i[a]) for a in ("plaka", "sase", "wo_no", "musteri"))
+        kalemler = [
+            k
+            for k in i["kalemler"]
+            if (not odeme or k["odeme"] == odeme)
+            and (is_eslesir or any(q in anahtar(k[a]) for a in ("imei", "seri_no")))
+        ]
+        if kalemler:
+            isler.append({**i, "kalemler": kalemler})
+
+    kalemler = [k for i in isler for k in i["kalemler"]]
+    tutar = sum((k["tutar"] for k in kalemler if k["odeme"] == "ODENECEK"), Decimal(0))
+    yol = sum((i["yol_tutari"] for i in isler), Decimal(0))
+    return {
+        **veri,
+        "isler": isler,
+        "ozet": {
+            "is_emri": len(isler),
+            "plaka": len({i["plaka"] for i in isler if i["plaka"]}),
+            "kalem": len(kalemler),
+            "odenecek_kalem": sum(1 for k in kalemler if k["odeme"] == "ODENECEK"),
+            "odenmeyecek_kalem": sum(1 for k in kalemler if k["odeme"] == "ODENMEYECEK"),
+            "karar_bekleyen": sum(1 for k in kalemler if k["odeme"] == "KARAR_BEKLIYOR"),
+            "tutar": yuvarla(tutar),
+            "yol_tutari": yuvarla(yol),
+            "genel_toplam": yuvarla(tutar + yol),
+        },
+    }
+
+
+PLAKASIZ = "(plaka yok)"
+
+
+def plakaya_gore(isler: list[dict]) -> list[dict]:
+    """İşleri plakaya göre gruplar; en son işlem yapılan plaka önce."""
+    gruplar: dict[str, dict] = {}
+    for i in isler:
+        g = gruplar.setdefault(
+            i["plaka"] or PLAKASIZ,
+            {"plaka": i["plaka"] or PLAKASIZ, "musteri": None, "isler": [], "tutar": Decimal(0)},
+        )
+        g["isler"].append(i)
+        g["musteri"] = g["musteri"] or i["musteri"]
+        g["tutar"] += sum(
+            (k["tutar"] for k in i["kalemler"] if k["odeme"] == "ODENECEK"), Decimal(0)
+        )
+    for g in gruplar.values():
+        g["son"] = max((i["tarih"] for i in g["isler"] if i["tarih"]), default=None)
+        g["kalem"] = sum(len(i["kalemler"]) for i in g["isler"])
+    return sorted(
+        gruplar.values(), key=lambda g: g["son"].timestamp() if g["son"] else 0, reverse=True
+    )

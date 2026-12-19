@@ -584,6 +584,97 @@ class TestTarifeYonetimi:
         assert cevap.status_code == 400
 
 
+class TestModelBazliTarife:
+    """Kullanıcı bildirimi: "cihaz modellerinin montaj fiyatları hep aynı"."""
+
+    @pytest.fixture
+    async def nokta(self, db, yonetici):
+        from app.models import Account, InstallationPartner
+        from app.services.normalize import tr_normkey
+
+        h = Account(title="MODEL MN", title_key=tr_normkey("MODEL MN"), is_montaj_noktasi=True)
+        db.add(h)
+        await db.flush()
+        db.add(InstallationPartner(account_id=h.id))
+        await db.commit()
+        return h
+
+    async def test_model_fiyati_ekrandan_girilir_ve_onizlemede_gelir(self, client, nokta, urun_ac):
+        h20p = await urun_ac("H20P")
+        cdr = await urun_ac("CDR8213")
+        for govde in (
+            {"partner_id": None, "work_type": "DASHCAM_MONTAJ", "unit_price": 1000},
+            {
+                "partner_id": None,
+                "work_type": "DASHCAM_MONTAJ",
+                "product_id": h20p.id,
+                "unit_price": 1500,
+            },
+        ):
+            r = await client.post(
+                "/api/tarifeler", json={**govde, "valid_from": "2026-01-01T00:00:00Z"}
+            )
+            assert r.status_code == 201, r.text
+
+        liste = (await client.get(f"/api/tarifeler?montaj_noktasi_id={nokta.id}")).json()
+        model = [t for t in liste if t["product_id"] == h20p.id]
+        assert model and model[0]["product_name"] == "H20P Ürün"
+
+        async def onizle(urun_id):
+            q = (
+                f"/api/is-emirleri/tarife-onizle?montaj_noktasi_id={nokta.id}"
+                f"&device_role=KAMERA&product_id={urun_id}&tarih=2026-06-01"
+            )
+            return (await client.get(q)).json()
+
+        a, b = await onizle(h20p.id), await onizle(cdr.id)
+        assert float(a["unit_price"]) == 1500 and a["model_fiyati"] is True
+        assert float(b["unit_price"]) == 1000 and b["model_fiyati"] is False
+
+    async def test_bugun_girilen_fiyat_bugun_tarihli_ise_uygulanir(self, client, nokta):
+        """Tarife "şu an" başlıyordu; iş emri günü 00:00 sayıldığı için bugün
+        tarihli işe uygulanmıyordu. Aynı gün ikinci fiyat 409 yerine düzeltir.
+        """
+        govde = {"partner_id": nokta.id, "work_type": "ATS_MONTAJ"}
+        ilk = await client.post("/api/tarifeler", json={**govde, "unit_price": 400})
+        assert ilk.status_code == 201, ilk.text
+        ikinci = await client.post("/api/tarifeler", json={**govde, "unit_price": 450})
+        assert ikinci.status_code == 201, ikinci.text
+        assert ikinci.json()["id"] == ilk.json()["id"], "aynı gün yeni dönem açıldı"
+
+        bugun = client.clock.now().date().isoformat()
+        o = (
+            await client.get(
+                f"/api/is-emirleri/tarife-onizle?montaj_noktasi_id={nokta.id}"
+                f"&device_role=BIRINCIL_TAKIP&tarih={bugun}"
+            )
+        ).json()
+        assert o["unit_price"] is not None and float(o["unit_price"]) == 450
+
+    async def test_bilinmeyen_model_reddedilir(self, client, nokta):
+        r = await client.post(
+            "/api/tarifeler",
+            json={
+                "partner_id": nokta.id,
+                "work_type": "ATS_MONTAJ",
+                "product_id": 999999,
+                "unit_price": 1,
+            },
+        )
+        assert r.status_code == 404
+
+    async def test_dashcam_modeli_kamera_roluyle_gelir(self, client, yonetici, urun_ac):
+        """Dashcam "takip cihazı" rolüyle gelince ATS fiyatı alıyordu."""
+        await urun_ac("H18P", name="H18P ADAS+DMS Kamera")
+        await urun_ac("GS910", name="GS910 Araç Takip")
+        await urun_ac("HMW", "SERI_NO", name="HMW Ek Kamera", requires_parent=True)
+        veri = (await client.get("/api/is-emirleri/form-verileri")).json()
+        rol = {u["kod"]: u["varsayilan_rol"] for u in veri["urunler"]}
+        assert rol["H18P"] == "KAMERA"
+        assert rol["GS910"] == "BIRINCIL_TAKIP"
+        assert rol["HMW"] == "YARDIMCI_KAMERA"
+
+
 class TestRolYetkiGorunurlugu:
     """Rol seçimi kör bir tercih olmamalı.
 

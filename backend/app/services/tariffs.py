@@ -3,7 +3,16 @@
 Brief §4.7: "Tarifeler tarihlidir (fiyat değişince eski işler eski fiyattan
 hesaplanır)." Çözümleme İŞİN TAMAMLANMA TARİHİNE bakar, bugüne değil.
 
-Öncelik: montaj noktasına özel tarife > genel varsayılan tarife.
+Öncelik önce MODEL, sonra NOKTA:
+    (nokta, model) → (genel, model) → (nokta, tüm modeller) → (genel, tüm modeller)
+
+Model fiyatı noktanın "tüm modeller" fiyatından önce gelir: genel tarifede
+H20P'ye ayrı fiyat yazılmışsa, noktanın dashcam için anlaştığı tek fiyat
+H20P'yi ezmemeli — "her model aynı fiyat" sorunu tam olarak buydu. Noktanın
+o model için farklı bir fiyatı varsa noktaya özel model satırı açılır.
+
+Model anahtarı ürün KODU değil ürün KİMLİĞİDİR (`urun:<id>`): ürün kodu
+ürün kartından değiştirilebiliyor ve tarife sessizce düşmemeli.
 """
 
 from datetime import datetime
@@ -15,6 +24,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import PartnerTariff
 
 HERHANGI = "*"
+URUN_ONEKI = "urun:"
+
+
+def urun_anahtari(product_id: int | None) -> str | None:
+    return f"{URUN_ONEKI}{product_id}" if product_id else None
+
+
+def anahtardan_urun(product_group: str) -> int | None:
+    if product_group.startswith(URUN_ONEKI):
+        try:
+            return int(product_group[len(URUN_ONEKI) :])
+        except ValueError:
+            return None
+    return None
 
 
 async def tarife_bul(
@@ -27,8 +50,8 @@ async def tarife_bul(
 ) -> PartnerTariff | None:
     """O tarihte geçerli tarifeyi döndürür.
 
-    Sıra: (noktaya özel, ürün grubu) → (noktaya özel, *) →
-          (genel, ürün grubu)      → (genel, *)
+    Sıra: (nokta, model) → (genel, model) → (nokta, *) → (genel, *)
+    `product_group` = `urun_anahtari(product_id)` ya da None.
     """
     gruplar = [g for g in (product_group, HERHANGI) if g]
     aday = (
@@ -47,8 +70,8 @@ async def tarife_bul(
 
     def oncelik(t: PartnerTariff) -> tuple[int, int]:
         return (
-            0 if t.partner_id is not None else 1,
             gruplar.index(t.product_group) if t.product_group in gruplar else 99,
+            0 if t.partner_id is not None else 1,
         )
 
     return min(aday, key=oncelik)

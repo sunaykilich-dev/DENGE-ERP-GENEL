@@ -151,6 +151,7 @@
     <thead>
       <tr>
         <th style="width:26mm">İş No</th>
+        <th style="width:22mm">Plaka</th>
         <th style="width:30mm">İş Tipi</th>
         <th>Açıklama</th>
         <th class="sag" style="width:20mm">Birim</th>
@@ -162,6 +163,7 @@
       {% for s in satirlar %}
       <tr {% if s.is_deduction %}class="kesinti"{% endif %}>
         <td class="mono">{{ s.is_no or '—' }}</td>
+        <td class="mono">{{ s.plaka or '—' }}</td>
         <td>{{ s.work_type.replace('_', ' ')|title }}</td>
         <td>{{ s.description or '' }}</td>
         <td class="sag mono">{{ s.unit_price }}</td>

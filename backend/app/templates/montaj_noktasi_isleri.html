@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<style>
+  /* Yazı tipleri hakedis_dokumu.html ile aynı — oradaki "BÖLMEYİN" notu
+     burası için de geçerli: tek dosya, unicode-range yok. */
+  @font-face {
+    font-family: "Archivo";
+    src: url("{{ font_dir }}/Archivo.ttf") format("truetype");
+    font-weight: 100 900;
+  }
+  @font-face {
+    font-family: "PlexMono";
+    src: url("{{ font_dir }}/IBMPlexMono-Regular.ttf") format("truetype");
+    font-weight: 400;
+  }
+  @font-face {
+    font-family: "PlexMono";
+    src: url("{{ font_dir }}/IBMPlexMono-Medium.ttf") format("truetype");
+    font-weight: 500;
+  }
+
+  @page {
+    size: A4 landscape;
+    margin: 14mm 12mm 16mm 12mm;
+    @bottom-center {
+      content: "Sayfa " counter(page) " / " counter(pages);
+      font-family: "PlexMono", monospace; font-size: 8pt; color: #575f6d;
+    }
+    @bottom-right {
+      content: "{{ donem_metni }} · {{ unvan }}";
+      font-family: "Archivo", "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #575f6d;
+    }
+  }
+
+  body { font-family: "Archivo", "DejaVu Sans", sans-serif; font-size: 9pt;
+         color: #141d2b; margin: 0; }
+  .mono { font-family: "PlexMono", "DejaVu Sans Mono", monospace; }
+
+  header { display: flex; justify-content: space-between; align-items: flex-start;
+           border-bottom: 2px solid #11417f; padding-bottom: 5mm; margin-bottom: 5mm; }
+  header img { height: 11mm; }
+  h1 { font-size: 14pt; margin: 3mm 0 1mm; letter-spacing: -0.02em; color: #0c2f5d; }
+  .alt { font-size: 9pt; color: #3c4657; }
+  .ust-bilgi { text-align: right; font-size: 8pt; color: #3c4657; line-height: 1.5; }
+
+  .ozet { display: flex; gap: 4mm; margin-bottom: 5mm; }
+  .ozet div { flex: 1; background: #f1eee8; padding: 3mm 4mm; }
+  .ozet .ad { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.05em;
+              color: #575f6d; }
+  .ozet .deger { font-size: 12pt; font-weight: 600; margin-top: 1mm; }
+  .ozet .genis { flex: 2; }
+
+  table { width: 100%; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  th { background: #e8e4db; color: #3c4657; font-size: 7pt; text-transform: uppercase;
+       letter-spacing: 0.05em; text-align: left; padding: 2mm 1.8mm;
+       border-bottom: 1px solid #d3ccbe; }
+  td { padding: 1.6mm 1.8mm; border-bottom: 1px solid #e0dace; font-size: 8pt;
+       vertical-align: top; }
+  tr { page-break-inside: avoid; }
+  tr.plaka td { background: #f1eee8; border-top: 1.5px solid #11417f;
+                font-size: 8.5pt; padding-top: 2.2mm; }
+  tr.plaka { page-break-after: avoid; }
+  .sag { text-align: right; }
+  .soluk { color: #8a919c; }
+  .ustu-cizili { text-decoration: line-through; color: #8a919c; }
+  .uyari { color: #b45f06; }
+  .not { margin-top: 5mm; font-size: 7.5pt; color: #575f6d; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <img src="{{ brand_dir }}/denge-mobilite.png" alt="Denge Mobilite">
+      <h1>Montaj Noktası İş Dökümü</h1>
+      <div class="alt"><strong>{{ unvan }}</strong> · <span class="mono">{{ donem_metni }}</span>
+        {% if filtre_metni %} · {{ filtre_metni }}{% endif %}</div>
+    </div>
+    <div class="ust-bilgi">
+      {{ firma.unvan }}<br>
+      {{ firma.telefon }} · {{ firma.eposta }}<br>
+      <span class="mono">Düzenleme: {{ bugun }}</span>
+    </div>
+  </header>
+
+  <div class="ozet">
+    <div><div class="ad">İş emri</div><div class="deger mono">{{ ozet.is_emri }}</div></div>
+    <div><div class="ad">Plaka</div><div class="deger mono">{{ ozet.plaka }}</div></div>
+    <div><div class="ad">Kalem</div><div class="deger mono">{{ ozet.kalem }}</div></div>
+    <div class="genis">
+      <div class="ad">Ödenecek{% if yol_var %} ({{ ozet_tl.tutar }} iş + {{ ozet_tl.yol_tutari }} yol){% endif %}</div>
+      <div class="deger mono">{{ ozet_tl.genel_toplam }} ₺</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:19mm">Tarih</th>
+        <th style="width:28mm">İş emri</th>
+        <th style="width:42mm">İşlem</th>
+        <th>Ürün</th>
+        <th style="width:34mm">IMEI / seri no</th>
+        <th style="width:34mm">Ödeme</th>
+        <th class="sag" style="width:22mm">Tutar</th>
+        <th style="width:32mm">Döküm</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for g in plakalar %}
+      <tr class="plaka">
+        <td colspan="2"><strong class="mono">{{ g.plaka }}</strong></td>
+        <td colspan="3">{{ g.musteri or '' }}</td>
+        <td class="soluk">{{ g.isler|length }} ziyaret · {{ g.kalem }} kalem</td>
+        <td class="sag mono"><strong>{{ g.tutar_tl }}</strong></td>
+        <td></td>
+      </tr>
+      {% for i in g.isler %}
+      {% for k in i.kalemler %}
+      <tr>
+        <td class="mono">{% if loop.first %}{{ i.tarih_metni }}{% endif %}</td>
+        <td class="mono">{% if loop.first %}{{ i.wo_no }}{% if i.km %}<br><span class="soluk">{{ i.km_metni }} km</span>{% endif %}{% endif %}</td>
+        <td>{{ k.is_tipi_adi }}<br><span class="soluk">{{ k.eylem_adi }}</span></td>
+        <td>{{ k.urun or '—' }}</td>
+        <td class="mono">{{ k.imei or k.seri_no or '—' }}</td>
+        <td>{{ k.odeme_adi }}{% if k.neden %}<br><span class="soluk">{{ k.neden_adi }}</span>{% endif %}</td>
+        <td class="sag mono{% if k.odeme != 'ODENECEK' %} ustu-cizili{% endif %}">{{ k.tutar_tl }}</td>
+        <td>{% if k.dokum %}<span class="mono">{{ k.dokum.donem }}</span> · {{ k.dokum_adi }}{% elif k.odeme == 'ODENECEK' %}<span class="uyari">dökümde değil</span>{% else %}<span class="soluk">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% if i.yol_var %}
+      <tr>
+        <td></td><td></td>
+        <td colspan="4" class="soluk">Yol ücreti · {{ i.wo_no }}</td>
+        <td class="sag mono">{{ i.yol_tl }}</td>
+        <td></td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="not">
+    Üstü çizili tutarlar ödenmeyecek ya da karar bekleyen kalemlerdir; ödenecek
+    toplama dahil değildir. "Dökümde değil" yazan kalemler henüz bir hak ediş
+    dökümüne alınmamıştır.
+  </div>
+</body>
+</html>

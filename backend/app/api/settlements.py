@@ -3,6 +3,7 @@
 import re
 from datetime import date, datetime
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
@@ -68,6 +69,13 @@ class SatirOut(BaseModel):
     is_deduction: bool
     deduction_reason: str | None
     locked_at: datetime | None
+    # Satırın arkasındaki iş — `svc.satir_ayrintilari`.
+    is_emri_no: str | None = None
+    tarih: datetime | None = None
+    plaka: str | None = None
+    sase: str | None = None
+    urun: str | None = None
+    cihaz: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -134,7 +142,10 @@ async def _cikti(db: DbDep, d: PartnerSettlement, detay: bool = False) -> DokumO
         or 0
     )
     if detay:
-        out.satirlar = [SatirOut.model_validate(s) for s in d.lines]
+        ayrinti = await svc.satir_ayrintilari(db, list(d.lines))
+        out.satirlar = [
+            SatirOut.model_validate(s).model_copy(update=ayrinti.get(s.id, {})) for s in d.lines
+        ]
     return out
 
 
@@ -196,6 +207,150 @@ async def donem_paneli(donem: str, db: DbDep, _: Okuyucu) -> dict:
     if not _DONEM_BICIMI.match(donem):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Dönem 'YYYY-AA' olmalı")
     return await svc.donem_paneli(db, donem)
+
+
+# /{dokum_id}'den ÖNCE durmalı: sonra gelseydi "dokume-girmemis" bir id
+# sanılıp 422 dönerdi.
+@router.get("/dokume-girmemis")
+async def dokume_girmemis(db: DbDep, _: Okuyucu) -> list[dict]:
+    """Döküme girmesi gerekip henüz girmemiş işler, dönem bazında.
+
+    Dökümler sekmesindeki "Dökümleri oluştur" uyarısını besler.
+    """
+    return await svc.dokume_girmemis(db)
+
+
+@router.get("/montaj-noktasi/{partner_id}")
+async def nokta_isleri(
+    partner_id: int,
+    db: DbDep,
+    _: Okuyucu,
+    donem: str | None = Query(default=None, description="YYYY-AA"),
+) -> dict:
+    """Montaj noktasının bütün işleri — plaka, cihaz ve ödeme kırılımıyla."""
+    donem_dogrula(donem)
+    if await db.get(InstallationPartner, partner_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Montaj noktası bulunamadı")
+    return await svc.nokta_isleri(db, partner_id, donem)
+
+
+_ODEME_SUZGECI = Query(default=None, pattern="^(ODENECEK|ODENMEYECEK|KARAR_BEKLIYOR)$")
+
+
+async def _nokta_verisi(
+    db: DbDep, partner_id: int, donem: str | None, odeme: str | None, ara: str | None
+) -> dict:
+    donem_dogrula(donem)
+    if await db.get(InstallationPartner, partner_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Montaj noktası bulunamadı")
+    veri = await svc.nokta_isleri(db, partner_id, donem)
+    return svc.nokta_isleri_suz(veri, odeme=odeme, ara=(ara or "").strip() or None)
+
+
+def _dosya_adi(uzanti: str, unvan: str, donem: str | None, partner_id: int) -> str:
+    """ASCII yedek ad + Türkçe `filename*` — eski istemciler ilkini alır."""
+    ek = donem or "tum-donemler"
+    return (
+        f'filename="montaj-noktasi-{partner_id}-{ek}.{uzanti}"; '
+        f"filename*=UTF-8''{quote(f'{unvan} {ek}.{uzanti}')}"
+    )
+
+
+@router.get("/montaj-noktasi/{partner_id}/pdf")
+async def nokta_isleri_pdf(
+    partner_id: int,
+    db: DbDep,
+    _: Okuyucu,
+    donem: str | None = Query(default=None, description="YYYY-AA"),
+    odeme: str | None = _ODEME_SUZGECI,
+    ara: str | None = Query(default=None, max_length=60),
+) -> Response:
+    """Montaj noktası iş dökümü — ekrandaki filtreyle, plaka plaka."""
+    veri = await _nokta_verisi(db, partner_id, donem, odeme, ara)
+    try:
+        icerik = await belgeler.nokta_isleri_pdf(
+            db, veri, donem=donem, filtre=belgeler.filtre_metni(odeme, ara)
+        )
+    except PdfUretilemedi as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    return Response(
+        content=icerik,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "inline; " + _dosya_adi("pdf", veri["unvan"], donem, partner_id)
+        },
+    )
+
+
+@router.get("/montaj-noktasi/{partner_id}/excel")
+async def nokta_isleri_excel(
+    partner_id: int,
+    db: DbDep,
+    _: Okuyucu,
+    donem: str | None = Query(default=None, description="YYYY-AA"),
+    odeme: str | None = _ODEME_SUZGECI,
+    ara: str | None = Query(default=None, max_length=60),
+) -> Response:
+    """Montaj noktasının işleri — kalem başına bir satır, plaka sırasıyla."""
+    veri = await _nokta_verisi(db, partner_id, donem, odeme, ara)
+    ad = belgeler.kod_adi
+    basliklar = [
+        "Plaka", "Müşteri", "Tarih", "Dönem", "İş emri", "Km", "İşlem", "Eylem",
+        "Ürün", "IMEI / seri no", "Ödeme", "Ödenmeme nedeni", "Tutar",
+        "Ödenecek tutar", "Döküm", "Döküm durumu",
+    ]  # fmt: skip
+    tablo: list[list] = []
+    for g in svc.plakaya_gore(veri["isler"]):
+        for i in g["isler"]:
+            ortak = [
+                g["plaka"],
+                i["musteri"],
+                i["tarih"].date() if i["tarih"] else None,
+                i["donem"],
+                i["wo_no"],
+                i["km"],
+            ]
+            for k in i["kalemler"]:
+                tablo.append(
+                    [
+                        *ortak,
+                        ad(belgeler.IS_TIPI_ADI, k["is_tipi"]),
+                        ad(belgeler.KOD_ADI, k["eylem"]),
+                        k["urun"],
+                        k["imei"] or k["seri_no"],
+                        ad(belgeler.ODEME_ADI, k["odeme"]),
+                        ad(belgeler.NEDEN_ADI, k["neden"]) or None,
+                        float(k["tutar"]),
+                        float(k["tutar"]) if k["odeme"] == "ODENECEK" else 0.0,
+                        k["dokum"]["donem"] if k["dokum"] else None,
+                        ad(belgeler.KOD_ADI, k["dokum"]["durum"])
+                        if k["dokum"]
+                        else ("dökümde değil" if k["odeme"] == "ODENECEK" else None),
+                    ]
+                )
+            if i["yol_tutari"] > 0:
+                yol = float(i["yol_tutari"])
+                tablo.append([*ortak, "Yol ücreti", None, None, None, "Ödenecek", None,
+                              yol, yol, None, None])  # fmt: skip
+    o = veri["ozet"]
+    # Etiket "Tutar", değer "Ödenecek tutar" sütununa düşsün.
+    bos = [None] * (len(basliklar) - 4)
+    tablo.append([None] * len(basliklar))
+    for etiket, deger in (
+        ("İş ödenecek", o["tutar"]),
+        ("Yol", o["yol_tutari"]),
+        ("Toplam ödenecek", o["genel_toplam"]),
+    ):
+        tablo.append([*bos, etiket, float(deger), None, None])
+    icerik = await export_svc.satirlari_xlsx_async(basliklar, tablo, "Montaj noktasi isleri")
+    return Response(
+        content=icerik,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": "attachment; "
+            + _dosya_adi("xlsx", veri["unvan"], donem, partner_id)
+        },
+    )
 
 
 @router.get("/{dokum_id}", response_model=DokumDetay)
@@ -470,6 +625,64 @@ async def dokum_pdf(dokum_id: int, db: DbDep, _: Okuyucu) -> Response:
         content=icerik,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{ad}"'},
+    )
+
+
+@router.get("/{dokum_id}/excel")
+async def dokum_excel(dokum_id: int, db: DbDep, _: Okuyucu) -> Response:
+    """Dökümün satırları plaka ve cihazıyla, altında toplamlar — Excel."""
+    d = await db.get(PartnerSettlement, dokum_id, options=[selectinload(PartnerSettlement.lines)])
+    if d is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Döküm bulunamadı")
+    satirlar = sorted(d.lines, key=lambda s: (s.is_deduction, s.id))
+    ayrinti = await svc.satir_ayrintilari(db, satirlar)
+    basliklar = [
+        "Tarih", "İş emri", "Plaka", "Şase", "İş tipi", "Ürün", "IMEI / seri no",
+        "Açıklama", "Birim fiyat", "Adet", "Tutar",
+    ]  # fmt: skip
+    tablo: list[list] = []
+    for s in satirlar:
+        a = ayrinti.get(s.id, {})
+        tutar = float(s.amount)
+        tablo.append(
+            [
+                a.get("tarih").date() if a.get("tarih") else None,
+                a.get("is_emri_no"),
+                a.get("plaka"),
+                a.get("sase"),
+                s.work_type.replace("_", " "),
+                a.get("urun"),
+                a.get("cihaz"),
+                s.deduction_reason if s.is_deduction else s.description,
+                float(s.unit_price),
+                float(s.quantity),
+                -tutar if s.is_deduction else tutar,
+            ]
+        )
+    bos = [None] * (len(basliklar) - 2)
+    tablo.append([None] * len(basliklar))
+    for ad, deger in (
+        ("Brüt", d.gross_amount),
+        ("Kesinti", -float(d.deduction_amount)),
+        ("KDV", d.vat_amount),
+        ("Stopaj", -float(d.withholding_amount)),
+        ("Damga", -float(d.stamp_tax_amount)),
+        ("Net ödenecek", d.net_payable),
+    ):
+        tablo.append([*bos, ad, float(deger)])
+    nokta = await svc.nokta_adi(db, d.partner_id)
+    icerik = await export_svc.satirlari_xlsx_async(basliklar, tablo, f"Hak Edis {d.period}")
+    ad = f"hakedis-{d.period}-{d.partner_id}.xlsx"
+    return Response(
+        content=icerik,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        # Türkçe adlı dosya `filename*` ile; eski istemciler ASCII adı alır.
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ad}"; '
+                f"filename*=UTF-8''{quote(f'Hak edis {d.period} {nokta}.xlsx')}"
+            )
+        },
     )
 
 

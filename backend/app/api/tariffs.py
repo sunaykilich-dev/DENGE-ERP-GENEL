@@ -24,10 +24,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
 from app.api.deps import ClockDep, DbDep, client_ip, require_permission
-from app.models import Account, PartnerTariff, User
+from app.models import Account, PartnerTariff, Product, User
 from app.models.settlement import HAK_EDIS_IS_TIPLERI
 from app.services import audit
-from app.services.tariffs import HERHANGI
+from app.services.tariffs import HERHANGI, anahtardan_urun, urun_anahtari
 
 router = APIRouter(prefix="/api/tarifeler", tags=["tarife"])
 
@@ -46,6 +46,9 @@ class TarifeOut(BaseModel):
     valid_to: datetime | None
     notes: str | None
     genel: bool = False
+    # Model fiyatıysa hangi ürün; None = tüm modeller.
+    product_id: int | None = None
+    product_name: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -53,7 +56,8 @@ class TarifeOut(BaseModel):
 class TarifeIn(BaseModel):
     partner_id: int | None = None
     work_type: str
-    product_group: str = HERHANGI
+    # Belirli bir cihaz modelinin fiyatı; boş = tüm modeller.
+    product_id: int | None = None
     unit_price: float = Field(ge=0)
     # Yürürlük tarihi verilmezse bugün. Geçmiş tarih SERBEST: sözleşme geriye
     # dönük imzalanmış olabilir ve hak ediş çözümlemesi buna bakar.
@@ -61,11 +65,20 @@ class TarifeIn(BaseModel):
     notes: str | None = Field(default=None, max_length=300)
 
 
-def _cikti(t: PartnerTariff, unvan: str | None) -> TarifeOut:
+def _cikti(t: PartnerTariff, unvan: str | None, urunler: dict[int, str] | None = None) -> TarifeOut:
     out = TarifeOut.model_validate(t)
     out.partner_title = unvan
     out.genel = t.partner_id is None
+    out.product_id = anahtardan_urun(t.product_group)
+    if out.product_id is not None:
+        out.product_name = (urunler or {}).get(out.product_id, f"#{out.product_id}")
+    elif t.product_group != HERHANGI:
+        out.product_name = t.product_group  # eski/elle aktarılmış grup adı
     return out
+
+
+async def _urun_adlari(db) -> dict[int, str]:
+    return {u.id: u.name for u in (await db.scalars(select(Product))).all()}
 
 
 @router.get("/is-tipleri")
@@ -104,7 +117,8 @@ async def listele(
         )
     if yururlukte:
         stmt = stmt.where(PartnerTariff.valid_to.is_(None))
-    return [_cikti(t, unvan) for t, unvan in (await db.execute(stmt)).all()]
+    urunler = await _urun_adlari(db)
+    return [_cikti(t, unvan, urunler) for t, unvan in (await db.execute(stmt)).all()]
 
 
 @router.post("", response_model=TarifeOut, status_code=status.HTTP_201_CREATED)
@@ -125,8 +139,18 @@ async def olustur(
         nokta = await db.get(Account, payload.partner_id)
         if nokta is None or nokta.is_deleted or not nokta.is_montaj_noktasi:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Montaj noktası bulunamadı")
+    urun = None
+    if payload.product_id is not None:
+        urun = await db.get(Product, payload.product_id)
+        if urun is None or urun.is_deleted:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Ürün bulunamadı")
+    grup = urun_anahtari(payload.product_id) or HERHANGI
 
-    baslangic = payload.valid_from or clock.now()
+    # Varsayılan yürürlük BUGÜNÜN BAŞI: iş emri tarihi gün olarak tutulur
+    # (00:00), "şu an" başlayan tarife bugün tarihli işe uygulanmıyordu.
+    baslangic = payload.valid_from or datetime.combine(
+        clock.now().date(), datetime.min.time(), tzinfo=UTC
+    )
     if baslangic.tzinfo is None:
         baslangic = baslangic.replace(tzinfo=UTC)
 
@@ -137,11 +161,40 @@ async def olustur(
                 if payload.partner_id is None
                 else PartnerTariff.partner_id == payload.partner_id,
                 PartnerTariff.work_type == payload.work_type,
-                PartnerTariff.product_group == payload.product_group,
+                PartnerTariff.product_group == grup,
                 PartnerTariff.valid_to.is_(None),
             )
         )
     ).all()
+    # Aynı gün başlamış tarifeye ikinci fiyat: yeni dönem açılamaz (boş
+    # aralık), o günün fiyatı DÜZELTİLİR. Kaydedilmiş işler etkilenmez —
+    # kalem fiyatı kayıt anında kaleme yazılır.
+    ayni_gun = next(
+        (e for e in acik if e.valid_from >= baslangic and e.valid_from.date() == baslangic.date()),
+        None,
+    )
+    if ayni_gun is not None:
+        eski_fiyat = float(ayni_gun.unit_price)
+        ayni_gun.unit_price = payload.unit_price
+        ayni_gun.notes = payload.notes or ayni_gun.notes
+        ayni_gun.updated_by = user.id
+        await audit.log(
+            db,
+            "partner_tariffs",
+            "ayni_gun_duzelt",
+            entity_id=ayni_gun.id,
+            old_value={"fiyat": eski_fiyat},
+            new_value={"fiyat": payload.unit_price},
+            user_id=user.id,
+            ip=client_ip(request),
+        )
+        await db.commit()
+        unvan = None
+        if ayni_gun.partner_id:
+            nokta = await db.get(Account, ayni_gun.partner_id)
+            unvan = nokta.title if nokta else None
+        return _cikti(ayni_gun, unvan, await _urun_adlari(db))
+
     for eski in acik:
         if eski.valid_from >= baslangic:
             raise HTTPException(
@@ -154,7 +207,7 @@ async def olustur(
     tarife = PartnerTariff(
         partner_id=payload.partner_id,
         work_type=payload.work_type,
-        product_group=payload.product_group,
+        product_group=grup,
         unit_price=payload.unit_price,
         valid_from=baslangic,
         notes=payload.notes,
@@ -170,6 +223,7 @@ async def olustur(
         new_value={
             "nokta": payload.partner_id,
             "is_tipi": payload.work_type,
+            "model": urun.name if urun else "tüm modeller",
             "fiyat": payload.unit_price,
             "yururluk": str(baslangic.date()),
             "kapatilan": [e.id for e in acik],
@@ -182,7 +236,7 @@ async def olustur(
     if tarife.partner_id:
         nokta = await db.get(Account, tarife.partner_id)
         unvan = nokta.title if nokta else None
-    return _cikti(tarife, unvan)
+    return _cikti(tarife, unvan, await _urun_adlari(db))
 
 
 @router.post("/{tarife_id}/kapat", response_model=TarifeOut)
@@ -223,4 +277,4 @@ async def kapat(
     if tarife.partner_id:
         nokta = await db.get(Account, tarife.partner_id)
         unvan = nokta.title if nokta else None
-    return _cikti(tarife, unvan)
+    return _cikti(tarife, unvan, await _urun_adlari(db))

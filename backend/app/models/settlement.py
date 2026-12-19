@@ -130,8 +130,8 @@ class PartnerTariff(Base, PkMixin, TimestampMixin, ActorMixin):
         BigInteger, ForeignKey("accounts.id", ondelete="CASCADE"), index=True
     )
     work_type: Mapped[str] = mapped_column(String(24))
-    # Ürün grubu = ürün ailesi (L300, GS900, DAHUA…). Brief'te araç tipi de
-    # vardı; gerçek tarifede araç tipi boyutu HİÇ YOK, eklenmedi.
+    # "*" = tüm modeller; "urun:<id>" = tek cihaz modeli (bkz. tariffs.py).
+    # Brief'te araç tipi de vardı; gerçek tarifede araç tipi boyutu HİÇ YOK.
     product_group: Mapped[str] = mapped_column(String(40), server_default=text("'*'"))
     unit_price: Mapped[float] = mapped_column(Numeric(12, 2))
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))

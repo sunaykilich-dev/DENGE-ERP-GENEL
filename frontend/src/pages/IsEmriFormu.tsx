@@ -1,5 +1,5 @@
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App,
@@ -81,7 +81,29 @@ interface Kalem {
   payability: string;
   non_payable_reason?: string;
   unit_price?: number;
+  /** Fiyat elle değiştirildi mi? Değilse tarifeden gelen fiyat kullanılır. */
+  elle?: boolean;
 }
+
+interface TarifeOnizleme {
+  is_tipi: string;
+  unit_price: string | null;
+  kaynak: string;
+  model_fiyati?: boolean;
+  noktaya_ozel?: boolean;
+}
+
+const IS_TIPI_ETIKETI: Record<string, string> = {
+  ATS_MONTAJ: "ATS montajı",
+  OBD_ATS_MONTAJ: "OBD'li ATS",
+  DASHCAM_MONTAJ: "Dashcam montajı",
+  HARICI_KAMERA_MONTAJ: "Harici kamera",
+  SOKUM: "Söküm",
+  SOK_TAK: "Sök-tak",
+  DEGISIM: "Değişim",
+  ARIZA: "Arıza",
+  KESIF: "Keşif",
+};
 
 const ROLLER = [
   { value: "BIRINCIL_TAKIP", label: "Birincil takip (ATS)" },
@@ -204,9 +226,34 @@ export default function IsEmriFormu({ onKaydedildi }: { onKaydedildi?: () => voi
       eksikler.push(`${i + 1}. kalem ödenmeme nedeni`);
   });
 
+  // Her kalemin tarifeden gelecek fiyatı. Nokta, işlem tipi, tarih, ürün
+  // ya da rol değişince yeniden sorulur; elle değiştirilmemiş kalemde
+  // gösterilen fiyat budur. Kayıtta elle değiştirilmemiş kaleme fiyat
+  // GÖNDERİLMEZ: sunucu aynı tarifeyi kendisi uygular ve kaynağı "TARIFE"
+  // yazar; elle girilen fiyat "MANUEL" olarak kalır.
+  const tarifeler = useQueries({
+    queries: kalemler.map((k) => {
+      const q = new URLSearchParams({ wo_tipi: tip, tarih: tarih.format("YYYY-MM-DD") });
+      if (noktaId) q.set("montaj_noktasi_id", String(noktaId));
+      if (k.device_role) q.set("device_role", k.device_role);
+      if (k.product_id) q.set("product_id", String(k.product_id));
+      return {
+        queryKey: ["tarife-onizle", q.toString()],
+        queryFn: () => api.get<TarifeOnizleme>(`/api/is-emirleri/tarife-onizle?${q}`),
+        enabled: noktaId != null,
+        staleTime: 60_000,
+      };
+    }),
+  });
+  const tarifeFiyati = (i: number) => {
+    const f = tarifeler[i]?.data?.unit_price;
+    return f == null ? undefined : Number(f);
+  };
+  const fiyat = (k: Kalem, i: number) => (k.elle ? k.unit_price : tarifeFiyati(i));
+
   const kalemToplam = kalemler
     .filter((k) => k.payability === "ODENECEK")
-    .reduce((t, k) => t + (k.unit_price ?? 0), 0);
+    .reduce((t, k) => t + (fiyat(k, kalemler.indexOf(k)) ?? 0), 0);
   const yolToplam = (yolKm ?? 0) * (yolBirim ?? 0);
 
   function gonder() {
@@ -231,7 +278,7 @@ export default function IsEmriFormu({ onKaydedildi }: { onKaydedildi?: () => voi
         device_role: k.device_role,
         payability: k.payability,
         non_payable_reason: k.non_payable_reason,
-        unit_price: k.unit_price,
+        unit_price: k.elle ? (k.unit_price ?? null) : null,
       })),
     });
   }
@@ -455,11 +502,46 @@ export default function IsEmriFormu({ onKaydedildi }: { onKaydedildi?: () => voi
                   <Form.Item
                     label="Servis bedeli"
                     style={{ marginBottom: 0 }}
-                    tooltip="Boş bırakılırsa tarifeden doldurulur. Tarife bağlayıcı değildir; elle girilen tutar tarifeyi geçersiz kılar."
+                    tooltip="Montaj noktasının tarifesinden otomatik gelir. Bu işe özel farklı bir tutar gerekiyorsa elle değiştirin; elle girilen tutar yalnız bu kalemde geçerlidir."
+                    extra={(() => {
+                      const t = tarifeler[i];
+                      const tf = tarifeFiyati(i);
+                      if (!noktaId) return "Önce montaj noktası seçin";
+                      if (t?.isFetching && !t.data) return "Tarife bakılıyor…";
+                      if (k.elle)
+                        return (
+                          <Space size={4}>
+                            <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                              elle
+                            </Tag>
+                            {tf != null && (
+                              <Typography.Link
+                                onClick={() =>
+                                  kalemDegis(k.anahtar, { elle: false, unit_price: undefined })
+                                }
+                              >
+                                tarifeye dön ({tl(tf)})
+                              </Typography.Link>
+                            )}
+                          </Space>
+                        );
+                      if (tf == null)
+                        return (
+                          <Typography.Text type="warning">
+                            Tarife yok — tutarı elle girin
+                          </Typography.Text>
+                        );
+                      const d = t?.data;
+                      return `Tarifeden · ${IS_TIPI_ETIKETI[d?.is_tipi ?? ""] ?? d?.is_tipi ?? ""}${
+                        d?.model_fiyati ? " · bu modelin fiyatı" : " · tüm modeller"
+                      }${d?.noktaya_ozel ? " (noktaya özel)" : ""}`;
+                    })()}
                   >
                     <InputNumber
-                      value={k.unit_price}
-                      onChange={(v) => kalemDegis(k.anahtar, { unit_price: v ?? undefined })}
+                      value={fiyat(k, i)}
+                      onChange={(v) =>
+                        kalemDegis(k.anahtar, { unit_price: v ?? undefined, elle: true })
+                      }
                       min={0}
                       addonAfter="₺"
                       style={{ width: 150 }}

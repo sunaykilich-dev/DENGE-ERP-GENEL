@@ -319,7 +319,7 @@ async def _kalem_yaz(
             db,
             partner_id=wo.assigned_id,
             work_type=_is_tipi(wo.type, k.device_role),
-            product_group=urun.family if urun else None,
+            product_group=tarife_svc.urun_anahtari(urun.id if urun else None),
             an=wo.completed_at,
         )
 
@@ -437,6 +437,39 @@ async def montaj_noktalari(db: AsyncSession) -> list[dict]:
     ]
 
 
+async def urun_varsayilan_rolleri(db: AsyncSession, urunler) -> dict[int, str]:
+    """Formda model seçilince gelecek cihaz rolü.
+
+    Sıra: modelin geçmiş kalemlerinde en çok kullanılan rol → ana cihaza
+    bağlı ürün (ek kamera) → adında "kamera" geçen → takip cihazı.
+    Eskiden yalnız ek kamera ayrılıyordu; H20P/CDR8213 gibi dashcam'ler
+    "takip cihazı" rolüyle gelip ATS tarifesinden fiyat alıyordu.
+    """
+    sayim = (
+        await db.execute(
+            select(WorkOrderItem.product_id, WorkOrderItem.device_role, func.count())
+            .where(WorkOrderItem.product_id.is_not(None), WorkOrderItem.device_role.is_not(None))
+            .group_by(WorkOrderItem.product_id, WorkOrderItem.device_role)
+        )
+    ).all()
+    en_cok: dict[int, tuple[int, str]] = {}
+    for urun_id, rol, adet in sayim:
+        if urun_id not in en_cok or adet > en_cok[urun_id][0]:
+            en_cok[urun_id] = (adet, rol)
+
+    sonuc: dict[int, str] = {}
+    for u in urunler:
+        if u.id in en_cok:
+            sonuc[u.id] = en_cok[u.id][1]
+        elif u.requires_parent:
+            sonuc[u.id] = "YARDIMCI_KAMERA"
+        elif "kamera" in tr_normkey(u.name):
+            sonuc[u.id] = "KAMERA"
+        else:
+            sonuc[u.id] = "BIRINCIL_TAKIP"
+    return sonuc
+
+
 async def tarife_onizle(
     db: AsyncSession,
     *,
@@ -448,17 +481,21 @@ async def tarife_onizle(
 ) -> dict:
     """Kalem için tarifeden gelecek fiyat — form doldurulurken gösterilir."""
     urun = await db.get(Product, product_id) if product_id else None
-    fiyat, kaynak = await tarife_svc.birim_fiyat(
+    is_tipi = _is_tipi(wo_tipi, device_role)
+    tarife = await tarife_svc.tarife_bul(
         db,
         partner_id=partner_id,
-        work_type=_is_tipi(wo_tipi, device_role),
-        product_group=urun.family if urun else None,
+        work_type=is_tipi,
+        product_group=tarife_svc.urun_anahtari(urun.id if urun else None),
         an=an,
     )
     return {
-        "is_tipi": _is_tipi(wo_tipi, device_role),
-        "unit_price": fiyat,
-        "kaynak": kaynak,
+        "is_tipi": is_tipi,
+        "unit_price": Decimal(str(tarife.unit_price)) if tarife else None,
+        "kaynak": "TARIFE" if tarife else "YOK",
+        # Ekranda "bu modelin fiyatı" mı "tüm modeller" mi olduğunu söylemek için.
+        "model_fiyati": bool(tarife and tarife.product_group != tarife_svc.HERHANGI),
+        "noktaya_ozel": bool(tarife and tarife.partner_id is not None),
     }
 
 

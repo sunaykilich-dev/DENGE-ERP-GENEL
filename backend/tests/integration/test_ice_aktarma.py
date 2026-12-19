@@ -839,6 +839,37 @@ class TestTarifeProfili:
         assert Decimal(str(tarife.unit_price)) == Decimal("350")
         assert tarife.valid_to is None
 
+    async def test_model_sutunu_urun_koduyla_eslenir(self, client, kullanici_ac, db, urun_ac):
+        from app.services.tariffs import urun_anahtari
+
+        await _giris(client, kullanici_ac)
+        h20p = await urun_ac("H20P")
+        r = await _yukle(
+            client,
+            "tarife",
+            xlsx(
+                [
+                    [
+                        "Montaj Noktası",
+                        "İş Tipi",
+                        "Cihaz Modeli",
+                        "Birim Fiyat",
+                        "Geçerlilik Başlangıcı",
+                    ],
+                    ["", "DASHCAM_MONTAJ", "h20p", "1500", "01.01.2026"],
+                    ["", "DASHCAM_MONTAJ", "YOKBOYLE", "1", "01.01.2026"],
+                ]
+            ),
+        )
+        assert r.status_code == 201, r.text
+        parti_id = r.json()["parti"]["id"]
+        u = await client.post(f"/api/ice-aktarma/partiler/{parti_id}/uygula", json={})
+        assert u.json()["sonuc"]["eklendi"] == 1, u.text
+        tarife = await db.scalar(
+            select(PartnerTariff).where(PartnerTariff.work_type == "DASHCAM_MONTAJ")
+        )
+        assert tarife.product_group == urun_anahtari(h20p.id)
+
     async def test_ikinci_donem_oncekini_kapatir(self, client, kullanici_ac, db):
         await _giris(client, kullanici_ac)
         db.add(Account(title="GÜREK OTO", title_key="gurek oto", is_montaj_noktasi=True))

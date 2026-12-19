@@ -253,8 +253,8 @@ export default function Kabuk() {
   const { bolumDegistir, setDaraltilmis } = menu;
 
   const gorunur = useMemo(
-    () => gorunurMenu(MENU_AGACI, { yetkili, aktifBirimler: menuBirimleri }),
-    [yetkili, menuBirimleri],
+    () => gorunurMenu(MENU_AGACI, { yetkili, aktifBirimler: menuBirimleri, aktifSirket: aktifSirket?.kod ?? null }),
+    [yetkili, menuBirimleri, aktifSirket],
   );
   const aktif = useMemo(
     () => aktifYaprak(gorunur, konum.pathname, konum.search),

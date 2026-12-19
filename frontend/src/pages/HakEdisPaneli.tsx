@@ -19,6 +19,7 @@ import { useState } from "react";
 import { api } from "../api/client";
 import Statistic from "../components/Statistic";
 import { useAuth } from "../auth/AuthContext";
+import MontajNoktasiIsleri, { TIP_ADI } from "./MontajNoktasiIsleri";
 
 /**
  * Hak ediş dönem paneli — canlı uygulamadaki "ay özeti" ekranının karşılığı.
@@ -47,17 +48,6 @@ interface Panel {
 const tl = (v: string | number | null | undefined) =>
   v == null ? "—" : `${Number(v).toLocaleString("tr-TR", { minimumFractionDigits: 2 })} ₺`;
 
-const TIP_ADI: Record<string, string> = {
-  ATS_MONTAJ: "ATS montajı",
-  OBD_ATS_MONTAJ: "OBD'li ATS montajı",
-  DASHCAM_MONTAJ: "Dashcam montajı",
-  HARICI_KAMERA_MONTAJ: "Harici kamera montajı",
-  SOKUM: "Söküm",
-  SOK_TAK: "Sök-tak",
-  DEGISIM: "Değişim",
-  ARIZA: "Arıza",
-  KESIF: "Keşif",
-};
 
 const TIP_RENGI: Record<string, string> = {
   ATS_MONTAJ: "#11417f",
@@ -70,6 +60,7 @@ const TIP_RENGI: Record<string, string> = {
 export default function HakEdisPaneli() {
   const { yetkili } = useAuth();
   const [donem, setDonem] = useState(dayjs().format("YYYY-MM"));
+  const [nokta, setNokta] = useState<number | null>(null);
 
   const panel = useQuery({
     queryKey: ["hakedis-panel", donem],
@@ -212,14 +203,19 @@ export default function HakEdisPaneli() {
                 ) : (
                   <Space orientation="vertical" size={10} style={{ width: "100%" }}>
                     {p.noktalar.slice(0, 10).map((n) => (
-                      <div key={`${n.partner_id}`}>
+                      <div
+                        key={`${n.partner_id}`}
+                        // Tıklayınca o noktanın bu dönemdeki bütün işleri.
+                        onClick={() => n.partner_id && setNokta(n.partner_id)}
+                        style={n.partner_id ? { cursor: "pointer" } : undefined}
+                      >
                         <Space
                           style={{ width: "100%", justifyContent: "space-between" }}
                           align="baseline"
                         >
-                          <Typography.Text ellipsis style={{ maxWidth: 280 }}>
+                          <Typography.Link ellipsis style={{ maxWidth: 280 }} disabled={!n.partner_id}>
                             {n.unvan}
-                          </Typography.Text>
+                          </Typography.Link>
                           <Typography.Text strong className="tutar">
                             {tl(n.tutar)}
                           </Typography.Text>
@@ -266,6 +262,11 @@ export default function HakEdisPaneli() {
           </Row>
         </>
       )}
+      <MontajNoktasiIsleri
+        partnerId={nokta}
+        baslangicDonemi={donem}
+        onClose={() => setNokta(null)}
+      />
     </Space>
   );
 }

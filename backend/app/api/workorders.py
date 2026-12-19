@@ -165,6 +165,7 @@ async def form_verileri(db: DbDep, _: Okuyucu) -> dict:
             .order_by(Product.name)
         )
     ).all()
+    roller = await svc.urun_varsayilan_rolleri(db, urunler)
     return {
         "montaj_noktalari": await svc.montaj_noktalari(db),
         "urunler": [
@@ -175,8 +176,9 @@ async def form_verileri(db: DbDep, _: Okuyucu) -> dict:
                 "marka": u.brand,
                 "aile": u.family,
                 "identity_kind": u.identity_kind,
-                # Ek kameralar ana cihaza bağlıdır; rol varsayılanı buna bakar.
-                "varsayilan_rol": "YARDIMCI_KAMERA" if u.requires_parent else None,
+                # Rol hak ediş iş tipini, iş tipi de tarifeyi belirler: dashcam
+                # "takip cihazı" rolüyle girilirse ATS fiyatı alır.
+                "varsayilan_rol": roller[u.id],
             }
             for u in urunler
         ],

@@ -120,10 +120,11 @@ function PanelKapisi() {
  */
 function Acilis() {
   const { yetkili } = useAuth();
-  const { menuBirimleri } = useSirket();
+  const { menuBirimleri, aktif } = useSirket();
+  const aktifSirket = aktif?.kod ?? null;
   const hedef = useMemo(
-    () => acilisYolu(gorunurMenu(MENU_AGACI, { yetkili, aktifBirimler: menuBirimleri }), yetkili),
-    [yetkili, menuBirimleri],
+    () => acilisYolu(gorunurMenu(MENU_AGACI, { yetkili, aktifBirimler: menuBirimleri, aktifSirket }), yetkili),
+    [yetkili, menuBirimleri, aktifSirket],
   );
   return <Navigate to={hedef} replace />;
 }

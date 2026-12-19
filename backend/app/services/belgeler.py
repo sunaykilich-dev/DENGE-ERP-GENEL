@@ -16,7 +16,6 @@ from app.models import (
     QuoteVersion,
     SettlementLine,
     User,
-    WorkOrder,
 )
 from app.permissions import MOBILITE_SIRKETI, SIRKETLER, VARSAYILAN_BIRIM_SIRKETLERI
 from app.services import settings as ayar_svc
@@ -46,15 +45,14 @@ async def dokum_baglami(db: AsyncSession, dokum: PartnerSettlement) -> dict:
         )
     ).all()
 
-    is_nolari: dict[int, str] = {}
-    wo_idleri = {s.work_order_id for s in satirlar if s.work_order_id}
-    if wo_idleri:
-        for wo in (await db.scalars(select(WorkOrder).where(WorkOrder.id.in_(wo_idleri)))).all():
-            is_nolari[wo.id] = wo.wo_no
+    from app.services.settlements import satir_ayrintilari
+
+    ayrinti = await satir_ayrintilari(db, list(satirlar))
 
     gorunum = [
         {
-            "is_no": is_nolari.get(s.work_order_id or 0),
+            "is_no": ayrinti[s.id]["is_emri_no"],
+            "plaka": ayrinti[s.id]["plaka"],
             "work_type": s.work_type,
             "description": s.description,
             "unit_price": tl(s.unit_price),
@@ -265,3 +263,92 @@ async def teklif_baglami(db: AsyncSession, teklif: Quote, versiyon: QuoteVersion
 
 async def teklif_pdf(db: AsyncSession, teklif: Quote, versiyon: QuoteVersion) -> bytes:
     return await pdf_uret_async("teklif.html", **await teklif_baglami(db, teklif, versiyon))
+
+
+# --- Montaj noktası iş dökümü ------------------------------------------------
+
+# Ekrandaki adların aynısı (frontend/src/pages/MontajNoktasiIsleri.tsx).
+IS_TIPI_ADI = {
+    "ATS_MONTAJ": "ATS montajı",
+    "OBD_ATS_MONTAJ": "OBD'li ATS montajı",
+    "DASHCAM_MONTAJ": "Dashcam montajı",
+    "HARICI_KAMERA_MONTAJ": "Harici kamera montajı",
+    "SOKUM": "Söküm",
+    "SOK_TAK": "Sök-tak",
+    "DEGISIM": "Değişim",
+    "ARIZA": "Arıza",
+    "KESIF": "Keşif",
+}
+KOD_ADI = {
+    "TASLAK": "taslak",
+    "ONAY_BEKLIYOR": "onay bekliyor",
+    "ONAYLANDI": "onaylandı",
+    "ITIRAZDA": "itirazda",
+    "ODEME_BEKLIYOR": "ödeme bekliyor",
+    "ODENDI": "ödendi",
+    "TAKILDI": "takıldı",
+    "SOKULDU": "söküldü",
+    "DEGISTIRILDI": "değiştirildi",
+    "KONTROL": "kontrol",
+}
+ODEME_ADI = {
+    "ODENECEK": "Ödenecek",
+    "ODENMEYECEK": "Ödenmeyecek",
+    "KARAR_BEKLIYOR": "Karar bekliyor",
+}
+NEDEN_ADI = {
+    "KENDI_SATISI": "kendi satışı",
+    "MUSTERIDEN_TAHSIL": "müşteriden tahsil",
+    "GARANTI_KAPSAMI": "garanti kapsamı",
+    "HATALI_MONTAJ": "hatalı montaj",
+    "DIGER": "diğer",
+}
+
+
+def kod_adi(sozluk: dict[str, str], kod: str | None) -> str:
+    if not kod:
+        return ""
+    return sozluk.get(kod) or kod.replace("_", " ").lower()
+
+
+def filtre_metni(odeme: str | None, ara: str | None) -> str:
+    parcalar = []
+    if odeme:
+        parcalar.append(f"yalnız {kod_adi(ODEME_ADI, odeme).lower()}")
+    if ara:
+        parcalar.append(f"arama: “{ara}”")
+    return " · ".join(parcalar)
+
+
+async def nokta_isleri_pdf(
+    db: AsyncSession, veri: dict, *, donem: str | None, filtre: str
+) -> bytes:
+    from app.services.settlements import plakaya_gore
+
+    plakalar = plakaya_gore(veri["isler"])
+    for g in plakalar:
+        g["tutar_tl"] = tl(g["tutar"])
+        for i in g["isler"]:
+            i["tarih_metni"] = i["tarih"].strftime("%d.%m.%Y") if i["tarih"] else "—"
+            i["km_metni"] = f"{i['km']:,}".replace(",", ".") if i["km"] else ""
+            i["yol_var"] = i["yol_tutari"] > 0
+            i["yol_tl"] = tl(i["yol_tutari"])
+            for k in i["kalemler"]:
+                k["is_tipi_adi"] = kod_adi(IS_TIPI_ADI, k["is_tipi"])
+                k["eylem_adi"] = kod_adi(KOD_ADI, k["eylem"])
+                k["odeme_adi"] = kod_adi(ODEME_ADI, k["odeme"])
+                k["neden_adi"] = kod_adi(NEDEN_ADI, k["neden"])
+                k["tutar_tl"] = tl(k["tutar"])
+                k["dokum_adi"] = kod_adi(KOD_ADI, k["dokum"]["durum"]) if k["dokum"] else ""
+    ozet = veri["ozet"]
+    return await pdf_uret_async(
+        "montaj_noktasi_isleri.html",
+        unvan=veri["unvan"],
+        donem_metni=donem or "Tüm dönemler",
+        filtre_metni=filtre,
+        ozet=ozet,
+        ozet_tl={a: tl(ozet[a]) for a in ("tutar", "yol_tutari", "genel_toplam")},
+        yol_var=ozet["yol_tutari"] > 0,
+        plakalar=plakalar,
+        firma=firma_bilgisi(await ayar_svc.get_all(db)),
+    )

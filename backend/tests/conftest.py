@@ -285,7 +285,8 @@ async def urun_ac(db):
     from app.models import Product
 
     async def _make(code: str, identity_kind: str = "IMEI", **kw) -> Product:
-        urun = Product(code=code, name=f"{code} Ürün", identity_kind=identity_kind, **kw)
+        kw.setdefault("name", f"{code} Ürün")
+        urun = Product(code=code, identity_kind=identity_kind, **kw)
         db.add(urun)
         await db.commit()
         await db.refresh(urun)
