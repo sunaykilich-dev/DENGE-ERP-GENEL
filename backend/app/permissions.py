@@ -324,6 +324,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Personel Zimmeti",
         "Personele zimmet verir, iade alır, bütün zimmetleri görür",
     ),
+    # PDKS 2026-12-16 (migration fdq000000001): herkes kendi giriş-çıkışını
+    # izinsiz basar ve görür; bu izin kapı QR'ı ve herkesin devamı içindir.
+    "pdks.yonet": (
+        "PDKS",
+        "Kapı QR'ını tanıtır, bütün personelin giriş-çıkışını görür",
+    ),
     # KARARLAR 2026-11-20 §5-6: satış/kiralama talebini birime yönlendirme.
     "servis.yonlendir": (
         "Teknik Servis",
@@ -924,6 +930,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "ik_belge.yonet",
             "izin.yonet",
             "zimmet.yonet",
+            "pdks.yonet",
             "egitim.gor",
             "egitim.detay",
             "egitim.yaz",

@@ -87,6 +87,13 @@ const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
       "Ağları CIDR biçiminde girin (ör. 10.10.0.0/16 ya da tek adres 88.255.1.20).",
     anahtarlar: ["ofis_ag_listesi"],
   },
+  {
+    baslik: "PDKS (personel devam)",
+    aciklama:
+      "Mesai başlangıcından tolerans kadar sonra yapılan giriş geç sayılır. Giriş-çıkışın ofis ağından " +
+      "yapılıp yapılmadığı yukarıdaki Erişim yeri listesine göre işaretlenir (engellemez).",
+    anahtarlar: ["pdks_mesai_baslangic", "pdks_mesai_bitis", "pdks_tolerans_dk"],
+  },
 ];
 
 const ETIKET: Record<string, string> = {
@@ -118,6 +125,9 @@ const ETIKET: Record<string, string> = {
   muhasebe_sablonu: "Muhasebe dışa aktarım şablonu",
   kvkk_saklama_yili: "Kişisel veri saklama süresi (yıl)",
   ofis_ag_listesi: "Ofis ağları (CIDR)",
+  pdks_mesai_baslangic: "Mesai başlangıcı (SS:DD)",
+  pdks_mesai_bitis: "Mesai bitişi (SS:DD)",
+  pdks_tolerans_dk: "Geç sayılma toleransı (dk)",
   servis_tayin_suresi_kritik_gun: "Tayin süresi, kritik iş (mesai günü)",
   servis_tayin_suresi_gun: "Tayin süresi, diğer işler (mesai günü)",
   kiralama_adet_duzeltme_acik: "Kiralık depoda adet düzeltme açık",

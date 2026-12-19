@@ -175,6 +175,7 @@ _SAYFA_IZINLERI: list[tuple[str, str | tuple[str, ...]]] = [
     # --- İnsan Kaynakları ---------------------------------------------------
     ("Personel", "personel.gor"),
     ("Zimmetler", "zimmet.yonet"),
+    ("PDKS", "pdks.yonet"),
     ("Eğitim ve Gelişim", "egitim.gor"),
     ("Gelişim Kartım", "egitim.kendim"),
     ("İK Belgeleri ve Bordro", ("bordro.yonet", "ik_belge.yonet")),

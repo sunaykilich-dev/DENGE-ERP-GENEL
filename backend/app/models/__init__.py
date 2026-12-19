@@ -171,6 +171,7 @@ from app.models.workorder import (
     WorkOrderItem,
 )
 from app.models.zimmet import Zimmet, ZimmetKategorisi, ZimmetTeslimi
+from app.models.pdks import PdksAydinlatmaOkumasi, PdksKapisi, PdksKaydi
 
 __all__ = [
     "RmaCase",
@@ -342,4 +343,8 @@ __all__ = [
     "Zimmet",
     "ZimmetKategorisi",
     "ZimmetTeslimi",
+    # --- PDKS (2026-12-16) ---
+    "PdksAydinlatmaOkumasi",
+    "PdksKapisi",
+    "PdksKaydi",
 ]

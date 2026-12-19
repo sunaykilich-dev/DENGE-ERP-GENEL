@@ -40,6 +40,7 @@ import { sirketRengi, useSirket } from "../auth/SirketContext";
 import AktifSayacBandi from "../components/AktifSayacBandi";
 import BildirimTercihleriPenceresi, { BILDIRIM_TERCIHLERI_ETKIN } from "../components/BildirimTercihleri";
 import GlobalSearch, { type AranabilirMenuOgesi } from "../components/GlobalSearch";
+import MesaiDugmesi from "../components/MesaiDugmesi";
 import RotaKapisi from "../components/RotaKapisi";
 import UyariZili from "../components/UyariZili";
 import ParolaDegistirPage from "../pages/ParolaDegistirPage";
@@ -423,6 +424,7 @@ export default function Kabuk() {
             {aramaAcik ? <CloseOutlined /> : <SearchOutlined />}
           </button>
         )}
+        <MesaiDugmesi />
         <HizliOlustur mobil={mobil} />
         <span className="dk-ust-dugme dk-zil">
           <UyariZili renk="#e6edf5" />

@@ -233,6 +233,7 @@ export const MENU_AGACI: MenuOgesi[] = [
       sayfa("/rehber"),
       sayfa("/organizasyon"),
       sayfa("/zimmetler"),
+      sayfa("/devam"),
     ],
     { ikon: TeamOutlined },
   ),

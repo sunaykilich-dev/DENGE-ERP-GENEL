@@ -496,6 +496,16 @@ export const UYGULAMALAR: Uygulama[] = [
     grup: "ik",
   },
   {
+    // PDKS aşama 1 (2026-12-16): herkes kendi devamını, yönetici ekibini, İK hepsini görür.
+    id: "/devam",
+    baslik: "Devam Takibi",
+    altBaslik: "Giriş-çıkış, geç kalma",
+    ikon: FieldTimeOutlined,
+    yol: "/devam",
+    izin: [],
+    grup: "ik",
+  },
+  {
     // İK ekleri 2026-12-16 (Z1/Z2): herkes kendi zimmetini görür; ver/iade zimmet.yonet.
     id: "/zimmetler",
     baslik: "Zimmetler",

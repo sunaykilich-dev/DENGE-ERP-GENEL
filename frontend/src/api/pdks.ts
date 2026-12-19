@@ -1,0 +1,86 @@
+/** PDKS aşama 1 (kararlar .yerel_notlar/PDKS_KARARLAR_2026-12-16.md). */
+import { ApiError, api } from "./client";
+import { konumAl } from "./servisZaman";
+
+export type Yon = "GIRIS" | "CIKIS";
+export type GunDurumu = "TAM" | "GEC" | "CIKIS_YOK" | "GIRIS_YOK" | "KAYIT_YOK" | "HAFTA_SONU" | "MESAI_DISI";
+
+export interface PdksKaydi {
+  id: number;
+  yon: Yon | "BILINMIYOR";
+  yon_adi: string;
+  an: string;
+  saat: string;
+  kaynak: string;
+  kaynak_adi: string;
+  kapi: string | null;
+  ag_etiketi: "OFIS" | "DIS" | "BILINMIYOR";
+  konum_durumu: string | null;
+  enlem?: number;
+  boylam?: number;
+}
+
+export interface GunOzeti {
+  gun: string;
+  durum: GunDurumu;
+  durum_adi: string;
+  ilk_giris: string | null;
+  son_cikis: string | null;
+  gec_dk: number;
+  calisilan_dk: number | null;
+  ofis_disi_qr: boolean;
+  kayit_sayisi: number;
+  kayitlar?: PdksKaydi[];
+}
+
+export interface Bugun {
+  gun: string;
+  takip_edilir: boolean;
+  sonraki_yon: Yon;
+  aydinlatma_okundu: boolean;
+  kayitlar: PdksKaydi[];
+  ozet: GunOzeti;
+}
+
+export interface AyOzeti {
+  kisi: { id: number; ad: string };
+  mesai: { baslangic: string; bitis: string; tolerans_dk: number };
+  gunler: GunOzeti[];
+  sayac: Partial<Record<GunDurumu, number>>;
+}
+
+export const DURUM_RENGI: Record<GunDurumu, string> = {
+  TAM: "green",
+  GEC: "orange",
+  CIKIS_YOK: "red",
+  GIRIS_YOK: "red",
+  KAYIT_YOK: "default",
+  HAFTA_SONU: "default",
+  MESAI_DISI: "blue",
+};
+
+/** 409 "önce aydınlatma metnini okuyun" mu? */
+export function aydinlatmaGerekli(e: unknown): boolean {
+  const d = (e instanceof ApiError ? e.govde : null) as { detail?: { neden?: string } } | null;
+  return d?.detail?.neden === "AYDINLATMA_GEREKLI";
+}
+
+export const pdksApi = {
+  bugun: () => api.get<Bugun>("/api/pdks/bugun"),
+  /** Konum basış anında bir kez okunur; alınamazsa kayıt yine yapılır (K7). */
+  basis: async (yon: Yon, qr_metni?: string) => {
+    const konum = await konumAl();
+    return api.post<PdksKaydi>("/api/pdks/basis", { yon, qr_metni: qr_metni ?? null, konum });
+  },
+  aydinlatma: () => api.get<{ surum: string; metin: string; okundu: boolean }>("/api/pdks/aydinlatma"),
+  aydinlatmaOkudum: () => api.post<{ okundu: boolean }>("/api/pdks/aydinlatma/okudum"),
+  kisiler: () => api.get<{ id: number; ad: string }[]>("/api/pdks/kisiler"),
+  ay: (yil: number, ay: number, kisi_id?: number) => {
+    const p = new URLSearchParams({ yil: String(yil), ay: String(ay) });
+    if (kisi_id) p.set("kisi_id", String(kisi_id));
+    return api.get<AyOzeti>(`/api/pdks/ay?${p}`);
+  },
+  kapilar: () => api.get<{ id: number; ad: string; tanitildi: string }[]>("/api/pdks/kapilar"),
+  kapiTanit: (ad: string, qr_metni: string) => api.post<{ id: number; ad: string }>("/api/pdks/kapilar", { ad, qr_metni }),
+  kapiKaldir: (id: number) => api.delete<void>(`/api/pdks/kapilar/${id}`),
+};

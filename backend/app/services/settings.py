@@ -210,6 +210,10 @@ DEFAULTS: dict[str, Any] = {
     # uvicorn'un `--proxy-headers --forwarded-allow-ips` ayarıyla çözülür;
     # uygulama X-Forwarded-For'a kendisi bakmaz (güvenilmeyen başlık).
     "ofis_ag_listesi": [],
+    # PDKS (2026-12-16, K3): tek mesai + tolerans; servis SLA mesaisinden ayrı.
+    "pdks_mesai_baslangic": "08:30",
+    "pdks_mesai_bitis": "18:00",
+    "pdks_tolerans_dk": 10,
     # --- Eğitim ---------------------------------------------------------------
     "egitim_gozlem_basari_esigi_yuzde": 85,
     "egitim_rozet_sari_esigi_yuzde": 65,
@@ -299,6 +303,9 @@ AYAR_SINIRLARI: dict[str, tuple[str, Any, Any]] = {
     "erisim_girissiz_gun": ("tam", 7, 365),
     "servis_rapor_excel_azami_satir": ("tam", 1_000, 100_000),
     "ofis_ag_listesi": ("cidr_liste", None, None),
+    "pdks_mesai_baslangic": ("saat", None, None),
+    "pdks_mesai_bitis": ("saat", None, None),
+    "pdks_tolerans_dk": ("tam", 0, 120),
     "egitim_gozlem_basari_esigi_yuzde": ("tam", 1, 100),
     "egitim_rozet_sari_esigi_yuzde": ("tam", 1, 100),
     "egitim_duzeltici_termin_gun": ("tam", 1, 365),

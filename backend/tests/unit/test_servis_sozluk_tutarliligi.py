@@ -162,6 +162,8 @@ _OPERASYON_EKLERI = {"servis_tayin_suresi_kritik_gun", "servis_tayin_suresi_gun"
 _SERI_OKUTMA_EKLERI = {"servis_seri_okutma_zorunlu"}
 # KARARLAR 2026-12-11 K7/K8: servis teklif onay eşiği, cihaz tipine göre işçilik ücreti.
 _ATOLYE_TEKLIF_EKLERI = {"servis_teklif_onay_esigi", "atolye_iscilik_ucretleri"}
+# PDKS_KARARLAR 2026-12-16: mesai saatleri ve geç kalma toleransı.
+_PDKS_EKLERI = {"pdks_mesai_baslangic", "pdks_mesai_bitis", "pdks_tolerans_dk"}
 
 
 def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
@@ -176,6 +178,7 @@ def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
         | _OPERASYON_EKLERI
         | _SERI_OKUTMA_EKLERI
         | _ATOLYE_TEKLIF_EKLERI
+        | _PDKS_EKLERI
     )
     assert beklenen <= set(ayar.DEFAULTS)
     # Her yeni anahtar sınır tablosunda; tablo yalnız yeni anahtarları kapsar.
