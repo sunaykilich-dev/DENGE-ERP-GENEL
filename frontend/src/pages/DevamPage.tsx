@@ -6,14 +6,14 @@
  * - Kapılar sekmesi (`pdks.yonet`): kapıdaki QR'ı bir kez okutup tanıtır;
  *   metin saklanmaz, özeti eşleştirilir.
  */
-import { DeleteOutlined, QrcodeOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PrinterOutlined, QrcodeOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App, Button, Card, DatePicker, Form, Input, Popconfirm, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Card, Collapse, DatePicker, Form, Input, Modal, Popconfirm, QRCode, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useState } from "react";
 
 import type { ApiError } from "../api/client";
-import { DURUM_RENGI, pdksApi, type GunDurumu, type GunOzeti } from "../api/pdks";
+import { DURUM_RENGI, kapiQrAdresi, pdksApi, type GunDurumu, type GunOzeti, type PdksKapisi } from "../api/pdks";
 import { useAuth } from "../auth/AuthContext";
 import KameraOkuyucu from "../components/barkod/KameraOkuyucu";
 
@@ -132,12 +132,90 @@ function DevamTablosu() {
   );
 }
 
+/** Kapıya asılacak QR sayfasını yeni pencerede açıp yazdırır (A5, tek sayfa). */
+function qrYazdir(kapiAdi: string, kanvas: HTMLCanvasElement | null) {
+  if (!kanvas) return;
+  const resim = kanvas.toDataURL("image/png");
+  const w = window.open("", "_blank", "width=720,height=960");
+  if (!w) return;
+  const kacis = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+  w.document.write(`<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>${kacis(kapiAdi)} — PDKS QR</title>
+<style>
+@page { size: A5 portrait; margin: 12mm; }
+body { font-family: Archivo, Arial, sans-serif; text-align: center; color: #1b2a4a; margin: 0; }
+.logo { height: 64px; margin: 8mm 0 6mm; }
+.qr { width: 92mm; height: 92mm; image-rendering: pixelated; }
+h1 { font-size: 20pt; margin: 6mm 0 2mm; }
+p { font-size: 13pt; margin: 2mm 0; }
+.kapi { font-size: 11pt; color: #5b6b86; margin-top: 6mm; }
+</style></head><body>
+<img class="logo" src="${window.location.origin}/brand/denge-grup.svg" alt="">
+<div><img class="qr" src="${resim}" alt="QR"></div>
+<h1>İşe giriş ve çıkışta okutun</h1>
+<p>Telefonunuzun kamerasını QR'a tutun, açılan ERP sayfasında düğmeye dokunun.</p>
+<div class="kapi">${kacis(kapiAdi)}</div>
+<script>window.onload = () => { window.print(); };</script>
+</body></html>`);
+  w.document.close();
+}
+
+function KapiQrPenceresi({ kapi, onKapat }: { kapi: PdksKapisi | null; onKapat: () => void }) {
+  const adres = kapi?.qr_kodu ? kapiQrAdresi(kapi.qr_kodu) : "";
+  return (
+    <Modal
+      open={!!kapi}
+      title={kapi ? `${kapi.ad} — kapı QR'ı` : ""}
+      onCancel={onKapat}
+      footer={[
+        <Button key="k" onClick={onKapat}>
+          Kapat
+        </Button>,
+        <Button
+          key="y"
+          type="primary"
+          icon={<PrinterOutlined />}
+          onClick={() => kapi && qrYazdir(kapi.ad, document.querySelector<HTMLCanvasElement>("#pdks-kapi-qr canvas"))}
+        >
+          Yazdır
+        </Button>,
+      ]}
+    >
+      {kapi && (
+        <Space orientation="vertical" align="center" style={{ width: "100%" }}>
+          <div id="pdks-kapi-qr">
+            <QRCode value={adres} size={260} type="canvas" errorLevel="M" bordered={false} />
+          </div>
+          <Typography.Text type="secondary" copyable={{ text: adres }} style={{ fontSize: 12 }}>
+            {adres}
+          </Typography.Text>
+          <Typography.Paragraph type="secondary" style={{ textAlign: "center", marginBottom: 0 }}>
+            Telefonun kendi kamerasıyla okutulunca ERP açılır; kişi oturum açıksa tek dokunuşla giriş ya da çıkış yapar.
+            ERP'deki Mesai düğmesinden okutmak da çalışır.
+          </Typography.Paragraph>
+        </Space>
+      )}
+    </Modal>
+  );
+}
+
 function Kapilar() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [form] = Form.useForm<{ ad: string; qr: string }>();
+  const [yeniForm] = Form.useForm<{ ad: string }>();
   const [kamera, setKamera] = useState(false);
+  const [gosterilen, setGosterilen] = useState<PdksKapisi | null>(null);
   const liste = useQuery({ queryKey: ["pdks-kapilar"], queryFn: pdksApi.kapilar });
+  const olustur = useMutation({
+    mutationFn: (ad: string) => pdksApi.kapiOlustur(ad),
+    onSuccess: (k) => {
+      message.success(`${k.ad} için QR oluşturuldu`);
+      yeniForm.resetFields();
+      void qc.invalidateQueries({ queryKey: ["pdks-kapilar"] });
+      setGosterilen({ id: k.id, ad: k.ad, qr_kodu: k.qr_kodu, tanitildi: new Date().toISOString() });
+    },
+    onError: (e: ApiError) => void message.error(e.message),
+  });
   const tanit = useMutation({
     mutationFn: (v: { ad: string; qr: string }) => pdksApi.kapiTanit(v.ad, v.qr),
     onSuccess: (k) => {
@@ -154,45 +232,78 @@ function Kapilar() {
   });
 
   return (
-    <Space orientation="vertical" style={{ width: "100%" }}>
-      <Alert
-        type="info"
-        showIcon
-        title="Kapıdaki QR'ı bir kez okutup tanıtın. Personel aynı QR'ı Mesai düğmesinden okuttuğunda giriş-çıkış o kapıya yazılır. Ofis ağı dışından okutulan kayıtlar işaretlenir (Ayarlar › Erişim yeri)."
-      />
-      <Form form={form} layout="inline" onFinish={(v) => tanit.mutate(v)}>
-        <Form.Item name="ad" rules={[{ required: true, min: 2, message: "Kapı adı" }]}>
-          <Input placeholder="Kapı adı (ör. Merkez ofis giriş)" style={{ width: 240 }} maxLength={80} />
-        </Form.Item>
-        <Form.Item name="qr" rules={[{ required: true, message: "QR'ı okutun" }]}>
-          <Input.Password
-            placeholder="QR içeriği"
-            style={{ width: 220 }}
-            visibilityToggle
-            addonAfter={<QrcodeOutlined onClick={() => setKamera(true)} aria-label="Kamerayla okut" />}
-          />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" loading={tanit.isPending}>
-          Tanıt
-        </Button>
-      </Form>
+    <Space orientation="vertical" style={{ width: "100%" }} size="middle">
+      <Card size="small" title="Yeni kapı QR'ı (telefon kamerasıyla okutulur)">
+        <Typography.Paragraph type="secondary">
+          ERP bu kapı için bir QR üretir; yazdırıp kapıya asın. Personel telefonunun kamerasıyla okuttuğunda ERP açılır,
+          günün ilk okutması mesai başlangıcı, sonraki mesai bitişi olur. Ofis ağı dışından okutulan kayıtlar işaretlenir
+          (Ayarlar › Erişim yeri).
+        </Typography.Paragraph>
+        <Form form={yeniForm} layout="inline" onFinish={(v) => olustur.mutate(v.ad)}>
+          <Form.Item name="ad" rules={[{ required: true, min: 2, message: "Kapı adı" }]}>
+            <Input placeholder="Kapı adı (ör. Merkez ofis giriş)" style={{ width: 260 }} maxLength={80} />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" icon={<QrcodeOutlined />} loading={olustur.isPending}>
+            QR oluştur
+          </Button>
+        </Form>
+      </Card>
       <Table
         size="small"
         rowKey="id"
         loading={liste.isLoading}
         dataSource={liste.data ?? []}
         pagination={false}
-        locale={{ emptyText: "Henüz kapı tanıtılmadı" }}
+        locale={{ emptyText: "Henüz kapı yok" }}
         columns={[
           { title: "Kapı", dataIndex: "ad" },
-          { title: "Tanıtıldı", dataIndex: "tanitildi", render: (v: string) => dayjs(v).format("DD.MM.YYYY") },
+          {
+            title: "QR",
+            key: "tur",
+            render: (_: unknown, r: PdksKapisi) =>
+              r.qr_kodu ? <Tag color="blue">ERP QR'ı · kamerayla</Tag> : <Tag>Mevcut QR · yalnız ERP içinden</Tag>,
+          },
+          { title: "Eklendi", dataIndex: "tanitildi", render: (v: string) => dayjs(v).format("DD.MM.YYYY") },
           {
             title: "",
             key: "x",
-            render: (_: unknown, r: { id: number; ad: string }) => (
-              <Popconfirm title={`${r.ad} kaldırılsın mı?`} onConfirm={() => kaldir.mutate(r.id)}>
-                <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="Kaldır" />
-              </Popconfirm>
+            align: "right",
+            render: (_: unknown, r: PdksKapisi) => (
+              <Space size={4}>
+                {r.qr_kodu && (
+                  <Button size="small" icon={<PrinterOutlined />} onClick={() => setGosterilen(r)}>
+                    QR / Yazdır
+                  </Button>
+                )}
+                <Popconfirm title={`${r.ad} kaldırılsın mı? Kapıdaki QR artık kabul edilmez.`} onConfirm={() => kaldir.mutate(r.id)}>
+                  <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label="Kaldır" />
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+      />
+      <Collapse
+        size="small"
+        items={[
+          {
+            key: "mevcut",
+            label: "Kapıdaki mevcut QR'ı tanıt (yalnız ERP'deki Mesai düğmesinden okutulur)",
+            children: (
+              <Form form={form} layout="inline" onFinish={(v) => tanit.mutate(v)}>
+                <Form.Item name="ad" rules={[{ required: true, min: 2, message: "Kapı adı" }]}>
+                  <Input placeholder="Kapı adı" style={{ width: 220 }} maxLength={80} />
+                </Form.Item>
+                <Form.Item name="qr" rules={[{ required: true, message: "QR'ı okutun" }]}>
+                  <Space.Compact>
+                    <Input.Password placeholder="QR içeriği" style={{ width: 200 }} visibilityToggle />
+                    <Button icon={<QrcodeOutlined />} onClick={() => setKamera(true)} aria-label="Kamerayla okut" />
+                  </Space.Compact>
+                </Form.Item>
+                <Button htmlType="submit" loading={tanit.isPending}>
+                  Tanıt
+                </Button>
+              </Form>
             ),
           },
         ]}
@@ -206,6 +317,7 @@ function Kapilar() {
           form.setFieldValue("qr", m);
         }}
       />
+      <KapiQrPenceresi kapi={gosterilen} onKapat={() => setGosterilen(null)} />
     </Space>
   );
 }

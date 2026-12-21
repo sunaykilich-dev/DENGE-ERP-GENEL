@@ -6,6 +6,9 @@ Kilitlenenler:
 - QR: tanıtılmamış kod 400; tanıtılmış kapıyla kaynak QR ve kapı adı.
   Ofis ağı listesi doluyken dışarıdan okutulan QR "DIS" işaretlenir (engellenmez).
 - Kapı tanıtmak `pdks.yonet` ister; aynı QR iki kez tanıtılamaz.
+- ERP'nin ürettiği kapı QR'ı (19 Ara): kod sunucuda üretilir; telefon kamerası
+  sayfası kodu, ERP içi okuyucu tam adresi gönderir, ikisi de aynı kapıya düşer;
+  günün ilk okutması giriş, sonraki çıkış. Kaldırılan kapının QR'ı reddedilir.
 - Gün özeti: tolerans sınırı (08:40 geç değil, 08:41 geç), dünkü çıkışsız gün
   CIKIS_YOK, hafta sonu kaydı MESAI_DISI.
 - Görünürlük: kişi kendini, yönetici bağlısını, İK herkesi; başkası 404.
@@ -117,6 +120,58 @@ async def test_kapi_qr_tanit_ve_okut(client, db, ortam):
     ay = (await client.get("/api/pdks/ay?yil=2026&ay=12")).json()
     gun = next(g for g in ay["gunler"] if g["gun"] == "2026-12-14")
     assert gun["ofis_disi_qr"] is True
+
+
+async def test_erp_kapi_qr_kamera_ile_giris_cikis(client, ortam):
+    client.clock.set(PAZARTESI)
+    await _giris(client, "calisan")
+    assert (await client.post("/api/pdks/kapilar/yeni-qr", json={"ad": "Kapı"})).status_code == 403
+    await client.post("/api/auth/logout")
+
+    await _giris(client, "ik_uzmani")
+    cevap = await client.post("/api/pdks/kapilar/yeni-qr", json={"ad": "Merkez giriş"})
+    assert cevap.status_code == 201, cevap.text
+    kapi = cevap.json()
+    kod = kapi["qr_kodu"]
+    assert kod and len(kod) >= 16
+    liste = (await client.get("/api/pdks/kapilar")).json()
+    assert [k["qr_kodu"] for k in liste] == [kod]
+    await client.post("/api/auth/logout")
+
+    # Telefon kamerası: /pdks/okut?k=KOD sayfası kodu gönderir → giriş.
+    await _hazir(client, "calisan")
+    bugun = (await client.get("/api/pdks/bugun")).json()
+    assert bugun["sonraki_yon"] == "GIRIS"
+    giris = await _bas(client, "GIRIS", qr_metni=kod)
+    assert giris.status_code == 201, giris.text
+    assert giris.json()["kaynak"] == "QR" and giris.json()["kapi"] == "Merkez giriş"
+
+    # Akşam ERP içi okuyucu tam adresi okur → çıkış, aynı kapı.
+    await _saat(client, _an(14, 18, 5))
+    assert (await client.get("/api/pdks/bugun")).json()["sonraki_yon"] == "CIKIS"
+    adres = f"https://erp.ornek.test/pdks/okut?k={kod}"
+    cikis = await _bas(client, "CIKIS", qr_metni=adres)
+    assert cikis.status_code == 201, cikis.text
+    assert cikis.json()["yon"] == "CIKIS" and cikis.json()["kapi"] == "Merkez giriş"
+
+    # Kaldırılan kapının QR'ı artık tanınmaz.
+    await client.post("/api/auth/logout")
+    await _giris(client, "ik_uzmani")
+    assert (await client.delete(f"/api/pdks/kapilar/{kapi['id']}")).status_code == 204
+    await client.post("/api/auth/logout")
+    await _giris(client, "calisan")
+    await _saat(client, _an(15, 8, 20))
+    assert (await _bas(client, "GIRIS", qr_metni=kod)).status_code == 400
+
+
+def test_qr_cozumle():
+    from app.services.pdks import qr_cozumle
+
+    assert qr_cozumle(" https://erp.x/pdks/okut?k=ABC123 ") == "ABC123"
+    assert qr_cozumle("https://erp.x/pdks/okut?k=ABC&z=1") == "ABC"
+    assert qr_cozumle("1744357433951x883469653453832200") == "1744357433951x883469653453832200"
+    assert qr_cozumle("https://baska.site/giris?k=ABC") == "https://baska.site/giris?k=ABC"
+    assert qr_cozumle("https://erp.x/pdks/okut") == "https://erp.x/pdks/okut"
 
 
 @pytest.mark.parametrize("dakika,durum,gec", [(40, "TAM", 0), (41, "GEC", 11)])

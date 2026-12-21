@@ -36,10 +36,16 @@ def _in(kolon: str, degerler: tuple[str, ...]) -> str:
 
 class PdksKapisi(Base, PkMixin, TimestampMixin, ActorMixin):
     __tablename__ = "pdks_kapilari"
-    __table_args__ = (UniqueConstraint("qr_ozeti", name="uq_pdks_kapi_qr_ozeti"),)
+    __table_args__ = (
+        UniqueConstraint("qr_ozeti", name="uq_pdks_kapi_qr_ozeti"),
+        UniqueConstraint("qr_kodu", name="uq_pdks_kapi_qr_kodu"),
+    )
 
     ad: Mapped[str] = mapped_column(String(80))
     qr_ozeti: Mapped[str] = mapped_column(String(64))
+    # ERP'nin ürettiği QR'da kapı kodu (yeniden yazdırmak için düz); dışarıdan
+    # tanıtılan QR'da boş. Bkz. fdr000000001.
+    qr_kodu: Mapped[str | None] = mapped_column(String(40))
     aktif: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
 
 

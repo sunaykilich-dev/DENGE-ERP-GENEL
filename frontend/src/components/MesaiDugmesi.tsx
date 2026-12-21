@@ -15,7 +15,7 @@ import KameraOkuyucu from "./barkod/KameraOkuyucu";
 
 const { Text, Paragraph } = Typography;
 
-function Aydinlatma({ acik, kapat, okundu }: { acik: boolean; kapat: () => void; okundu: () => void }) {
+export function Aydinlatma({ acik, kapat, okundu }: { acik: boolean; kapat: () => void; okundu: () => void }) {
   const metin = useQuery({ queryKey: ["pdks-aydinlatma"], queryFn: pdksApi.aydinlatma, enabled: acik });
   const oku = useMutation({ mutationFn: pdksApi.aydinlatmaOkudum, onSuccess: okundu });
   return (

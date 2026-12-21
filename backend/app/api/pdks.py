@@ -6,6 +6,7 @@
 - `GET /api/pdks/ay?yil&ay&kisi_id`: aylık gün özetleri (K5 kapsamı).
 - `GET /api/pdks/kisiler`: görebildiğim kişiler (kendim, ekibim, İK'ya hepsi).
 - `GET/POST/DELETE /api/pdks/kapilar`: kapı QR'ı (`pdks.yonet`).
+- `POST /api/pdks/kapilar/yeni-qr`: ERP adresli kapı QR'ı üretir (telefon kamerası; `pdks.yonet`).
 """
 
 from typing import Annotated, Any, Literal
@@ -35,6 +36,10 @@ class BasisIn(BaseModel):
     yon: Literal["GIRIS", "CIKIS"]
     qr_metni: str | None = Field(default=None, max_length=2000)
     konum: KonumIn | None = None
+
+
+class YeniKapiIn(BaseModel):
+    ad: str = Field(min_length=2, max_length=80)
 
 
 class KapiIn(BaseModel):
@@ -137,7 +142,13 @@ async def ay(
 @router.get("/kapilar")
 async def kapilar(db: DbDep, user: Yonetici) -> list[dict[str, Any]]:
     return [
-        {"id": k.id, "ad": k.ad, "tanitildi": k.created_at.isoformat()}
+        {
+            "id": k.id,
+            "ad": k.ad,
+            "tanitildi": k.created_at.isoformat(),
+            # ERP'nin ürettiği QR'da kod (yazdırma); dışarıdan tanıtılanda null.
+            "qr_kodu": k.qr_kodu,
+        }
         for k in await svc.kapilar(db)
     ]
 
@@ -152,6 +163,19 @@ async def kapi_tanit(govde: KapiIn, request: Request, db: DbDep, user: Yonetici)
         raise _hata(exc) from exc
     await db.commit()
     return {"id": kapi.id, "ad": kapi.ad}
+
+
+@router.post("/kapilar/yeni-qr", status_code=status.HTTP_201_CREATED)
+async def kapi_olustur(
+    govde: YeniKapiIn, request: Request, db: DbDep, user: Yonetici
+) -> dict[str, Any]:
+    """Telefon kamerasıyla okutulacak, ERP adresli yeni kapı QR'ı."""
+    try:
+        kapi = await svc.kapi_olustur(db, user, ad=govde.ad, ip=client_ip(request))
+    except svc.PdksHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"id": kapi.id, "ad": kapi.ad, "qr_kodu": kapi.qr_kodu}
 
 
 @router.delete("/kapilar/{kapi_id}", status_code=status.HTTP_204_NO_CONTENT)

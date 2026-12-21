@@ -6,6 +6,9 @@ Kararlar: `.yerel_notlar/PDKS_KARARLAR_2026-12-16.md` (K1–K8).
   (ofiste, telefon kamerasıyla). Kartlı cihazın ve bugünkü QR sisteminin
   kayıtları örnek dosyalar gelince `kaynak=CIHAZ` ile aktarılacak (K8).
 - QR metni saklanmaz; SHA-256 özeti tanıtılmış bir kapıyla eşleşmeli.
+- ERP'nin ürettiği kapı QR'ı (19 Ara): içinde `<erp>/pdks/okut?k=<kod>` adresi
+  var; telefonun kendi kamerası okuyunca ERP açılır. ERP içinden okutulursa da
+  adresteki kod alınır (`qr_cozumle`), ikisi aynı kapıya düşer.
 - Her kayda ağ etiketi düşer: `ofis_ag_listesi` doluysa OFIS/DIS, boşsa
   BILINMIYOR. Ofis ağı dışı QR engellenmez, raporda işaretlenir.
 - Konum yalnız basış anında, alınamazsa engellemez (K7).
@@ -15,10 +18,12 @@ Kararlar: `.yerel_notlar/PDKS_KARARLAR_2026-12-16.md` (K1–K8).
 
 import calendar
 import hashlib
+import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,8 +79,22 @@ class PdksHatasi(Exception):
         self.neden = neden
 
 
+OKUT_YOLU = "/pdks/okut"
+
+
+def qr_cozumle(metin: str) -> str:
+    """ERP kapı adresinden (`…/pdks/okut?k=KOD`) kodu çıkarır; değilse metnin kendisi."""
+    t = metin.strip()
+    if OKUT_YOLU in t and "://" in t:
+        sorgu = parse_qs(urlsplit(t).query)
+        kod = (sorgu.get("k") or [""])[0].strip()
+        if kod:
+            return kod
+    return t
+
+
 def qr_ozeti(metin: str) -> str:
-    return hashlib.sha256(metin.strip().encode()).hexdigest()
+    return hashlib.sha256(qr_cozumle(metin).encode()).hexdigest()
 
 
 # ---------------------------------------------------------------- kapılar
@@ -108,6 +127,31 @@ async def kapi_tanit(
     await db.flush()
     await audit.log(
         db, "pdks_kapi", "tanit", entity_id=kapi.id, new_value={"ad": ad}, user_id=aktor.id, ip=ip
+    )
+    return kapi
+
+
+async def kapi_olustur(
+    db: AsyncSession, aktor: User, *, ad: str, ip: str | None = None
+) -> PdksKapisi:
+    """ERP adresli yeni kapı QR'ı: kodu sunucu üretir, kapıya yazdırılır."""
+    ad = ad.strip()
+    if len(ad) < 2:
+        raise PdksHatasi("Kapı adı en az iki harf olmalı.")
+    kod = secrets.token_urlsafe(12)
+    kapi = PdksKapisi(
+        ad=ad, qr_ozeti=qr_ozeti(kod), qr_kodu=kod, created_by=aktor.id, updated_by=aktor.id
+    )
+    db.add(kapi)
+    await db.flush()
+    await audit.log(
+        db,
+        "pdks_kapi",
+        "olustur",
+        entity_id=kapi.id,
+        new_value={"ad": ad},
+        user_id=aktor.id,
+        ip=ip,
     )
     return kapi
 

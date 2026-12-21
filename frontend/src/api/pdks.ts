@@ -65,6 +65,19 @@ export function aydinlatmaGerekli(e: unknown): boolean {
   return d?.detail?.neden === "AYDINLATMA_GEREKLI";
 }
 
+export interface PdksKapisi {
+  id: number;
+  ad: string;
+  tanitildi: string;
+  /** ERP'nin ürettiği QR'da kapı kodu; dışarıdan tanıtılan QR'da null. */
+  qr_kodu: string | null;
+}
+
+/** Telefon kamerasıyla okutulan kapı QR'ının adresi (bu ERP'nin kökünden). */
+export function kapiQrAdresi(kod: string): string {
+  return `${window.location.origin}/pdks/okut?k=${encodeURIComponent(kod)}`;
+}
+
 export const pdksApi = {
   bugun: () => api.get<Bugun>("/api/pdks/bugun"),
   /** Konum basış anında bir kez okunur; alınamazsa kayıt yine yapılır (K7). */
@@ -80,7 +93,8 @@ export const pdksApi = {
     if (kisi_id) p.set("kisi_id", String(kisi_id));
     return api.get<AyOzeti>(`/api/pdks/ay?${p}`);
   },
-  kapilar: () => api.get<{ id: number; ad: string; tanitildi: string }[]>("/api/pdks/kapilar"),
+  kapilar: () => api.get<PdksKapisi[]>("/api/pdks/kapilar"),
+  kapiOlustur: (ad: string) => api.post<{ id: number; ad: string; qr_kodu: string }>("/api/pdks/kapilar/yeni-qr", { ad }),
   kapiTanit: (ad: string, qr_metni: string) => api.post<{ id: number; ad: string }>("/api/pdks/kapilar", { ad, qr_metni }),
   kapiKaldir: (id: number) => api.delete<void>(`/api/pdks/kapilar/${id}`),
 };

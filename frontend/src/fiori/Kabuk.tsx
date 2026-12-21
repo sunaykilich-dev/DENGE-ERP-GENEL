@@ -237,6 +237,11 @@ function HizliOlustur({ mobil }: { mobil: boolean }) {
   );
 }
 
+/** Katalogda ve menüde olmayan sayfaların başlığı (kırıntı ve sekme adı). */
+const KATALOG_DISI_BASLIKLAR: Record<string, string> = {
+  "/pdks/okut": "Giriş-çıkış",
+};
+
 export default function Kabuk() {
   const { kullanici, cikisYap, yetkili } = useAuth();
   const { aktif: aktifSirket, menuBirimleri, yukleniyor: sirketYukleniyor } = useSirket();
@@ -286,7 +291,8 @@ export default function Kabuk() {
   const kpi = new URLSearchParams(konum.search).get("kpi");
   const kpiAdi = kpi && !aktif?.yaprak.yol.includes(`kpi=${kpi}`) ? KPI_ADLARI[kpi] : undefined;
   // Menüde yaprağı olmayan sayfa (kişisel sayfalar) başlığını katalogdan alır.
-  const sayfaBasligi = kpiAdi ?? aktif?.yaprak.baslik ?? yoldanUygulama(konum.pathname)?.baslik ?? "Denge ERP";
+  const sayfaBasligi =
+    kpiAdi ?? aktif?.yaprak.baslik ?? yoldanUygulama(konum.pathname)?.baslik ?? KATALOG_DISI_BASLIKLAR[konum.pathname] ?? "Denge ERP";
 
   // Etkin sayfa: başlık ve bölümünün açık olması.
   // Tayin bekleyen iş varsa sekme başlığı sayıyla başlar: "(3) … – Denge ERP".
