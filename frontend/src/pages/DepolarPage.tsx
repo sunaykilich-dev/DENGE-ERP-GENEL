@@ -4,7 +4,8 @@
  * - Lokasyon = fiziksel yer (Küçükbakkalköy, Ümraniye Şerif Ali, Yalova).
  * - Alt stok = lokasyon × şirket × amaç (Satış, Kiralık, Servis parça, Demo,
  *   İkinci el). Liste, kullanıcının GÖRDÜĞÜ alt stoklardır (sunucuda tek kural).
- * - Tanım (lokasyon, alt stok açma, ad/aktiflik) yalnız `sistem.ayar`.
+ * - Lokasyon tanımı `sistem.ayar`. Alt stok açma/düzenleme `sistem.ayar` ya da
+ *   `depo.tanim` (2026-12-21; bu izinle yalnız kendi birimlerinde).
  *   Teknisyen araç deposu Yedek Parça → Depolar'dan açılır.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,7 +45,9 @@ const ARAC_GRUBU = "__arac__";
 
 export default function DepolarPage() {
   const { yetkili } = useAuth();
+  // Lokasyon tanımı yalnız sistem.ayar; alt stok depo.tanim ile de (kendi biriminde).
   const tanimci = yetkili("sistem.ayar");
+  const altStokTanimci = tanimci || yetkili("depo.tanim");
   const qc = useQueryClient();
   const [pasifler, setPasifler] = useState(false);
   const [pencere, setPencere] = useState<null | "lokasyon" | "altstok">(null);
@@ -86,7 +89,7 @@ export default function DepolarPage() {
       width: 140,
       render: (v: Amac) => <Tag color={AMAC_RENKLERI[v]}>{AMAC_ADLARI[v] ?? v}</Tag>,
     },
-    ...(tanimci
+    ...(altStokTanimci
       ? [
           {
             title: "",
@@ -137,13 +140,11 @@ export default function DepolarPage() {
             <span>Pasifleri göster</span>
           </Space>
           <ExcelDugmesi yol="/api/alt-stoklar/liste.xlsx" suzgec={{ pasifler }} />
-          {tanimci && (
-            <>
-              <Button onClick={() => setPencere("lokasyon")}>Yeni lokasyon</Button>
-              <Button type="primary" onClick={() => setPencere("altstok")}>
-                Yeni alt stok
-              </Button>
-            </>
+          {tanimci && <Button onClick={() => setPencere("lokasyon")}>Yeni lokasyon</Button>}
+          {altStokTanimci && (
+            <Button type="primary" onClick={() => setPencere("altstok")}>
+              Yeni alt stok
+            </Button>
           )}
         </Space>
       </Space>
@@ -270,10 +271,15 @@ function AltStokPenceresi({
   bitti: () => void;
 }) {
   const { message } = App.useApp();
-  const { aktifBirimler } = useSirket();
+  const { aktifBirimler, menuBirimleri } = useSirket();
+  const { yetkili } = useAuth();
   const [form] = Form.useForm();
   const birim = Form.useWatch("birim", form) as string | undefined;
-  const birimler = BIRIM_KODLARI.filter((b) => !aktifBirimler || aktifBirimler.has(b));
+  // depo.tanim (sistem.ayar yok): yalnız kullanıcının kendi birimleri (sunucu da denetler).
+  const kendiBirimi = !yetkili("sistem.ayar");
+  const birimler = BIRIM_KODLARI.filter(
+    (b) => (!aktifBirimler || aktifBirimler.has(b)) && (!kendiBirimi || !menuBirimleri || menuBirimleri.has(b)),
+  );
   const amaclar = (Object.keys(AMAC_ADLARI) as Amac[]).filter(
     (a) => !birim || !MOBILITE_BIRIMLERI.includes(birim) || a === "SATIS" || a === "DEMO",
   );

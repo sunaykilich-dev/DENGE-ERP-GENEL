@@ -324,6 +324,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Personel Zimmeti",
         "Personele zimmet verir, iade alır, bütün zimmetleri görür",
     ),
+    # 2026-12-21 sahip isteği (migration fdr000000002): alt depo açma
+    # `sistem.ayar` (Parametreler) vermeden. Lokasyon tanımı yine sistem.ayar.
+    "depo.tanim": (
+        "Depo",
+        "Alt stok (alt depo) açar; adını, lokasyonunu ve aktifliğini değiştirir",
+    ),
     # PDKS 2026-12-16 (migration fdq000000001): herkes kendi giriş-çıkışını
     # izinsiz basar ve görür; bu izin kapı QR'ı ve herkesin devamı içindir.
     "pdks.yonet": (
@@ -1038,6 +1044,12 @@ ROLES["SAHA_OPERASYON_LIDERI"] = (
     "Saha ve Operasyon Takım Lideri",
     tuple(sorted({*ROLES["SERVIS_SEF"][1], *ROLES["SERVIS_OPERASYON"][1]})),
     SCOPE_OWN_UNITS,
+)
+# 2026-12-21: lider kendi biriminde alt depo açar (yalnız lider; şef/operasyon değil).
+ROLES["SAHA_OPERASYON_LIDERI"] = (
+    ROLES["SAHA_OPERASYON_LIDERI"][0],
+    (*ROLES["SAHA_OPERASYON_LIDERI"][1], "depo.tanim"),
+    ROLES["SAHA_OPERASYON_LIDERI"][2],
 )
 
 # `takip.gor` (2026-11-09): `servis.gor` taşıyan her rolde VAR, saha

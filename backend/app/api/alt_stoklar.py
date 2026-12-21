@@ -3,7 +3,8 @@
 Alt stok = depo satırı: lokasyon × şirket (birimden) × amaç. Okuma, alt stok
 görüntüleyebilen herkese açıktır ama yalnız GÖRDÜĞÜ alt stoklar döner
 (`services/alt_stok.alt_stok_kosulu`, tek kural). Tanım (lokasyon ve alt stok
-açma, ad/aktiflik) `sistem.ayar`.
+açma, ad/aktiflik) `sistem.ayar`. Alt stok açma/düzenleme `depo.tanim` ile de
+yapılır (2026-12-21); o izinle yalnız kendi biriminde, lokasyon tanımı yok.
 
 - Teknisyen araç deposu burada açılmaz (Yedek Parça → Depolar; sahibi ve
   birimi orada denetlenir). Burada açılan her alt stok bir lokasyona bağlıdır.
@@ -39,11 +40,13 @@ from app.models.stock import DEPO_AMACLARI, amac_bayraklari
 from app.permissions import BIRIMLER, SIRKETLER
 from app.services import audit, liste_excel, sirketler
 from app.services.alt_stok import alt_stok_kosulu
+from app.services.teknik_servis import kapsam
 
 router = APIRouter(prefix="/api/alt-stoklar", tags=["alt-stok"])
 
 Okuyucu = Annotated[User, Depends(require_any_permission("cihaz.gor", "kiralama.gor", "parca.gor"))]
 Tanimci = Annotated[User, Depends(require_permission("sistem.ayar"))]
+AltStokTanimci = Annotated[User, Depends(require_any_permission("sistem.ayar", "depo.tanim"))]
 
 MOBILITE_BIRIMLERI = ("MOBILITE", "ARAC_TAKIP")
 _KOD = re.compile(r"^[A-Z0-9][A-Z0-9-]{0,19}$")
@@ -341,8 +344,15 @@ async def _aktif_lokasyon(db, lokasyon_id: int) -> DepoLokasyonu:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def alt_stok_ekle(
-    payload: AltStokIn, request: Request, db: DbDep, user: Tanimci
+    payload: AltStokIn, request: Request, db: DbDep, user: AltStokTanimci
 ) -> dict[str, Any]:
+    # `depo.tanim` ile yalnız kullanıcının kendi birimine alt stok açılır.
+    if not user.has("sistem.ayar") and kapsam.birim_disinda_mi(
+        user, payload.birim, birimsiz_gorunur=False
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Yalnız kendi biriminize alt stok açabilirsiniz"
+        )
     if payload.birim in MOBILITE_BIRIMLERI and payload.amac not in ("SATIS", "DEMO"):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
@@ -379,11 +389,17 @@ async def alt_stok_ekle(
 
 @router.patch("/{depo_id}")
 async def alt_stok_guncelle(
-    depo_id: int, payload: AltStokPatch, request: Request, db: DbDep, user: Tanimci
+    depo_id: int, payload: AltStokPatch, request: Request, db: DbDep, user: AltStokTanimci
 ) -> dict[str, Any]:
     depo = await db.scalar(select(Warehouse).where(Warehouse.id == depo_id, alt_stok_kosulu(user)))
     if depo is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alt stok bulunamadı")
+    if not user.has("sistem.ayar") and kapsam.birim_disinda_mi(
+        user, depo.birim, birimsiz_gorunur=False
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Yalnız kendi biriminizin alt stoğunu değiştirebilirsiniz"
+        )
     degisen = payload.model_dump(exclude_unset=True)
     eski = {"name": depo.name, "is_active": depo.is_active, "lokasyon_id": depo.lokasyon_id}
     if "name" in degisen:
