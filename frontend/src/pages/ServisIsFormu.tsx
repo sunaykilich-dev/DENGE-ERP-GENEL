@@ -324,11 +324,16 @@ export default function ServisIsFormu({
   // değil, cihaz satırında (Cihaz 1, 2 …) girilir.
   const satirdaSeri = !duzenleme && birim === "GUVENLIK" && !tekCihaz && turDegeri !== "ATOLYE" && !bakimFormlu;
   const cihazGruplari: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
-  // Güvenlik'te Bakım seçili kalmışsa (birim sonradan değiştiyse) temizlenir.
+  // Güvenlik bakımı Bakım Açılışı ekranında açılır (cari + tür/marka/model/adet →
+  // cihaz başına iş emri). 2026-12-21: Bakım listede görünür; Güvenlik'te seçilince
+  // (ya da Bakım menüsünden gelinince) o ekrana geçilir — ekran menüden kalktığı
+  // için (2026-12-15) başka yoldan ulaşılamıyordu.
   useEffect(() => {
-    if (!duzenleme && birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM")
-      form.setFieldValue("tur", undefined);
-  }, [birim, turDegeri, duzenleme, form]);
+    if (!duzenleme && birim === "GUVENLIK" && turDegeri === "PLANSIZ_BAKIM") {
+      onVazgec();
+      navigate("/bakim-acilisi");
+    }
+  }, [birim, turDegeri, duzenleme, onVazgec, navigate]);
   const elleGerekce = Form.useWatch("elle_gerekce", form);
   const tayinKisiler = Form.useWatch("tayin_kisiler", form);
   const tayinAdaylari = useQuery({
@@ -893,9 +898,7 @@ export default function ServisIsFormu({
       (t.ekrandan || t.kod === mevcut?.tur) &&
       (!yalnizKurulum || t.kod === KURULUM) &&
       // Birime özel tür (ör. Frekans Ayarlama: Telekom) yalnız o birim seçiliyken.
-      (!t.birimler || t.kod === mevcut?.tur || (!!birim && t.birimler.includes(birim))) &&
-      // 2026-12-04 sahip isteği: Güvenlik bakımı yalnız "Bakım Açılışı" sekmesinden açılır.
-      !(!duzenleme && birim === "GUVENLIK" && t.kod === "PLANSIZ_BAKIM"),
+      (!t.birimler || t.kod === mevcut?.tur || (!!birim && t.birimler.includes(birim))),
   );
 
   if (sozlukBekleniyor) {
