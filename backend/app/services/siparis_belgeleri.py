@@ -19,7 +19,7 @@ from sqlalchemy import select
 from app.models import Account, Irsaliye, Order, OrderLine, User
 from app.services import audit
 from app.services.belgeler import _sade, ayar_haritasi, firma_bilgisi
-from app.services.pdf import tl
+from app.services.pdf import para_isareti, tl
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -68,7 +68,7 @@ async def onay_baglami(db: AsyncSession, siparis: Order) -> dict[str, Any]:
             .order_by(OrderLine.sort_order, OrderLine.id)
         )
     ).all()
-    para = "₺" if siparis.currency == "TRY" else siparis.currency
+    para = para_isareti(siparis.currency)
     return {
         "siparis": siparis,
         "musteri": musteri,

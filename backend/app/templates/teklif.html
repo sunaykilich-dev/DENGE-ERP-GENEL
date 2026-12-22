@@ -228,9 +228,9 @@
       <tr>
         <td class="qty">{{ k.qty }}</td>
         <td class="desc">{{ k.description }}{% if k.iskonto_var %} (%{{ k.discount_pct }} iskonto){% endif %}</td>
-        <td class="unit">{{ k.unit_price }}</td>
+        <td class="unit">{{ k.unit_price }}&nbsp;{{ para }}</td>
         <td class="tax">%{{ k.vat_pct }}</td>
-        <td class="amt">{{ k.line_total }}</td>
+        <td class="amt">{{ k.line_total }}&nbsp;{{ para }}</td>
       </tr>
       {% endfor %}
       {# Form görünümünü korumak için en az 8 satır; referansta da boş satırlar var. #}
@@ -246,18 +246,18 @@
       {% if kur %}<p>Kur: {{ kur }}{% if kur_tarihi %} ({{ kur_tarihi }}){% endif %}</p>{% endif %}
     </div>
     <table class="s-totals">
-      <tr><td class="lbl">ARA TOPLAM</td><td class="box">{{ toplam.ara }}</td></tr>
+      <tr><td class="lbl">ARA TOPLAM</td><td class="box">{{ toplam.ara }}&nbsp;{{ para }}</td></tr>
       {% if toplam.iskonto_var %}
-      <tr><td class="lbl">İSKONTO</td><td class="box">{{ toplam.iskonto }}</td></tr>
+      <tr><td class="lbl">İSKONTO</td><td class="box">{{ toplam.iskonto }}&nbsp;{{ para }}</td></tr>
       {% endif %}
       {% if kdv_dokumu is defined and kdv_dokumu %}
       {% for d in kdv_dokumu %}
-      <tr><td class="lbl">KDV {{ d.oran }} <span class="mono">({{ d.matrah }})</span></td><td class="box">{{ d.kdv }}</td></tr>
+      <tr><td class="lbl">KDV {{ d.oran }} <span class="mono">({{ d.matrah }}&nbsp;{{ para }})</span></td><td class="box">{{ d.kdv }}&nbsp;{{ para }}</td></tr>
       {% endfor %}
       {% else %}
-      <tr><td class="lbl">SATIŞ VERGİSİ</td><td class="box">{{ toplam.kdv }}</td></tr>
+      <tr><td class="lbl">SATIŞ VERGİSİ</td><td class="box">{{ toplam.kdv }}&nbsp;{{ para }}</td></tr>
       {% endif %}
-      <tr class="grand"><td class="lbl">TOPLAM</td><td class="box">{{ toplam.genel }}</td></tr>
+      <tr class="grand"><td class="lbl">TOPLAM</td><td class="box">{{ toplam.genel }}&nbsp;{{ para }}</td></tr>
     </table>
   </div>
 

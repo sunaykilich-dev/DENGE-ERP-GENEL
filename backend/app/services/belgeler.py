@@ -19,7 +19,7 @@ from app.models import (
 )
 from app.permissions import MOBILITE_SIRKETI, SIRKETLER, VARSAYILAN_BIRIM_SIRKETLERI
 from app.services import settings as ayar_svc
-from app.services.pdf import pdf_uret_async, tl
+from app.services.pdf import para_isareti, pdf_uret_async, tl
 
 BELGE_TIPI_ADI = {
     "FATURA": "Fatura",
@@ -226,6 +226,7 @@ async def teklif_baglami(db: AsyncSession, teklif: Quote, versiyon: QuoteVersion
     return {
         "teklif": teklif,
         "versiyon": versiyon,
+        "para": para_isareti(versiyon.currency),
         "musteri": musteri,
         "adres": " ".join(filter(None, [adres.line, adres.district, adres.city]))
         if adres

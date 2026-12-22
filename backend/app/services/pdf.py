@@ -38,6 +38,17 @@ def tl(deger: Decimal | float | None) -> str:
 
 _env.filters["tl"] = tl
 
+# Belgede tutarın yanına basılan işaret; ekrandaki önizlemeyle aynı
+# (`frontend/src/pages/TeklifFormu.tsx` PARA_ISARETI). `tl()` yalnız sayıyı
+# biçimler, işareti ŞABLON basar (`{{ para }}`).
+PARA_ISARETI = {"TRY": "₺", "USD": "$", "EUR": "€", "GBP": "£"}
+
+
+def para_isareti(kod: str | None) -> str:
+    """Para birimi kodunun işareti; tanınmayan kod olduğu gibi yazılır."""
+    kod = (kod or "TRY").strip().upper()
+    return PARA_ISARETI.get(kod, kod)
+
 
 class PdfUretilemedi(RuntimeError):
     """WeasyPrint sistem bağımlılıkları yok."""
