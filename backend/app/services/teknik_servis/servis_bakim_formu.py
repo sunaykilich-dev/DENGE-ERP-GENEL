@@ -151,6 +151,8 @@ CIHAZ_TURLERI = {
 }
 FORMLU_TURLER = ("XRAY", "KAPI_DEDEKTORU")
 # Fiyat listesi 2025 (Güvenlik) modelleri: (tür, marka, model).
+# 2026-12-22 sahip isteği: GARRETT, CEIA ve HIKVISION da seçilir (modeller
+# üreticilerin ürün sayfalarından). Listede olmayan model ekranda elle yazılır.
 CIHAZ_KATALOGU: tuple[tuple[str, str, str], ...] = (
     *(
         ("XRAY", "POWERGUARD", m)
@@ -174,7 +176,27 @@ CIHAZ_KATALOGU: tuple[tuple[str, str, str], ...] = (
         ("KAPI_DEDEKTORU", "POWERGUARD", m)
         for m in ("PG-2000 KING", "PG-3000 KING", "PG-4000 KING", "PG-9001", "PG 1800 WP")
     ),
-    ("EL_DEDEKTORU", "GARRETT", "SUPER SCANNER"),
+    *(
+        ("KAPI_DEDEKTORU", "CEIA", m)
+        for m in ("HI-PE", "HI-PE PLUS", "PMD2 PLUS", "PMD2 PLUS ELLIPTIC", "SMD600 PLUS",
+                  "SMD601 PLUS", "OPENGATE")
+    ),
+    *(("KAPI_DEDEKTORU", "GARRETT", m) for m in ("PD 6500i", "MZ 6100", "PARAGON")),
+    *(
+        ("KAPI_DEDEKTORU", "HIKVISION", m)
+        for m in ("ISD-SMG1118L", "ISD-SMG1112L", "ISD-SMG212L", "ISD-SMG318LT-D", "NP-SG118")
+    ),
+    *(
+        ("XRAY", "HIKVISION", m)
+        for m in ("ISD-SC5030SA-2CL", "ISD-SC5030SA-ECL", "ISD-SC5030S-2CVL",
+                  "ISD-SC5030S-H2CVL", "ISD-SC6550D-4CVL", "ISD-SC100100S-4CVL",
+                  "ISD-SC100100D-4CVL")
+    ),
+    *(
+        ("EL_DEDEKTORU", "GARRETT", m)
+        for m in ("SUPER SCANNER", "SUPER SCANNER V", "SUPERWAND", "THD TACTICAL")
+    ),
+    *(("EL_DEDEKTORU", "CEIA", m) for m in ("PD240", "PD140E", "PD140N")),
     ("EL_DEDEKTORU", "POWERGUARD", "PD-900"),
     ("EL_DEDEKTORU", "DAHUA", "DH&PG - H001"),
     ("EL_DEDEKTORU", "DAHUA", "DH&PG - H002"),
