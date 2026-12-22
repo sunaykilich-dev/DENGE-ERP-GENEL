@@ -239,6 +239,15 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     ),
     # Yalnız ADMIN rolünde; ihtiyaç sahibine kişi bazlı gerekçeli istisna (KD-11).
     "maliyet.yaz": ("Özel", "Birim işçilik tarifesi, iş geliri ve diğer maliyet girer"),
+    # Yol harcırahı onayı ve kapanışı (2026-12-21): önce servis müdürü, sonra finans.
+    "harcirah.onayla": (
+        "Harcırah",
+        "Görevlendirmeyi müdür olarak onaylar ya da gerekçeyle geri çevirir",
+    ),
+    "harcirah.finans": (
+        "Harcırah",
+        "Görevlendirmeyi finans olarak onaylar; avans öder, masrafı kapatır ve öder",
+    ),
     # --- Saha / zaman ---------------------------------------------------------------
     "zaman.yaz": (
         "Saha / Zaman",
@@ -489,6 +498,8 @@ VEKALETE_KAPALI = YUKSEK_YETKILI_IZINLER | {
     "hakedis.ode",
     "tahsilat.yaz",
     "vekalet.ver",
+    "harcirah.onayla",
+    "harcirah.finans",
     # Bordro gizlidir (G10.8 maaş); "birkaç günlüğüne" başkasına açılmaz.
     "bordro.yonet",
 }
@@ -661,6 +672,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "isemri.gor",
             "hakedis.gor",
             "hakedis.ode",
+            "harcirah.finans",
             "teklif.gor",
             "siparis.gor",
             "abonelik.gor",
@@ -688,6 +700,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
         "Teknik Servis Müdürü",
         (
             "maliyet.gor",
+            "harcirah.onayla",
             "servis.gor",
             "servis.yaz",
             "servis.planla",
@@ -1012,6 +1025,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "hakedis.gor",
             "hakedis.onayla",
             "hakedis.ode",
+            "harcirah.finans",
             "teklif.gor",
             "siparis.gor",
             "abonelik.gor",

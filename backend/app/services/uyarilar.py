@@ -262,4 +262,98 @@ async def topla(db: AsyncSession, clock: Clock, user: User) -> UyariOzeti:
                 )
             )
 
+    ozet.uyarilar.extend(await _harcirah_uyarilari(db, clock, user))
     return ozet
+
+
+async def _harcirah_uyarilari(db: AsyncSession, clock: Clock, user: User) -> list[Uyari]:
+    """Yol harcırahı (2026-12-21): onay sırası, şefe gelen masraflar ve
+    personelin girmediği / iade edilen masrafı."""
+    from app.models import ServiceOrder, ServisGorevlendirme, ServisGorevlendirmeKisisi
+    from app.services.teknik_servis import kapsam
+    from app.services.teknik_servis.yerel_zaman import yerel_bugun
+
+    G, K = ServisGorevlendirme, ServisGorevlendirmeKisisi
+
+    async def _say(*kosul) -> int:
+        return await db.scalar(select(func.count()).select_from(G).where(*kosul)) or 0
+
+    sonuc: list[Uyari] = []
+    if user.has("harcirah.onayla"):
+        adet = await _say(G.durum == "MUDUR_ONAYINDA")
+        if adet:
+            sonuc.append(
+                Uyari(
+                    kod="harcirah.mudur",
+                    baslik="Onayınızı bekleyen yol görevlendirmesi",
+                    adet=adet,
+                    yol="/harcirah?sekme=tum&durum=MUDUR_ONAYINDA",
+                    onem="uyari",
+                )
+            )
+    if user.has("harcirah.finans"):
+        for durum, baslik in (
+            ("FINANS_ONAYINDA", "Finans onayı bekleyen yol görevlendirmesi"),
+            ("MASRAF_FINANSTA", "Kapanış bekleyen harcırah masrafı"),
+        ):
+            adet = await _say(G.durum == durum)
+            if adet:
+                sonuc.append(
+                    Uyari(
+                        kod=f"harcirah.{durum.lower()}",
+                        baslik=baslik,
+                        adet=adet,
+                        yol=f"/harcirah?sekme=tum&durum={durum}",
+                        onem="uyari",
+                    )
+                )
+    if user.has("servis.planla"):
+        # Herkesin masrafını gönderdiği, şefin kapanışa göndermesini bekleyenler.
+        hazir = (
+            await db.scalars(
+                select(G).where(
+                    G.durum == "ONAYLANDI",
+                    ~G.id.in_(select(K.gorevlendirme_id).where(K.masraf_gonderildi_at.is_(None))),
+                )
+            )
+        ).all()
+        adet = 0
+        for g in hazir:
+            so = await db.get(ServiceOrder, g.service_order_id)
+            if so is not None and not await kapsam.is_erisimi_yok_mu(db, user, so):
+                adet += 1
+        if adet:
+            sonuc.append(
+                Uyari(
+                    kod="harcirah.kapanisa_hazir",
+                    baslik="Masrafları gelen yol görevlendirmesi",
+                    adet=adet,
+                    yol="/harcirah?sekme=tum&durum=ONAYLANDI",
+                    aciklama="Herkes masrafını gönderdi; kontrol edip finansa gönderin.",
+                )
+            )
+    bekleyen = (
+        await db.execute(
+            select(K.iade_notu)
+            .join(G, G.id == K.gorevlendirme_id)
+            .where(
+                K.user_id == user.id,
+                G.durum == "ONAYLANDI",
+                K.masraf_gonderildi_at.is_(None),
+                (G.donus_tarihi < yerel_bugun(clock)) | K.iade_notu.is_not(None),
+            )
+        )
+    ).all()
+    if bekleyen:
+        iade = any(n for (n,) in bekleyen)
+        sonuc.append(
+            Uyari(
+                kod="harcirah.masrafim",
+                baslik="İade edilen harcırah masrafınız" if iade else "Yol masraflarınızı girin",
+                adet=len(bekleyen),
+                yol="/harcirah",
+                onem="uyari",
+                aciklama="Fişlerinizi ekleyip gönderin; gündelik kendiliğinden hesaplanır.",
+            )
+        )
+    return sonuc

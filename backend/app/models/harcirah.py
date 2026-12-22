@@ -55,6 +55,31 @@ TARIFE_KALEM_ADLARI = {
 
 GOREV_ULASIM_TURLERI = ("SIRKET_ARACI", "UCAK", "OTOBUS", "METRO", "YOK")
 
+# Onay ve kapanış akışı (2026-12-21, kararlar 2. adım).
+GOREV_DURUMLARI = (
+    "TASLAK",
+    "MUDUR_ONAYINDA",
+    "FINANS_ONAYINDA",
+    "ONAYLANDI",
+    "MASRAF_FINANSTA",
+    "KAPANDI",
+)
+GOREV_DURUM_ADLARI = {
+    "TASLAK": "Taslak",
+    "MUDUR_ONAYINDA": "Müdür onayında",
+    "FINANS_ONAYINDA": "Finans onayında",
+    "ONAYLANDI": "Onaylandı",
+    "MASRAF_FINANSTA": "Masraf finansta",
+    "KAPANDI": "Kapandı",
+}
+MASRAF_KALEMLERI = ("KONAKLAMA", "ULASIM", "YAKIT", "DIGER")
+MASRAF_KALEM_ADLARI = {
+    "KONAKLAMA": "Konaklama",
+    "ULASIM": "Ulaşım (bilet, taksi)",
+    "YAKIT": "Yakıt, otoyol, otopark",
+    "DIGER": "Diğer",
+}
+
 
 def _in(sutun: str, degerler: tuple[str, ...]) -> str:
     return f"{sutun} IN (" + ", ".join(f"'{d}'" for d in degerler) + ")"
@@ -135,6 +160,7 @@ class ServisGorevlendirme(Base, PkMixin, TimestampMixin, ActorMixin, VersionedMi
             "diger_tutar IS NULL OR diger_tutar = 0 OR diger_notu IS NOT NULL",
             name="ck_gorev_diger_notu",
         ),
+        CheckConstraint(_in("durum", GOREV_DURUMLARI), name="ck_gorev_durum"),
     )
 
     service_order_id: Mapped[int] = mapped_column(
@@ -158,6 +184,28 @@ class ServisGorevlendirme(Base, PkMixin, TimestampMixin, ActorMixin, VersionedMi
     ulasim_toplam: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     toplam: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     hesaplandi_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Onay ve kapanış (2026-12-21):
+    durum: Mapped[str] = mapped_column(
+        String(16), default="TASLAK", server_default="TASLAK", index=True
+    )
+    onaya_gonderildi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mudur_onaylayan_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    mudur_onay_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finans_onaylayan_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    finans_onay_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Son ret: gerekçe ve hangi adımda (Taslak'a ya da Onaylandı'ya dönüldü).
+    red_gerekcesi: Mapped[str | None] = mapped_column(String(300))
+    red_adimi: Mapped[str | None] = mapped_column(String(16))
+    red_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    kapanisa_gonderildi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    kapatan_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    kapandi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ServisGorevlendirmeKisisi(Base, PkMixin):
@@ -182,3 +230,51 @@ class ServisGorevlendirmeKisisi(Base, PkMixin):
     konaklama_birim: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     bilet: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     toplam: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    # Avans (finans onayından sonra; girildiğinde ödendi sayılır):
+    avans_tutari: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    avans_odendi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    avans_odeyen_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Gerçekleşen masraf: kişi gönderir, şef iade edebilir.
+    masraf_gonderildi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    iade_notu: Mapped[str | None] = mapped_column(String(300))
+    # Şefin kapanışta düzelttiği gün sayısı (boş = planlanan `gun`).
+    gercek_gun: Mapped[int | None] = mapped_column(Integer)
+    # Kapanış ödemesi / mahsup (finans):
+    odeme_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    odeme_yapan_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
+class HarcirahMasrafi(Base, PkMixin, TimestampMixin, ActorMixin):
+    """Personelin yolculukta yaptığı fişli masraf (gündelik hariç; o sabittir)."""
+
+    __tablename__ = "harcirah_masraflari"
+    __table_args__ = (
+        CheckConstraint(_in("kalem", MASRAF_KALEMLERI), name="ck_harcirah_masraf_kalem"),
+        CheckConstraint("tutar > 0", name="ck_harcirah_masraf_tutar"),
+        Index("ix_harcirah_masraf_gorev_kisi", "gorevlendirme_id", "user_id"),
+    )
+
+    gorevlendirme_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("servis_gorevlendirmeleri.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    kalem: Mapped[str] = mapped_column(String(12))
+    tarih: Mapped[date] = mapped_column(Date)
+    tutar: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    aciklama: Mapped[str | None] = mapped_column(String(300))
+    # Fiş (fotoğraf ya da PDF); yetim dosya temizliği `storage_path`'i kendiliğinden sayar.
+    storage_path: Mapped[str] = mapped_column(String(200))
+    mime_type: Mapped[str] = mapped_column(String(100))
+    dosya_adi: Mapped[str] = mapped_column(String(255))
+    boyut: Mapped[int] = mapped_column(Integer)
+    red_gerekcesi: Mapped[str | None] = mapped_column(String(300))
+    reddeden_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reddedildi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

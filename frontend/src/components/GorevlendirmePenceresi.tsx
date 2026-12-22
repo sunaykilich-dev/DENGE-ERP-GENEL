@@ -6,6 +6,10 @@
  * yazar ve tutar işin maliyetinde "Harcırah" olarak görünür.
  * Kurallar: gün = gece + 1; konaklama kişi/gece; şirket aracı km × km başı
  * maliyet (araç başına bir kez); bilet kişi başı.
+ *
+ * 2026-12-21: "Kaydet ve onaya gönder" → müdür → finans. Onaya giden kayıt
+ * kilitlenir; şef avans/masraf yokken geri alıp düzeltebilir. Onay, avans ve
+ * masraflar "Yol Harcırahı" ekranında (`/harcirah?g=…`).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,13 +27,17 @@ import {
   Space,
   Spin,
   Table,
+  Tag,
   Typography,
 } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { ApiError } from "../api/client";
 import {
+  DURUM_RENGI,
+  harcirahAkisApi,
   harcirahApi,
   type GorevGirdisi,
   type Hesap,
@@ -123,6 +131,7 @@ export default function GorevlendirmePenceresi({
     enabled: acik && !!birim,
   });
   const mevcut = kayit.data?.gorevlendirme ?? null;
+  const kilitli = !!mevcut && mevcut.durum !== "TASLAK";
 
   useEffect(() => {
     if (!acik || !kayit.data) return;
@@ -168,9 +177,18 @@ export default function GorevlendirmePenceresi({
   });
 
   const kaydet = useMutation({
-    mutationFn: (g: GorevGirdisi) => harcirahApi.kaydet(isId, g),
-    onSuccess: () => {
-      message.success("Görevlendirme ve harcırah kaydedildi");
+    mutationFn: async ({ g, onaya }: { g: GorevGirdisi; onaya: boolean }) => {
+      const k = await harcirahApi.kaydet(isId, g);
+      if (onaya) await harcirahAkisApi.onayaGonder(k.id);
+      return onaya;
+    },
+    onSuccess: (onaya) => {
+      message.success(
+        onaya
+          ? "Görevlendirme kaydedildi ve müdür onayına gönderildi"
+          : "Görevlendirme ve harcırah kaydedildi",
+      );
+      void qc.invalidateQueries({ queryKey: ["harcirah-akis"] });
       void qc.invalidateQueries({ queryKey: ["harcirah", "is", isId] });
       void qc.invalidateQueries({ queryKey: ["servis-maliyet"] });
       onKapat();
@@ -187,10 +205,20 @@ export default function GorevlendirmePenceresi({
     },
   });
 
-  const gonder = async () => {
+  const geriAl = useMutation({
+    mutationFn: () => harcirahAkisApi.geriAl(mevcut!.id),
+    onSuccess: () => {
+      message.success("Görevlendirme geri alındı; düzeltip yeniden onaya gönderebilirsiniz");
+      void qc.invalidateQueries({ queryKey: ["harcirah", "is", isId] });
+      void qc.invalidateQueries({ queryKey: ["harcirah-akis"] });
+    },
+    onError: (e) => message.error(hataMetni(e).mesaj),
+  });
+
+  const gonder = async (onaya: boolean) => {
     const v = await form.validateFields();
     const g = girdiyeCevir(v, mevcut?.version);
-    if (g) kaydet.mutate(g);
+    if (g) kaydet.mutate({ g, onaya });
   };
 
   const ulasim = degerler?.ulasim_turu;
@@ -205,31 +233,72 @@ export default function GorevlendirmePenceresi({
       size={760}
       destroyOnHidden
       extra={
-        <Space>
-          {mevcut && (
-            <Popconfirm
-              title="Görevlendirme silinsin mi?"
-              description="Tahmini harcırah işin maliyetinden düşer."
-              okText="Sil"
-              cancelText="Vazgeç"
-              onConfirm={() => sil.mutate()}
-            >
-              <Button danger loading={sil.isPending}>
-                Sil
-              </Button>
-            </Popconfirm>
-          )}
-          <Button type="primary" onClick={() => void gonder()} loading={kaydet.isPending}>
-            Kaydet
-          </Button>
-        </Space>
+        kilitli ? (
+          <Space>
+            <Tag color={DURUM_RENGI[mevcut.durum]}>{mevcut.durum_adi}</Tag>
+            {["MUDUR_ONAYINDA", "FINANS_ONAYINDA", "ONAYLANDI"].includes(mevcut.durum) && (
+              <Popconfirm
+                title="Görevlendirme geri alınsın mı?"
+                description="Onaylar silinir; düzeltip yeniden onaya göndermeniz gerekir."
+                okText="Geri al"
+                cancelText="Vazgeç"
+                onConfirm={() => geriAl.mutate()}
+              >
+                <Button loading={geriAl.isPending}>Geri al</Button>
+              </Popconfirm>
+            )}
+            <Link to={`/harcirah?g=${mevcut.id}`}>
+              <Button type="primary">Onay ve masraflar</Button>
+            </Link>
+          </Space>
+        ) : (
+          <Space>
+            {mevcut && (
+              <Popconfirm
+                title="Görevlendirme silinsin mi?"
+                description="Tahmini harcırah işin maliyetinden düşer."
+                okText="Sil"
+                cancelText="Vazgeç"
+                onConfirm={() => sil.mutate()}
+              >
+                <Button danger loading={sil.isPending}>
+                  Sil
+                </Button>
+              </Popconfirm>
+            )}
+            <Button onClick={() => void gonder(false)} loading={kaydet.isPending}>
+              Kaydet
+            </Button>
+            <Button type="primary" onClick={() => void gonder(true)} loading={kaydet.isPending}>
+              Kaydet ve onaya gönder
+            </Button>
+          </Space>
+        )
       }
     >
       {kayit.isLoading ? (
         <Spin />
       ) : (
         <>
-          <Form form={form} layout="vertical" requiredMark="optional">
+          {mevcut?.durum === "TASLAK" && mevcut.red_gerekcesi && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title="Geri çevrildi"
+              description={mevcut.red_gerekcesi}
+            />
+          )}
+          {kilitli && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title={`Görevlendirme: ${mevcut.durum_adi}. Değiştirilemez.`}
+              description="Değiştirmek için önce geri alın (avans ödenmiş ya da masraf girilmişse geri alınamaz)."
+            />
+          )}
+          <Form form={form} layout="vertical" requiredMark="optional" disabled={kilitli}>
             <Form.Item
               name="personel_idler"
               label="Giden personel"

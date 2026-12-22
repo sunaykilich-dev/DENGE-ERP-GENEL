@@ -486,6 +486,16 @@ export const UYGULAMALAR: Uygulama[] = [
     grup: "ik",
   },
   {
+    // 2026-12-21: herkes kendi yolculuğunu ve masrafını; müdür/finans onayı ve kapanış.
+    id: "/harcirah",
+    baslik: "Yol Harcırahı",
+    altBaslik: "Görevlendirme onayı, avans, fişli masraf",
+    ikon: CarOutlined,
+    yol: "/harcirah",
+    izin: [],
+    grup: "ik",
+  },
+  {
     // İK ekleri 2026-12-16 (O1/R1): herkese açık; düzenleme İK'da (personel.yaz).
     id: "/rehber",
     baslik: "Şirket Rehberi",

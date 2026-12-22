@@ -34,6 +34,7 @@ from app.api import orders as orders_api
 from app.api import oturum as oturum_api
 from app.api import ozluk as ozluk_api
 from app.api import payments as payments_api
+from app.api import pdks as pdks_api
 from app.api import personel as personel_api
 from app.api import pricing as pricing_api
 from app.api import public_quotes as public_quotes_api
@@ -62,7 +63,6 @@ from app.api import users as users_api
 from app.api import vehicles as vehicles_api
 from app.api import workorders as workorders_api
 from app.api import yedek_parca as yedek_parca_api
-from app.api import pdks as pdks_api
 from app.api import zimmet as zimmet_api
 from app.api.deps import MOBILITE_KAPISI
 from app.config import YapilandirmaHatasi, get_config, uretim_kontrolu
@@ -278,6 +278,7 @@ def create_app() -> FastAPI:
     app.include_router(yedek_parca_api.router)
     app.include_router(servis_maliyet_api.router)
     app.include_router(harcirah_api.router)
+    app.include_router(harcirah_api.akis_router)
     app.include_router(kiralamalar_api.router)
     app.include_router(egitim_api.router)
     # --- Teknik servis (Dalga 3, D3-S) --------------------------------------

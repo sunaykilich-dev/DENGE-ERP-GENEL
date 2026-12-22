@@ -10,6 +10,12 @@ Kilitlenen kurallar (`.yerel_notlar/HARCIRAH_KARARLAR_2026-12-16.md`):
 - Kayıt o günkü tutarla durur, tarife değişince kendiliğinden değişmez.
 - Tahmini harcırah işin maliyet özetine ve farkına girer.
 - Yazma `servis.planla`; kapsam dışı iş 404; tarife yazma `maliyet.yaz`.
+- Onay ve kapanış (2026-12-21): müdür → finans onayı; onaydan önce avans ve
+  masraf yok, onaya gidince düzenleme yok; red gerekçesiz olmaz ve Taslak'a
+  döner. Personel yalnız kendi satırını görür, fişli masraf girer, gönderince
+  değiştiremez (şef iade eder). Herkes göndermeden kapanış yok; şef gün
+  sayısını düzeltir; finans kapatır. Hak = gün × gündelik + onaylı masraf,
+  net = hak − avans; kapanınca iş maliyetine gerçekleşen girer.
 """
 
 from datetime import date
@@ -23,6 +29,7 @@ from app.models import AuditLog, HarcirahIlEslesmesi, HarcirahIlGrubu
 pytestmark = pytest.mark.integration
 
 ON = "/api/teknik-servis/harcirah"
+AK = "/api/harcirah"
 
 
 async def _giris(client, username: str) -> None:
@@ -282,3 +289,212 @@ def test_gun_gece():
 
     assert gun_gece(date(2026, 1, 1), date(2026, 1, 1)) == (1, 0)
     assert gun_gece(date(2026, 1, 31), date(2026, 2, 2)) == (3, 2)
+
+
+# --- Onay, avans, masraf ve kapanış (2026-12-21) ---------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+async def _gorevlendirme_ac(client, o) -> int:
+    r = await client.put(f"{ON}/isler/{o['so'].id}", json=_girdi(o))
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _masraf(client, gid, kalem, tutar, tarih="2026-12-20", aciklama=None):
+    data = {"kalem": kalem, "tarih": tarih, "tutar": str(tutar)}
+    if aciklama:
+        data["aciklama"] = aciklama
+    return await client.post(
+        f"{AK}/gorevlendirmeler/{gid}/masraflar",
+        data=data,
+        files={"fis": ("fis.png", PNG, "image/png")},
+    )
+
+
+async def _uyarilar(client) -> dict[str, int]:
+    r = await client.get("/api/raporlar/uyarilar")
+    assert r.status_code == 200, r.text
+    return {u["kod"]: u["adet"] for u in r.json()["uyarilar"] if u["kod"].startswith("harcirah.")}
+
+
+def _kisi(detay, uid) -> dict:
+    return next(k for k in detay["kisiler"] if k["user_id"] == uid)
+
+
+async def test_onay_avans_masraf_kapanis(client, db, ortam, kullanici_ac):
+    from datetime import UTC, datetime
+
+    from app.services.teknik_servis import harcirah as svc
+
+    o = ortam
+    tek, sef = o["tek"], o["sef"]
+    await kullanici_ac("mudur1", "SERVIS_YONETICI")
+    await kullanici_ac("finans1", "FINANS_YONETICI")
+    gid = await _gorevlendirme_ac(client, o)
+
+    # Onaydan önce: masraf girilmez, avans verilmez.
+    await _giris(client, "teknisyen1")
+    r = await _masraf(client, gid, "KONAKLAMA", 2500)
+    assert r.status_code == 409 and "onaylanmış" in r.json()["detail"], r.text
+    await _giris(client, "finans1")
+    r = await client.put(f"{AK}/gorevlendirmeler/{gid}/kisiler/{tek.id}/avans", json={"tutar": "1"})
+    assert r.status_code == 409, r.text
+
+    # Onaya gönder; artık düzenlenmez, müdürden önce finans onaylayamaz.
+    await _giris(client, "yonetici")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/onaya-gonder")
+    assert r.status_code == 200 and r.json()["durum"] == "MUDUR_ONAYINDA", r.text
+    r = await client.put(f"{ON}/isler/{o['so'].id}", json=_girdi(o, version=2))
+    assert r.status_code == 409 and "geri alın" in r.json()["detail"], r.text
+    assert (await client.delete(f"{ON}/isler/{o['so'].id}")).status_code == 409
+    await _giris(client, "finans1")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/finans-karari", json={"onay": True})
+    assert r.status_code == 409, r.text
+    await _giris(client, "teknisyen1")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/mudur-karari", json={"onay": True})
+    assert r.status_code == 403
+
+    # Müdür gerekçesiz geri çeviremez; gerekçeyle Taslak'a döner.
+    await _giris(client, "mudur1")
+    yol = f"{AK}/gorevlendirmeler/{gid}/mudur-karari"
+    assert (await client.post(yol, json={"onay": False})).status_code == 400
+    r = await client.post(yol, json={"onay": False, "gerekce": "Otel pahalı"})
+    assert r.json()["durum"] == "TASLAK" and r.json()["red_gerekcesi"] == "Otel pahalı"
+
+    await _giris(client, "yonetici")
+    await client.post(f"{AK}/gorevlendirmeler/{gid}/onaya-gonder")
+    await _giris(client, "mudur1")
+    assert await _uyarilar(client) == {"harcirah.mudur": 1}
+    r = await client.post(yol, json={"onay": True})
+    assert r.json()["durum"] == "FINANS_ONAYINDA" and r.json()["red_gerekcesi"] is None
+    await _giris(client, "finans1")
+    assert await _uyarilar(client) == {"harcirah.finans_onayinda": 1}
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/finans-karari", json={"onay": True})
+    assert r.json()["durum"] == "ONAYLANDI", r.text
+    r = await client.put(
+        f"{AK}/gorevlendirmeler/{gid}/kisiler/{tek.id}/avans", json={"tutar": "3000"}
+    )
+    assert Decimal(str(_kisi(r.json(), tek.id)["avans"])) == 3000
+
+    # Avans ödendikten sonra şef geri alamaz.
+    await _giris(client, "yonetici")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/geri-al")
+    assert r.status_code == 409 and "Avans" in r.json()["detail"]
+
+    # Personel: kendi satırı, fişli masraf; ileri tarih ve açıklamasız "Diğer" yok.
+    client.clock.set(datetime(2026, 12, 23, 12, tzinfo=UTC))
+    await _giris(client, "teknisyen1")
+    assert await _uyarilar(client) == {"harcirah.masrafim": 1}  # dönüş geçti, girilmedi
+    assert (await _masraf(client, gid, "KONAKLAMA", 2500)).status_code == 200
+    r = await _masraf(client, gid, "YAKIT", 800, tarih="2026-12-21")
+    assert r.status_code == 200, r.text
+    assert (await _masraf(client, gid, "DIGER", 50)).status_code == 400
+    assert (await _masraf(client, gid, "ULASIM", 50, tarih="2026-12-25")).status_code == 400
+    d = r.json()
+    assert not d["tam"] and d["tahmini_toplam"] is None and len(d["kisiler"]) == 1
+    yakit = next(m for m in _kisi(d, tek.id)["masraflar"] if m["kalem"] == "YAKIT")
+    r = await client.get(f"{AK}/masraflar/{yakit['id']}/fis")
+    assert r.status_code == 200 and r.content == PNG
+    liste = (await client.get(f"{AK}/gorevlendirmeler", params={"kapsam_": "benim"})).json()
+    assert [g["id"] for g in liste] == [gid]
+    assert Decimal(str(liste[0]["benim"]["masraf"])) == 3300
+    assert (
+        await client.get(f"{AK}/gorevlendirmeler", params={"kapsam_": "tum"})
+    ).status_code == 403
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/masraf-gonder")
+    assert r.status_code == 200
+    assert (await _masraf(client, gid, "ULASIM", 50)).status_code == 409
+
+    # Başkası fişi göremez; herkes göndermeden kapanış yok.
+    await _giris(client, "sef1")
+    assert (await client.get(f"{AK}/masraflar/{yakit['id']}/fis")).status_code == 404
+    await _giris(client, "yonetici")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/kapanisa-gonder", json={})
+    assert r.status_code == 409 and "göndermedi" in r.json()["detail"]
+    await _giris(client, "sef1")
+    assert (await client.post(f"{AK}/gorevlendirmeler/{gid}/masraf-gonder")).status_code == 200
+
+    # Şef: yakıtı reddeder, teknisyene iade eder; teknisyen ekleyip yeniden gönderir.
+    await _giris(client, "yonetici")
+    assert (await _uyarilar(client)).get("harcirah.kapanisa_hazir") == 1
+    r = await client.post(f"{AK}/masraflar/{yakit['id']}/red", json={"gerekce": "Fiş okunmuyor"})
+    assert r.status_code == 200, r.text
+    r = await client.post(
+        f"{AK}/gorevlendirmeler/{gid}/kisiler/{tek.id}/iade", json={"notu": "Taksi fişi eksik"}
+    )
+    assert _kisi(r.json(), tek.id)["iade_notu"] == "Taksi fişi eksik"
+    await _giris(client, "teknisyen1")
+    assert (await _masraf(client, gid, "ULASIM", 300, tarih="2026-12-21")).status_code == 200
+    await client.post(f"{AK}/gorevlendirmeler/{gid}/masraf-gonder")
+
+    # Şef gün sayısını düzeltip kapanışa gönderir; finans kapatır.
+    await _giris(client, "yonetici")
+    r = await client.post(
+        f"{AK}/gorevlendirmeler/{gid}/kapanisa-gonder",
+        json={"gercek_gunler": {str(tek.id): 4}},
+    )
+    assert r.json()["durum"] == "MASRAF_FINANSTA", r.text
+    await _giris(client, "finans1")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/kapanis-karari", json={"onay": True})
+    d = r.json()
+    assert d["durum"] == "KAPANDI", r.text
+    t, s_ = _kisi(d, tek.id), _kisi(d, sef.id)
+    # Teknisyen: 4 gün × 1000 + konaklama 2500 + ulaşım 300 (yakıt reddedildi) − avans 3000.
+    assert (t["gun"], Decimal(str(t["hak"])), Decimal(str(t["net"]))) == (
+        4,
+        Decimal("6800"),
+        Decimal("3800"),
+    )
+    assert Decimal(str(t["reddedilen"])) == 800
+    # Şef: 3 gün × 1200, masraf ve avans yok.
+    assert Decimal(str(s_["net"])) == Decimal("3600")
+
+    # İş maliyetine artık gerçekleşen girer (tahmini 23 050 yerine).
+    assert (await svc.toplamlar(db, [o["so"].id]))[o["so"].id] == Decimal("10400")
+
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/kisiler/{tek.id}/odeme", json={})
+    assert _kisi(r.json(), tek.id)["odeme_at"] is not None
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/kisiler/{tek.id}/odeme", json={})
+    assert r.status_code == 409
+    liste = (await client.get(f"{AK}/gorevlendirmeler", params={"kapsam_": "tum"})).json()
+    assert liste[0]["odenmeyen_sayisi"] == 1
+    assert Decimal(str(liste[0]["gerceklesen_toplam"])) == Decimal("10400")
+
+    eylemler = set(
+        (
+            await db.scalars(
+                select(AuditLog.action).where(AuditLog.action.like("servis.harcirah_%"))
+            )
+        ).all()
+    )
+    assert {
+        "servis.harcirah_mudur_red",
+        "servis.harcirah_finans_onay",
+        "servis.harcirah_avans",
+        "servis.harcirah_masraf_red",
+        "servis.harcirah_kapandi",
+        "servis.harcirah_odeme",
+    } <= eylemler
+
+
+async def test_gorunurluk_ve_geri_alma(client, ortam, kullanici_ac):
+    gid = await _gorevlendirme_ac(client, ortam)
+    await kullanici_ac("yabanci", "SERVIS_TEKNISYEN")
+    await _giris(client, "yabanci")
+    assert (await client.get(f"{AK}/gorevlendirmeler/{gid}")).status_code == 404
+    assert (await client.get(f"{AK}/gorevlendirmeler")).json() == []
+    # Üye yalnız kendi satırını görür.
+    await _giris(client, "teknisyen1")
+    d = (await client.get(f"{AK}/gorevlendirmeler/{gid}")).json()
+    assert [k["user_id"] for k in d["kisiler"]] == [ortam["tek"].id]
+    assert not d["yetkiler"]["masraf_girer"]
+    assert (await client.post(f"{AK}/gorevlendirmeler/{gid}/onaya-gonder")).status_code == 404
+    # Şef onaya gönderdiğini avans/masraf yokken geri alır, yeniden düzenler.
+    await _giris(client, "yonetici")
+    await client.post(f"{AK}/gorevlendirmeler/{gid}/onaya-gonder")
+    r = await client.post(f"{AK}/gorevlendirmeler/{gid}/geri-al")
+    assert r.status_code == 200 and r.json()["durum"] == "TASLAK"
+    r = await client.put(f"{ON}/isler/{ortam['so'].id}", json=_girdi(ortam, arac_km=1000))
+    assert r.status_code == 200, r.text

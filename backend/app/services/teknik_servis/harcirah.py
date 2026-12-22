@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clock import Clock
 from app.models import Address, ServiceOrder, User
 from app.models.harcirah import (
+    GOREV_DURUM_ADLARI,
     GOREV_ULASIM_TURLERI,
     KADEME_ADLARI,
     KADEMELER,
@@ -372,6 +373,8 @@ async def kaydet(
     sonuc = await hesapla(db, g)
     kayit = await gorevlendirme(db, so.id)
     eski = None
+    if kayit is not None and kayit.durum != "TASLAK":
+        raise ServisHatasi("Görevlendirme onaya gönderildi; değiştirmek için önce geri alın")
     if kayit is None:
         kayit = ServisGorevlendirme(service_order_id=so.id, created_by=user.id)
         db.add(kayit)
@@ -435,6 +438,8 @@ async def sil(db: AsyncSession, so: ServiceOrder, *, user: User, ip: str | None 
     kayit = await gorevlendirme(db, so.id)
     if kayit is None:
         return
+    if kayit.durum != "TASLAK":
+        raise ServisHatasi("Onaya gönderilmiş görevlendirme silinemez; önce geri alın")
     eski = _ozet(kayit, len(await kisiler(db, kayit.id)))
     await db.delete(kayit)
     await db.flush()
@@ -525,22 +530,36 @@ async def cikti(db: AsyncSession, kayit: ServisGorevlendirme) -> dict[str, Any]:
             "toplam": kayit.toplam,
         },
         "hesaplandi_at": kayit.hesaplandi_at,
+        "durum": kayit.durum,
+        "durum_adi": GOREV_DURUM_ADLARI[kayit.durum],
+        "red_gerekcesi": kayit.red_gerekcesi,
+        "red_adimi": kayit.red_adimi,
     }
 
 
 async def toplamlar(db: AsyncSession, so_idler: list[int]) -> dict[int, Decimal]:
-    """İş başına tahmini harcırah (finans özeti için, toplu)."""
+    """İş başına harcırah (finans özeti için, toplu): kapanmış görevlendirmede
+    gerçekleşen (gündelik + onaylı masraf), öncesinde tahmini tutar."""
     if not so_idler:
         return {}
+    from app.services.teknik_servis import harcirah_akis
+
+    satirlar = (
+        await db.execute(
+            select(
+                ServisGorevlendirme.id,
+                ServisGorevlendirme.service_order_id,
+                ServisGorevlendirme.toplam,
+                ServisGorevlendirme.durum,
+            ).where(ServisGorevlendirme.service_order_id.in_(so_idler))
+        )
+    ).all()
+    gercek = await harcirah_akis.gerceklesen_toplamlar(
+        db, [gid for gid, _, _, durum in satirlar if durum == "KAPANDI"]
+    )
     return {
-        so_id: _tl(toplam)
-        for so_id, toplam in (
-            await db.execute(
-                select(ServisGorevlendirme.service_order_id, ServisGorevlendirme.toplam).where(
-                    ServisGorevlendirme.service_order_id.in_(so_idler)
-                )
-            )
-        ).all()
+        so_id: gercek[gid] if durum == "KAPANDI" else _tl(toplam)
+        for gid, so_id, toplam, durum in satirlar
     }
 
 

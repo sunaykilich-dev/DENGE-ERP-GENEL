@@ -41,6 +41,7 @@ from app.models.gorev import (
 from app.models.harcirah import (
     HarcirahIlEslesmesi,
     HarcirahIlGrubu,
+    HarcirahMasrafi,
     HarcirahTarifesi,
     ServisGorevlendirme,
     ServisGorevlendirmeKisisi,
@@ -295,6 +296,7 @@ __all__ = [
     "ServiceProgramlama",
     "HarcirahIlEslesmesi",
     "HarcirahIlGrubu",
+    "HarcirahMasrafi",
     "HarcirahTarifesi",
     "ServisGorevlendirme",
     "ServisGorevlendirmeKisisi",

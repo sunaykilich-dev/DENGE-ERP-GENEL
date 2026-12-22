@@ -169,6 +169,7 @@ _SAYFA_IZINLERI: list[tuple[str, str | tuple[str, ...]]] = [
     ("Saha / Zaman Takibi", "servis_rapor.gor"),
     ("Servis Raporları", "servis_rapor.gor"),
     ("Servis Maliyet", "maliyet.gor"),
+    ("Yol Harcırahı · onay", ("harcirah.onayla", "harcirah.finans")),
     ("Fatura Devri", "tahsilat.gor"),
     ("Ana Veri Kalitesi", "hesap.birlestir"),
     ("Servis Tanımları", ("servis.tanim", "operasyon.yonet")),

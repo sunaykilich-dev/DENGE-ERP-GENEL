@@ -61,6 +61,7 @@ import OrganizasyonPage from "./pages/OrganizasyonPage";
 import RehberPage from "./pages/RehberPage";
 import ZimmetlerPage from "./pages/ZimmetlerPage";
 import DevamPage from "./pages/DevamPage";
+import HarcirahPage from "./pages/HarcirahPage";
 import PdksOkutPage from "./pages/PdksOkutPage";
 import StokPage from "./pages/StokPage";
 import TahsilatPage from "./pages/TahsilatPage";
@@ -204,6 +205,7 @@ function KorumaliUygulama() {
         <Route path="/organizasyon" element={<OrganizasyonPage />} />
         <Route path="/zimmetler" element={<ZimmetlerPage />} />
         <Route path="/devam" element={<DevamPage />} />
+        <Route path="/harcirah" element={<HarcirahPage />} />
         {/* Kapıdaki ERP QR'ı telefon kamerasıyla okutulunca açılır (PDKS, 19 Ara). */}
         <Route path="/pdks/okut" element={<PdksOkutPage />} />
         <Route path="/is-emri-onayi/:id" element={<IsEmriOnayiPage />} />
