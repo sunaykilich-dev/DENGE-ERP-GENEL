@@ -2,7 +2,9 @@
 
 Dağıtımda KENDİLİĞİNDEN çalışır: alembic `fdk000000001` bu modülün `isle`
 fonksiyonunu göç bağlantısında çağırır (kullanıcı kararı 2026-12-15: sunucuda
-elle komut yok). Elle önizleme/yeniden koşu için:
+elle komut yok). O adım sonraki göçlerle birlikte koşunca hata verip atlandığı
+için `fdt000000001` listeyi, daha önce hiç işlenmediyse, yeniden işler.
+Elle önizleme/yeniden koşu için:
 
     uv run python -m app.migration.kiralik_poc            # ÖNİZLEME
     uv run python -m app.migration.kiralik_poc --uygula   # yazar
@@ -37,7 +39,7 @@ import sys
 from collections import defaultdict
 from datetime import UTC, date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.clock import RealClock
 from app.db import get_session_factory
@@ -634,6 +636,25 @@ async def yonetici_bul(db, kullanici: str | None = None) -> User | None:
             Role.code == "ADMIN", User.is_active.is_(True)
         )
     return await db.scalar(stmt.order_by(User.id).limit(1))
+
+
+async def daha_once_islendi(db) -> bool:
+    """Listenin izi (KAYNAK) kiralama, hareket, kontrol ya da cihaz notunda var mı?
+
+    Düz SQL: göç bağlantısında oturum şirkete bağlı değildir, ORM'in şirket
+    süzgeci kaydı gizleyip "işlenmemiş" dedirtebilir.
+    """
+    return bool(
+        await db.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM rentals WHERE strpos(notes, :k) > 0)"
+                " OR EXISTS (SELECT 1 FROM rental_inventory_movements WHERE strpos(note, :k) > 0)"
+                " OR EXISTS (SELECT 1 FROM rental_checks WHERE strpos(aciklama, :k) > 0)"
+                " OR EXISTS (SELECT 1 FROM rental_assets WHERE strpos(notes, :k) > 0)"
+            ),
+            {"k": KAYNAK},
+        )
+    )
 
 
 async def isle(db, user: User) -> list[str]:
