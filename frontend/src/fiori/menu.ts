@@ -132,7 +132,6 @@ function tur(kod: string, baslik: string, birimler?: string[]): MenuYapragi {
 export const MENU_DISI_YOLLAR: readonly string[] = [
   "/kapanan-isler",
   "/yonlendirmeler",
-  "/bakim-acilisi",
   "/atolye",
   "/bakim",
 ];
@@ -154,7 +153,7 @@ export const MENU_AGACI: MenuOgesi[] = [
       tur("PLANSIZ_BAKIM", "Bakım"),
       tur("KESIF", "Keşif", ["HABERLESME"]),
       // 2026-12-15 kullanıcı kararı: Servis İşleri yalnız bu beş yaprak.
-      // Kapanan İşler, Yönlendirmeler, Bakım Açılışı, Toplama, Taşıma ve
+      // Kapanan İşler, Yönlendirmeler, Toplama, Taşıma ve
       // Atölye menüden kalktı; sayfalar adresle ve ana panelden açılır.
       // Kapanış Onayı ve Kalite Onayı Bekleyen → İş Emri Onayı modülü (2026-11-10).
       // 2026-11-18 UI/UX: Servis Paneli (Ana Panel'in kopyası) ve yalnız süzgeç

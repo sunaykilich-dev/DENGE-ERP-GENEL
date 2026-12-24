@@ -3,8 +3,7 @@
  * 2026-12-15: Haberleşme'de seri açılışta cihaz satırında girilebilir (Güvenlik
  * normal işteki gibi); boş bırakılan cihazın serisi kapanışta istenir.
  *
- * - `CihazGruplariAlani`: açılış formunda cihaz türü + marka/model + adet (+ Güvenlik
- *   Bakım işinde bakım formu türü). Adet yazılınca aşağıda o kadar cihaz kartı
+ * - `CihazGruplariAlani`: açılış formunda cihaz türü + marka/model + adet. Adet yazılınca aşağıda o kadar cihaz kartı
  *   açılır; her kart bir cihazdır (not girilebilir). Seriler kapanışta girilir.
  *   Değerler `cihaz_gruplari.<anahtar>` altında tutulur (Form.List değil:
  *   marka/model alanları tam yol kullanır, liste içinde bozuluyordu).
@@ -35,11 +34,6 @@ import { KameraDugmesi } from "./barkod/KameraOkuyucu";
 import { useOkuyucuAlgilama, type OkumaKaynagi } from "./barkod/okuyucuAlgilama";
 import { CihazTipiAlani, MarkaModelAlanlari } from "./MarkaModelSecici";
 
-export const BAKIM_SABLONLARI = [
-  { value: "KAPI_DEDEKTORU", label: "Kapı tipi metal dedektör" },
-  { value: "XRAY", label: "X-Ray cihazı" },
-];
-
 export interface CihazGrubu {
   cihaz_turu?: string;
   /** 2026-12-04: listede görünen cihaz tipi (Güvenlik'te türün adı). */
@@ -47,21 +41,7 @@ export interface CihazGrubu {
   marka?: string;
   model?: string;
   adet?: number;
-  sablon?: string;
   cihazlar?: { notlar?: string; seri_no?: string; seri_kaynak?: OkumaKaynagi }[];
-}
-
-const XRAY_IPUCLARI = ["X-RAY", "XRAY", "X RAY", "RAPISCAN", "HEIMANN", "SMITHS", "NUCTECH", "ASTROPHYSICS"];
-/** X-Ray tünel ölçülü model numaraları (POWERGUARD 100100 PLUS, 5030, 6040 …). */
-const XRAY_MODEL_OLCULERI = ["5030", "6040", "6550", "8065", "10080", "100100", "150180"];
-
-/** Bakım formu türü tahmini (sunucu `sablon_tahmin` ile aynı kural). */
-export function sablonTahmin(marka?: string | null, model?: string | null): string {
-  const m = `${marka ?? ""} ${model ?? ""}`.toLocaleUpperCase("tr");
-  const rakamlar = m.match(/\d+/g) ?? [];
-  return XRAY_IPUCLARI.some((i) => m.includes(i)) || rakamlar.some((r) => XRAY_MODEL_OLCULERI.includes(r))
-    ? "XRAY"
-    : "KAPI_DEDEKTORU";
 }
 
 const AZAMI_ADET = 200;
@@ -69,7 +49,7 @@ const AZAMI_ADET = 200;
 /** Açılış formu bölümü (2026-12-04 sahip isteği: Bakım Açılışı ekranındaki gibi
  * tek satırda cihaz türü + marka + model + adet; Güvenlik'te tür ve marka/model
  * bakım kataloğundan gelir, diğer birimlerde marka/model listesinden).
- * `bakimFormlu`: Güvenlik Bakım işi (form türü sorulur). */
+ * `bakimFormlu`: Güvenlik Bakım işi (her cihaz ayrı iş emri olur). */
 /** Cihaz satırındaki seri kutusu (2026-12-04): el okuyucu/kamera = OKUTMA,
  * elle yazılan = ELLE; kaynak `seri_kaynak` alanına yazılır. Enter sonraki
  * satırın seri kutusuna geçer. */
@@ -172,7 +152,7 @@ export function CihazGruplariAlani({
       label={bakimFormlu ? "Bakımı yapılacak cihazlar" : satirdaSeri ? "Cihazlar" : "Seri numarası sonra girilecek cihazlar"}
       extra={
         bakimFormlu
-          ? "Marka ve modeli seçip adedi yazın; HER CİHAZ İÇİN AYRI İŞ EMRİ açılır ve her birinde Servis Bakım Formu doldurulur. X-Ray'de seri kapanışta zorunlu, kapı dedektöründe değil."
+          ? "Cihaz türü, marka, model ve adedi girin; HER CİHAZ İÇİN AYRI İŞ EMRİ açılır."
           : satirdaSeri
             ? "Cihaz türü, marka, model ve adedi girin; her cihazın satırında seriyi okutun ya da yazın. Seri boş bırakılırsa kapanışta girilir — seri girilmeden iş kapatılamaz."
             : "Cihaz türü, marka, model ve adedi girin; seçili cari altında o kadar cihaz kartı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
@@ -253,22 +233,12 @@ export function CihazGruplariAlani({
                   </Col>
                 </Row>
               )}
-              {bakimFormlu && (
-                <Row gutter={12}>
-                  <Col xs={24} sm={12}>
-                    <Form.Item
-                      name={["cihaz_gruplari", k, "sablon"]}
-                      label="Bakım formu"
-                      extra="Kapanışta bu cihazlar için açılacak Servis Bakım Formu."
-                    >
-                      <Select
-                        allowClear
-                        placeholder={`Otomatik: ${BAKIM_SABLONLARI.find((s) => s.value === sablonTahmin(g?.marka, g?.model))?.label}`}
-                        options={BAKIM_SABLONLARI}
-                      />
-                    </Form.Item>
-                  </Col>
-                </Row>
+              {bakimFormlu && tur && (
+                <Typography.Text type="secondary" style={{ display: "block", marginBottom: 6 }}>
+                  {tur.formlu
+                    ? `Her cihazda ${tur.kod === "XRAY" ? "X-Ray" : "kapı dedektörü"} Servis Bakım Formu doldurulur${tur.kod === "XRAY" ? "; seri numarası kapanışta zorunlu" : "; seri numarası zorunlu değil"}.`
+                    : "Bu türde madde formu yok; cihaz başına not yazılır, seri zorunlu değil."}
+                </Typography.Text>
               )}
               {adet > 0 &&
                 Array.from({ length: adet }, (_, i) => (
@@ -276,7 +246,9 @@ export function CihazGruplariAlani({
                     <Col xs={24} sm={6}>
                       <Typography.Text>
                         Cihaz {i + 1}
-                        {!satirdaSeri && <Typography.Text type="secondary"> · seri kapanışta</Typography.Text>}
+                        {!satirdaSeri && (
+                          <Typography.Text type="secondary">{bakimFormlu ? " · ayrı iş emri" : " · seri kapanışta"}</Typography.Text>
+                        )}
                       </Typography.Text>
                     </Col>
                     {satirdaSeri && (
@@ -303,7 +275,9 @@ export function CihazGruplariAlani({
         </Button>
         {toplam > 0 && (
           <Typography.Text type="secondary">
-            Bu cari altında toplam {toplam} cihaz açılacak{satirdaSeri ? "" : "; serileri kapanışta girilecek"}.
+            {bakimFormlu
+              ? `Bu cari altında ${toplam} ayrı bakım iş emri açılacak.`
+              : `Bu cari altında toplam ${toplam} cihaz açılacak${satirdaSeri ? "" : "; serileri kapanışta girilecek"}.`}
           </Typography.Text>
         )}
       </Space>
@@ -315,7 +289,6 @@ export interface SerisizCihaz {
   marka: string;
   model: string;
   cihaz_tipi?: string;
-  bakim_sablonu?: string;
   notlar?: string;
 }
 
@@ -357,7 +330,7 @@ export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCiha
 
 /** Formdaki grupları cihaz cihaz gövdeye çevirir (marka, model ve adedi dolu,
  * satırda serisi girilmemiş olanlar). */
-export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bakimFormlu = false): SerisizCihaz[] {
+export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>): SerisizCihaz[] {
   const sonuc: SerisizCihaz[] = [];
   for (const g of Object.values(gruplar ?? {})) {
     const marka = g?.marka?.trim();
@@ -372,7 +345,6 @@ export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>, bak
         marka,
         model,
         ...(cihaz_tipi ? { cihaz_tipi } : {}),
-        ...(bakimFormlu ? { bakim_sablonu: g.sablon ?? sablonTahmin(marka, model) } : {}),
         ...(notlar ? { notlar } : {}),
       });
     }
@@ -390,7 +362,8 @@ export function topluBakimGruplari(gruplar?: Record<string, CihazGrubu>) {
         marka: g.marka!.trim(),
         model: g.model!.trim(),
         adet,
-        bakim_sablonu: g.sablon ?? sablonTahmin(g.marka, g.model),
+        // Form türünü sunucu cihaz türünden seçer (el dedektörü vb. formsuz).
+        cihaz_turu: g.cihaz_turu,
         notlar: Array.from({ length: adet }, (_, i) => g.cihazlar?.[i]?.notlar?.trim() || null),
       };
     });

@@ -323,6 +323,15 @@ async def test_toplu_bakim_her_cihaza_ayri_is_ve_tayin(client, db, kisiler, loka
     katalog = (await client.get(f"{IS}/toplu-bakim/katalog")).json()
     assert {"kod": "EL_DEDEKTORU", "ad": "El dedektörü", "formlu": False} in katalog["turler"]
     assert {"tur": "XRAY", "marka": "POWERGUARD", "model": "100100 PLUS"} in katalog["modeller"]
+    # 2026-12-22: GARRETT, CEIA ve HIKVISION servis ve bakım formunda seçilir.
+    turler = {(m["marka"], m["tur"]) for m in katalog["modeller"]}
+    assert {
+        ("GARRETT", "KAPI_DEDEKTORU"), ("GARRETT", "EL_DEDEKTORU"),
+        ("CEIA", "KAPI_DEDEKTORU"), ("CEIA", "EL_DEDEKTORU"),
+        ("HIKVISION", "KAPI_DEDEKTORU"), ("HIKVISION", "XRAY"),
+    } <= turler  # fmt: skip
+    uclu = [(m["tur"], m["marka"], m["model"]) for m in katalog["modeller"]]
+    assert len(uclu) == len(set(uclu))
     r = await client.post(
         f"{IS}/toplu-bakim",
         json={
