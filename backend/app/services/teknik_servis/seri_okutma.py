@@ -10,7 +10,8 @@ Cihazlı işte (`CIHAZLI_TURLER`) seri numarası iki anda okutulur:
   tamamlayan sonuçta cihaz serisi okutulmuş (ya da gerekçeyle elle girilmiş)
   olmalı. Açılış serisinden farklıysa ENGELLENMEZ: geçmişe not düşülür, yanıt
   ve iş ayrıntısı uyarı gösterir. Telefon/uzaktan çözümde cihaz teknisyenin
-  yanında olmadığı için kapanış okutması istenmez.
+  yanında olmadığı için kapanış okutması istenmez. Cihazsız açılan işte
+  (`cihazsiz_mi`: jeneratör gibi; 2026-12-25 sahip kararı) seri hiç istenmez.
 
 Sunucu gerçek okutmayı yazmadan ayıramaz; kaynağı istemci işaretler (el
 okuyucu tuş zamanlamasından, kamera okuyucudan). Sunucu varlığı ve gerekçeyi
@@ -150,9 +151,41 @@ async def acilis_dogrula(
         )
 
 
+def cihazsiz_mi(so: ServiceOrder, satirlar: Iterable[ServiceOrderSerial]) -> bool:
+    """İşte takip edilen cihaz yok mu? (2026-12-25 sahip kararı)
+
+    Kütük cihazı bağlı değil ve işin aktif satırlarında seri, marka, model, tip
+    ya da bakım formu yok (yalnız not taşıyan satır cihaz sayılmaz). Bakım (PB)
+    ve atölye işi her zaman cihazlıdır."""
+    if so.tur in ("PB", "ATOLYE") or so.kategori == "ATOLYE" or so.equipment_id is not None:
+        return False
+    return not any(
+        s.seri_no or s.marka or s.model or s.cihaz_tipi or s.bakim_formu is not None
+        for s in satirlar
+    )
+
+
+async def cihazsiz_is(db: AsyncSession, so: ServiceOrder) -> bool:
+    from sqlalchemy import select
+
+    from app.models import ServiceOrderSerial
+
+    satirlar = await db.scalars(
+        select(ServiceOrderSerial).where(
+            ServiceOrderSerial.service_order_id == so.id,
+            ServiceOrderSerial.is_active.is_(True),
+        )
+    )
+    return cihazsiz_mi(so, satirlar.all())
+
+
 async def kapanis_isteniyor(db: AsyncSession, so: ServiceOrder) -> bool:
     """Bu işte kapanışta (sonuç ucunda) cihaz serisi okutulur mu?"""
-    return kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS") and await acik_mi(db)
+    return (
+        kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS")
+        and await acik_mi(db)
+        and not await cihazsiz_is(db, so)
+    )
 
 
 def kapanis_okumasi(sonuc: ServiceResult | None) -> SeriOkuma | None:

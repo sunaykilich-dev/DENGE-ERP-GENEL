@@ -858,6 +858,7 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
             "nitelikler": so.nitelikler,
             "nitelik_sorulur": role_montaj.nitelik_sorulur_mu(so.birim, so.tur),
             "role_montaj_eksik": await role_montaj.eksikler(db, so),
+            "cihazsiz": seri_okutma.cihazsiz_mi(so, aktif_seriler),
             "cihaz_bilgisi_kurali": cihaz_bilgisi.kural(so),
             "cihaz_bilgisi_eksik": await cihaz_bilgisi.eksikler(db, so),
             "aciklama": so.aciklama,
@@ -883,7 +884,8 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
             else None,
             # Cihazlı işte açılış/kapanış okutması isteniyor mu (ekran alanı gösterir).
             "seri_okutma_zorunlu": okutma_acik
-            and seri_okutma.kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS"),
+            and seri_okutma.kapsamda(so.tur, gecis=so.sla_kaynak == "GECIS")
+            and not seri_okutma.cihazsiz_mi(so, aktif_seriler),
             "ekip": [
                 {
                     "user_id": a.user_id,

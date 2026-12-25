@@ -4,7 +4,8 @@ Kullanıcı isteği (2026-11-06):
 - Haberleşme arıza işinde müşterinin KAYITLI FREKANSI, o seri numaralı cihaz /
   röle için kütükten alınıp işe otomatik gelir.
 - Güvenlikte X-ray / kapı dedektörü SERİ NUMARASI kütükten alınıp işe gelir.
-- Kütükte yoksa iş KAPATILMADAN teknisyen girer.
+- Kütükte yoksa iş KAPATILMADAN teknisyen girer. Cihazsız açılan Güvenlik
+  işinde (`seri_okutma.cihazsiz_mi`) seri istenmez (2026-12-25 sahip kararı).
 
 Kurallar:
 - Yalnız saha ARIZA işi (`tur == ARIZA` ya da Haberleşme niteliklerinde ARIZA).
@@ -38,7 +39,7 @@ from app.models import (
     User,
 )
 from app.services.normalize import normalize_seri
-from app.services.teknik_servis import gecmis, role_montaj
+from app.services.teknik_servis import gecmis, role_montaj, seri_okutma
 from app.services.teknik_servis.kancalar import ServisGirdiHatasi, ServisHatasi
 
 FREKANS = "FREKANS"
@@ -263,7 +264,8 @@ async def eksikler(db: AsyncSession, so: ServiceOrder) -> list[str] | None:
     if k is None:
         return None
     if k == SERI:
-        return [] if await aktif_seriler(db, so) else [SERI_ADI]
+        seriler = await aktif_seriler(db, so)
+        return [] if seriler or seri_okutma.cihazsiz_mi(so, seriler) else [SERI_ADI]
     kayit = await _kayit(db, so)
     return frekans_eksikleri(kayit.frekans if kayit else None)
 
@@ -312,6 +314,7 @@ async def durum(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
         "kaynak": kayit.kaynak if kayit else ("KUTUK" if k == SERI and seriler else None),
         "version": kayit.version if kayit else None,
         "eksikler": await eksikler(db, so) or [],
+        "cihazsiz": seri_okutma.cihazsiz_mi(so, seriler),
         "alanlar": FREKANS_TANIMLARI if k == FREKANS else [],
     }
 

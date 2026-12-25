@@ -352,8 +352,11 @@ async def seri_bekleyen_sayisi(db: AsyncSession, so: ServiceOrder) -> int:
     cihazda seri şartı yok — 2026-12-03)."""
     from sqlalchemy import select
 
+    from app.services.teknik_servis import seri_okutma
     from app.services.teknik_servis.servis_bakim_formu import seri_sarti_var_mi
 
+    if await seri_okutma.cihazsiz_is(db, so):
+        return 0
     satirlar = (
         await db.scalars(
             select(ServiceOrderSerial).where(

@@ -133,6 +133,8 @@ export default function CihazBilgisiFormu({
               title="Kütükte bulunamadı — iş kapatılmadan teknisyen girmeli"
               description={`Eksik: ${veri.eksikler.join(", ")}`}
             />
+          ) : veri.cihazsiz && !frekansli ? (
+            <Alert type="info" showIcon title="Cihazsız iş, seri istenmiyor" description="Cihaz varsa serisini yine de girebilirsiniz." />
           ) : (
             <Alert type="success" showIcon title="Cihaz bilgisi tamam" />
           )}
