@@ -43,20 +43,24 @@ async def test_guvenlik_seri_kutukten_gelir_ve_ekipman_baglanir(
     assert is_["cihaz_bilgisi_kurali"] == "SERI"
     assert is_["cihaz_bilgisi_eksik"] == []
 
-    # Seri girilmeden açılan iş: eksik görünür.
-    r = await client.post(IS, json=acilis(hesap, konu="Kapı ötmüyor"))
+    # Cihazsız iş: seri istenmez (2026-12-25).
+    r = await client.post(IS, json=acilis(hesap, konu="Jeneratör çalışmıyor"))
     assert r.status_code == 201, r.text
-    assert r.json()["cihaz_bilgisi_eksik"] == ["Cihaz seri numarası"]
+    assert r.json()["cihaz_bilgisi_eksik"] == [] and r.json()["cihazsiz"] is True
 
 
 async def test_guvenlik_seri_yoksa_teknisyen_girmeden_kapanmaz(
-    client, db, birimli_kullanici_ac, servis_isi_ac
+    client, db, birimli_kullanici_ac, servis_isi_ac, ekipman_ac
 ) -> None:
     await birimli_kullanici_ac("mud_g", "SERVIS_YONETICI", ["GUVENLIK"])
-    so = await servis_isi_ac(durum="TAMAMLANDI", seri=None)
+    hesap = await musteri(db, "Serisiz AVM")
+    cihaz = await ekipman_ac(musteri=hesap, seri=None)
+    so = await servis_isi_ac(musteri=hesap, durum="TAMAMLANDI", seri=None, equipment_id=cihaz.id)
     await db.commit()
     await giris(client, "mud_g")
 
+    r = await client.get(f"{IS}/{so.id}")
+    assert r.json()["cihaz_bilgisi_eksik"] == ["Cihaz seri numarası"]
     r = await client.post(f"{IS}/{so.id}/kapat", json={})
     assert r.status_code == 409 and "seri numarası" in r.json()["detail"]
 

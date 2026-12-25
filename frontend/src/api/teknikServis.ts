@@ -312,6 +312,8 @@ export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
   cihaz_bilgisi_kurali: "FREKANS" | "SERI" | null;
   /** Kural yoksa null; varsa kapanışı engelleyen eksikler. */
   cihaz_bilgisi_eksik: string[] | null;
+  /** Cihazsız açılan iş (jeneratör gibi): seri istenmez (2026-12-25). */
+  cihazsiz?: boolean;
   aciklama: string | null;
   seriler: IsSerisi[];
   /** Cihazlı işte açılışta ve kapanışta seri okutulur (ayar açık, tür cihazlı). */
@@ -513,6 +515,7 @@ export interface CihazBilgisiDurumu {
   /** KUTUK / ROLE_MONTAJ: kütükten otomatik geldi; TEKNISYEN: sahada girildi. */
   kaynak: "KUTUK" | "ROLE_MONTAJ" | "TEKNISYEN" | null;
   version: number | null;
+  cihazsiz?: boolean;
   eksikler: string[];
   alanlar: RoleMontajAlani[];
 }

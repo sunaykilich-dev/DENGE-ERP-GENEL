@@ -1054,6 +1054,8 @@ export function IsDetayCekmecesi({
                             <Tag color="orange">
                               Kütükte yok — teknisyen girmeli, iş kapatılamaz
                             </Tag>
+                          ) : d.cihazsiz && d.cihaz_bilgisi_kurali !== "FREKANS" ? (
+                            <Tag>Cihazsız iş, seri istenmiyor</Tag>
                           ) : (
                             <Tag color="green">Tamam</Tag>
                           )}
