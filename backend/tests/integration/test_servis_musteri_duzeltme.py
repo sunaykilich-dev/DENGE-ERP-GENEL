@@ -101,16 +101,16 @@ async def test_teknisyen_ve_musteri_duzeltme_yetkisi(
 async def test_kapali_iste_yalniz_kapat_ve_gerekce(
     client, db, birimli_kullanici_ac, servis_isi_ac
 ) -> None:
-    await birimli_kullanici_ac("atl_m3", "ATOLYE", ["GUVENLIK"])  # yaz var, kapat yok
+    await birimli_kullanici_ac("atl_m3", "ATOLYE", ["GUVENLIK"])  # kapalı işi görmez
     await birimli_kullanici_ac("sef_m3", "SERVIS_SEF", ["GUVENLIK"])
     so = await servis_isi_ac(durum="KAPATILDI")
     await giris(client, "atl_m3")
     r = await client.patch(
         f"/api/teknik-servis/isler/{so.id}", json={"version": so.version, "konu": "x"}
     )
-    assert r.status_code == 403
+    assert r.status_code == 404
     r = await client.put(f"/api/teknik-servis/isler/{so.id}/seriler", json={"seriler": ["A1"]})
-    assert r.status_code == 403
+    assert r.status_code == 404
     await giris(client, "sef_m3")
     r = await client.patch(
         f"/api/teknik-servis/isler/{so.id}", json={"version": so.version, "konu": "x"}

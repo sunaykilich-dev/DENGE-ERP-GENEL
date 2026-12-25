@@ -321,9 +321,10 @@ async def test_planli_bakim_sozlesmeden_donem_kapanisina(
             json={"tur": "ALINAMADI", "eksik_nedeni": "Yetkili yok"},
         )
         assert r.status_code == 201, r.text
-        # Açık sayaçla tamamlama 409; sayaç bitince tamamlanır.
-        assert (await client.post(f"{BAKIM}/formlar/{so.id}/tamamla")).status_code == 409
-        await _bitir(client, so.id, bolum)
+        # Tayinli teknisyen tamamlayınca açık sayacı da kapanır (2026-12-25);
+        # ikinci işte sayaç önceden bitirilmiştir.
+        if sira:
+            await _bitir(client, so.id, bolum)
         r = await client.post(f"{BAKIM}/formlar/{so.id}/tamamla")
         assert r.status_code == 200, r.text
         assert r.json()["so"]["status"] == "TAMAMLANDI"

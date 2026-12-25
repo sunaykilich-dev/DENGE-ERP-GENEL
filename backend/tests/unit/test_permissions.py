@@ -181,7 +181,10 @@ def test_yonetim_yalniz_okuma_izni_tasir():
     """Yeni eylem adları (`.planla`, `.kapat`, `.kullan` ...) ad sonekiyle
     yakalanamaz; YONETIM izinleri okuma kümesiyle sınırlı olmalı."""
     yonetim = set(permissions_of("YONETIM"))
-    fazla = {p for p in yonetim if not p.endswith(".gor")} - {"rapor.disaaktar"}
+    fazla = {p for p in yonetim if not p.endswith(".gor")} - {
+        "rapor.disaaktar",
+        "servis.kapali_gor",  # yalnız görüntüleme
+    }
     assert fazla == set()
 
 

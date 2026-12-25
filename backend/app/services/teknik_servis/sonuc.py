@@ -214,6 +214,7 @@ async def sonuc_gir(
         await ulasim.tamamlama_dogrula(db, so, girdi.cozum_kanali)
     sonuc = await sonuc_kaydet(db, so, girdi, user=user, clock=clock)
     if girdi.sonuc in TAMAMLAYAN_SONUCLAR:
+        await zaman.tamamlamada_kapat(db, so, user=user, clock=clock)
         await zaman.sure_eksik_kapanis_dogrula(
             db, so, onay=bool(girdi.sure_eksik_onay), user=user, clock=clock
         )

@@ -632,6 +632,7 @@ async def tamamla(
     if form.bakim_sonucu != "TEKRAR_GIDILECEK" and not uygunsuzlar:
         from app.services.teknik_servis import zaman
 
+        await zaman.tamamlamada_kapat(db, so, user=user, clock=clock)
         await zaman.sure_eksik_kapanis_dogrula(db, so, onay=sure_eksik_onay, user=user, clock=clock)
 
     simdi = clock.now()

@@ -892,15 +892,6 @@ export default function ServisIsFormu({
       message.error("Bakımı yapılacak en az bir cihaz girin (tür, marka, model, adet)");
       return;
     }
-    if (
-      satirdaSeri &&
-      okutmaZorunlu &&
-      !seriliCihazlar(v.cihaz_gruplari).length &&
-      !serisizCihazlarGovdesi(v.cihaz_gruplari).length
-    ) {
-      message.error("En az bir cihaz ekleyin (Marka/model ile cihaz ekle)");
-      return;
-    }
     if (!duzenleme && v.tur === PROGRAMLAMA_IS_TURU && tayinYetkili && !taslakRef.current && !v.tayin_kisiler?.length) {
       form.setFields([{ name: "tayin_kisiler", errors: ["Programlamaya almak için programlayan personeli seçin"] }]);
       form.scrollToField("tayin_kisiler");
@@ -1290,9 +1281,8 @@ export default function ServisIsFormu({
         hidden={bakimFormlu || satirdaSeri || (!duzenleme && !birim)}
         name="seriler"
         label={tekCihaz ? "Cihaz seri numarası" : "Cihazlar (seri numaraları)"}
-        required={okutmaZorunlu && !duzenleme}
         extra={
-          (okutmaZorunlu ? "Cihazın barkodunu el okuyucuyla ya da kamera düğmesiyle okutun. " : "") +
+          (okutmaZorunlu ? "Seri biliniyorsa cihazın barkodunu el okuyucuyla ya da kamera düğmesiyle okutun. " : "") +
           (tekCihaz
             ? "Planlı bakımda tek cihaz olur."
             : "Birden çok cihaz eklenebilir; her seriyi okutun ya da yazıp Enter'a basın.")
@@ -1303,18 +1293,6 @@ export default function ServisIsFormu({
               const dolu = (v ?? []).filter((s) => s.trim());
               if (tekCihaz && dolu.length > 1)
                 return Promise.reject(new Error("Planlı bakımda tek cihaz olur"));
-              if (
-                okutmaZorunlu &&
-                !duzenleme &&
-                !satirdaSeri &&
-                !bakimFormlu &&
-                !dolu.length &&
-                !serisizCihazlarGovdesi(form.getFieldValue("cihaz_gruplari")).length &&
-                !seriliCihazlar(form.getFieldValue("cihaz_gruplari")).length
-              )
-                return Promise.reject(
-                  new Error("Cihazlı işte seri zorunlu: barkodu okutun ya da elle girip nedenini seçin"),
-                );
               return Promise.resolve();
             },
           },

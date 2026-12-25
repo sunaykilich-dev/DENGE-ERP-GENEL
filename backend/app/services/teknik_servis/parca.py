@@ -255,14 +255,18 @@ async def depo_getir(db: AsyncSession, user: User, depo_id: int) -> Warehouse:
 
 
 def is_kapsam_sorgusu(user: User) -> Select:
-    """Kullanıcının görebildiği servis işlerinin kimlikleri (alt sorgu)."""
-    return kapsam.kapsam_isler(select(ServiceOrder.id), user, ServiceOrder.id).correlate(None)
+    """Parça kayıtları için iş kimlikleri (alt sorgu); kapatılan işler dahil."""
+    return kapsam.kapsam_isler(
+        select(ServiceOrder.id), user, ServiceOrder.id, kapali_dahil=True
+    ).correlate(None)
 
 
 async def is_getir(db: AsyncSession, user: User, so_id: int) -> ServiceOrder:
     """Kapsam içi servis işi; yoksa/silinmiş/kapsam dışıysa ParcaBulunamadi (404)."""
     so = await db.get(ServiceOrder, so_id)
-    if so is None or so.is_deleted or await kapsam.is_erisimi_yok_mu(db, user, so):
+    if so is None or so.is_deleted:
+        raise ParcaBulunamadi("Servis işi bulunamadı")
+    if await kapsam.is_erisimi_yok_mu(db, user, so, kapali_dahil=True):
         raise ParcaBulunamadi("Servis işi bulunamadı")
     return so
 

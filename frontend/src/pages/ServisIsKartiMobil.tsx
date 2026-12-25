@@ -264,10 +264,10 @@ export default function ServisIsKartiMobil() {
         <Space orientation="vertical" size={8} style={{ width: "100%" }}>
           {!kapali && k.acik_bolum_bu_iste && (
             <Alert
-              type="warning"
+              type="info"
               showIcon
-              title="Sonuç girmeden önce sayacı bitirin"
-              description="Açık sayaçlı iş tamamlanamaz."
+              title="Sayaç açık"
+              description="İşi tamamladığınızda sayacınız ve ekip arkadaşlarınızın sayacı birlikte kapanır."
             />
           )}
           {yetkili("servis.tamamla") && !kapali && (

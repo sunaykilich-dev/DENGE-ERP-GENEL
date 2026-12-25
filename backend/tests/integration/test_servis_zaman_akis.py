@@ -98,7 +98,9 @@ async def test_kapali_iste_sayac_baslatilamaz(client, o, servis_isi_ac) -> None:
     for durum in ("TAMAMLANDI", "KAPATILDI"):
         so = await servis_isi_ac(durum=durum, atananlar=[o.tek])
         await giris(client, "tek1")
-        assert (await _baslat(client, so, "SAHAYA_VARDIM")).status_code == 409, durum
+        # Kapatılan işi teknisyen görmez (2026-12-25): 409 değil 404.
+        kod = 404 if durum == "KAPATILDI" else 409
+        assert (await _baslat(client, so, "SAHAYA_VARDIM")).status_code == kod, durum
 
 
 async def test_mola_devam_bosluksuz_ve_kisi_saate_girmez(client, db, o, servis_isi_ac) -> None:

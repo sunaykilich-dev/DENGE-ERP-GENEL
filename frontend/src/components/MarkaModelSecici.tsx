@@ -75,17 +75,13 @@ export function CihazTipiAlani({
 }
 
 /** Bir cihazın marka + model alanları; `onek` form içindeki yol. */
-/** 2026-12-02 sahip kararı: cihaz kartında marka ve model zorunlu (listeden ya da
- * "Diğer" ile elle). */
+/** 2026-12-25 sahip kararı: marka ve model isteğe bağlı (listeden ya da elle). */
 export function MarkaModelAlanlari({
   onek,
   birim,
-  zorunlu = true,
 }: {
   onek: (string | number)[];
   birim?: string;
-  /** false: boş bırakılabilir (açılış formundaki hazır, doldurulmamış cihaz grubu). */
-  zorunlu?: boolean;
 }) {
   const form = Form.useFormInstance();
   const marka: string | undefined = Form.useWatch([...onek, "marka"], form);
@@ -104,7 +100,6 @@ export function MarkaModelAlanlari({
         <Form.Item
           name={[...onek, "marka"]}
           label="Marka"
-          rules={[{ required: zorunlu, whitespace: true, message: "Marka seçin ya da yazın" }]}
         >
           <SecVeyaYaz
             secenekler={markalar.map((m) => m.marka)}
@@ -118,7 +113,6 @@ export function MarkaModelAlanlari({
         <Form.Item
           name={[...onek, "model"]}
           label="Model"
-          rules={[{ required: zorunlu, whitespace: true, message: "Model seçin ya da yazın" }]}
         >
           <SecVeyaYaz
             secenekler={secili?.modeller ?? []}

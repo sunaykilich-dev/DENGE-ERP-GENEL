@@ -1,6 +1,6 @@
 """Servis işinde seri okutma zorunluluğu (2026-11-23 sahip kararı, `seri_okutma`).
 
-- Cihazlı işte (arıza, bakım, kurulum, atölye) açılışta en az bir seri ve her
+- Açılışta cihaz zorunlu değil (2026-12-25; PB ve atölye hariç); girilen her
   serinin kaynağı: OKUTMA ya da ELLE + sabit listeden neden (DIGER'de açıklama).
 - Kapanışta (sonuçla TAMAMLANDI) cihaz serisi okutulur; açılıştakinden farklıysa
   engellenmez, uyarı + geçmiş notu.
@@ -47,14 +47,15 @@ async def _seri_satiri(db, so_id: int) -> ServiceOrderSerial:
     )
 
 
-async def test_acilista_seri_ve_kaynak_zorunlu(client, db, birimli_kullanici_ac) -> None:
+async def test_acilista_girilen_serinin_kaynagi_zorunlu(client, db, birimli_kullanici_ac) -> None:
     await birimli_kullanici_ac("sef_o1", "SERVIS_SEF", ["GUVENLIK"])
     hesap = await musteri(db)
     await giris(client, "sef_o1")
 
+    # Cihaz/seri açılışta zorunlu değil (2026-12-25): cihazsız arıza işi açılır.
     r = await client.post(IS, json=acilis(hesap))
-    assert r.status_code == 400 and "seri numarası zorunlu" in r.json()["detail"]
-    # Kaynağı bilinmeyen (yalnız metin) seri de yetmez.
+    assert r.status_code == 201 and r.json()["seriler"] == []
+    # Girilen serinin kaynağı istenir (yalnız metin yetmez).
     r = await client.post(IS, json=acilis(hesap, seriler=["SN-100"]))
     assert r.status_code == 400 and "okutulmalı" in r.json()["detail"]
 
@@ -140,8 +141,9 @@ async def test_telefonla_cozulen_ariza_elle_neden_ile_acilir(
     hesap = await musteri(db)
     await giris(client, "op_o4")
     govde = acilis(hesap, cozum_kanali="TELEFON", yapilan_islem="Telefonla yönlendirildi")
+    # Serisiz de açılır (2026-12-25: açılışta cihaz zorunlu değil).
     r = await client.post(f"{IS}/uzaktan-cozuldu", json=govde)
-    assert r.status_code == 400
+    assert r.status_code == 201, r.text
     r = await client.post(
         f"{IS}/uzaktan-cozuldu",
         json={

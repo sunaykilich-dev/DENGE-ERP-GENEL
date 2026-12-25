@@ -2057,6 +2057,8 @@ async def toplu_durum(
     makinesi, kancalar) ayrı ayrı sınanır; uymayan iş nedeniyle `atlanan`da
     döner, diğerleri taşınır (toplu onaydaki kısmi sonuç gibi). Durum olayı
     her işin geçmişine yazılır."""
+    from app.services.teknik_servis import zaman
+
     tasinan: list[dict[str, Any]] = []
     atlanan: list[dict[str, Any]] = []
     for satir in {s.id: s for s in payload.isler}.values():
@@ -2073,6 +2075,7 @@ async def toplu_durum(
                 await is_emirleri.durum_degistir(
                     db, so, payload.hedef, kaynak="genel", user=user, clock=clock
                 )
+                await zaman.durumla_isle(db, so, user=user, clock=clock)
         except _HATALAR as exc:
             await db.refresh(so)
             atlanan.append({"id": so.id, "so_no": so.so_no, "neden": str(exc)})
@@ -2689,6 +2692,10 @@ async def _durum_ucu(
         await is_emirleri.durum_degistir(
             db, so, hedef, kaynak=kaynak, user=user, clock=clock, gerekce=gerekce
         )
+        if kaynak == "genel":
+            from app.services.teknik_servis import zaman
+
+            await zaman.durumla_isle(db, so, user=user, clock=clock)
     except _HATALAR as exc:
         raise _hata(exc) from exc
     if kaynak in ("kapat", "iptal"):
