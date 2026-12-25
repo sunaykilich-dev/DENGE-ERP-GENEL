@@ -884,7 +884,10 @@ export const teknikServisApi = {
     api.post<IsDetayi>(`${isYolu(id)}/kapat`, { beklenen_durum, gerekce }),
   iptal: (id: number, gerekce: string, beklenen_durum?: string) =>
     api.post<IsDetayi>(`${isYolu(id)}/iptal`, { gerekce, beklenen_durum }),
-  /** M1.7: kapanmış iş yeniden açılmaz; bu işe bağlı YENİ iş açılır. */
+  /** Şef tamamlanmış/kapatılmış işi İşlemde ya da Planlamada durumuna çeker (2026-12-25). */
+  geriAl: (id: number, version: number, hedef: string, gerekce: string) =>
+    api.post<IsDetayi>(`${isYolu(id)}/geri-al`, { version, hedef, gerekce }),
+  /** M1.7: arızanın devamı için kapanmış işe bağlı YENİ iş açılır. */
   bagliYeniIs: (id: number, g: BagliIsGirdisi) =>
     api.post<IsDetayi>(`${isYolu(id)}/bagli-yeni-is`, g),
   /** D3.4/G4.6: tamamlanan işe kalite onayı (kendi çalıştığı işe verilemez). */
@@ -909,7 +912,11 @@ export const teknikServisApi = {
   /** Yönetici/şef yanlış "Yola çıktım"ı geri alır (§7.4): YOLA_CIKILDI → PLANLANDI. */
   yolaCikisGeriAl: (id: number, version: number, gerekce: string) =>
     api.post<IsDetayi>(`${isYolu(id)}/yola-cikis-geri-al`, { version, gerekce }),
-  beklet: (id: number, g: { neden: string; aciklama?: string; beklenen_bitis_at?: string | null }) =>
+  /** `beklenen_durum` ekranda görülen durum: tamamlanmış/kapatılmış işi şef böyle askıya alır. */
+  beklet: (
+    id: number,
+    g: { neden: string; aciklama?: string; beklenen_bitis_at?: string | null; beklenen_durum?: string },
+  ) =>
     api.post<IsDetayi>(`${isYolu(id)}/bekleme`, g),
   beklemeyiBitir: (id: number, not?: string) =>
     api.post<IsDetayi>(`${isYolu(id)}/bekleme/bitir`, { not }),

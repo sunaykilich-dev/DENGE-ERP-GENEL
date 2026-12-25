@@ -288,6 +288,39 @@ async def test_kapsam_disi_kendi_onayi_409_kismi_donem_ve_yeniden_uretilmez(
     assert r.json()["generated"] == 0
 
 
+async def test_sef_kapatilan_pb_isini_askiya_alir(client, db, kisiler, lokasyon_ac, ekipman_ac):
+    """2026-12-25: şef kapatılmış planlı bakımı askıya alınca form taslağa,
+    dönem açığa döner; iş bekleme bitince formdan yeniden tamamlanır."""
+    _, [so] = await _pb_kur(client, db, lokasyon_ac, ekipman_ac)
+    await giris(client, "sef_f")
+    await _doldur(client, so.id)
+    await _alinamadi_onayi(client, so.id)
+    assert (await client.post(f"{ONEK}/formlar/{so.id}/tamamla", json=SURE_ONAY)).status_code == 200
+    await db.refresh(so)
+    so.status, so.closed_at = "KAPATILDI", so.completed_at
+    await db.commit()
+
+    r = await client.post(
+        f"{IS}/{so.id}/bekleme", json={"neden": "DIS_SERVIS", "beklenen_durum": "KAPATILDI"}
+    )
+    assert r.status_code == 200, r.text
+    form = await db.scalar(select(MaintenanceForm).where(MaintenanceForm.service_order_id == so.id))
+    await db.refresh(form)
+    assert form.status == "TASLAK" and form.completed_at is None
+    donem = await db.get(MaintenancePeriod, so.maintenance_period_id)
+    await db.refresh(donem)
+    assert donem.closed_at is None
+    ziyaret = await db.scalar(
+        select(MaintenanceVisit).where(MaintenanceVisit.tur == "YENIDEN_ACMA")
+    )
+    assert ziyaret.gerekce == "Dış servis"
+    assert (await client.post(f"{IS}/{so.id}/bekleme/bitir", json={})).status_code == 200
+    r = await client.post(f"{ONEK}/formlar/{so.id}/tamamla", json=SURE_ONAY)
+    assert r.status_code == 200, r.text
+    await db.refresh(donem)
+    assert donem.closed_at is not None
+
+
 async def test_tamamlanan_pb_yeniden_acilmaz_bagli_ariza_isi_acilir(
     client, db, kisiler, lokasyon_ac, ekipman_ac
 ):

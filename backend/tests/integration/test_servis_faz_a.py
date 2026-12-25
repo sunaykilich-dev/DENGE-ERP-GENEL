@@ -153,7 +153,8 @@ def test_makinede_yeniden_acma_gecisi_yok() -> None:
             SERVIS_IS_EMRI.dogrula(kaynak, "TEKRAR_ACILDI")
     # Eski yeniden açılmış işler ilerleyebilir (katalogda kalır).
     assert "TAMAMLANDI" in SERVIS_IS_EMRI.sonraki("TEKRAR_ACILDI")
-    assert "KAPATILDI" in SERVIS_IS_EMRI.terminaller
+    # Kapatılmış iş yalnız şefin geri almasıyla (`geri_al`) açık duruma döner.
+    assert SERVIS_IS_EMRI.sonraki("KAPATILDI") == {"BEKLEMEDE", "ISLEMDE", "PLANLAMADA"}
 
 
 async def test_yeniden_ac_ucu_409_ve_bagli_yeni_is(
@@ -185,7 +186,7 @@ async def test_yeniden_ac_ucu_409_ve_bagli_yeni_is(
     so = await tazele(db, so)
     assert so.status == "KAPATILDI" and so.reopen_count == 0
     r = await client.get(f"{IS}/{so.id}")
-    assert r.json()["sonraki_durumlar"] == []
+    assert r.json()["sonraki_durumlar"] == ["PLANLAMADA", "ISLEMDE", "BEKLEMEDE"]
     assert all(g["hedef"] != "TEKRAR_ACILDI" for g in r.json()["gecisler"])
 
     r = await client.post(f"{IS}/{so.id}/bagli-yeni-is", json={"konu": "Arıza tekrarladı"})

@@ -44,7 +44,7 @@ export const BEKLEME_NEDENLERI: { kod: string; ad: string }[] = [
   { kod: "TEKLIF", ad: "Teklif onayı bekleniyor" },
   { kod: "MUSTERI_ERISIMI", ad: "Müşteri/saha erişimi yok" },
   { kod: "PERSONEL", ad: "Personel bekleniyor" },
-  { kod: "DIS_SERVIS", ad: "Dış servis/üretici bekleniyor" },
+  { kod: "DIS_SERVIS", ad: "Dış servis" },
   { kod: "DIGER", ad: "Diğer" },
 ];
 

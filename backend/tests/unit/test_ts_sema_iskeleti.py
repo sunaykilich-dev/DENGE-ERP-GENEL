@@ -37,10 +37,11 @@ def test_kargoda_ve_test_kontrol_servis_isi_durumu_degil() -> None:
 
 
 def test_iptal_terminal_kapanmis_is_yeniden_acilmaz() -> None:
-    """M1.7 (Faz A): kapanmış iş yeniden açılmaz; bağlı yeni iş açılır."""
+    """M1.7 (Faz A): kapanmış iş TEKRAR_ACILDI olmaz; bağlı yeni iş açılır.
+    Kapatılmış işi yalnız şef geri alır/askıya alır (`geri_al`, 2026-12-25)."""
     assert SERVIS_IS_EMRI.sonraki("IPTAL") == frozenset()
     assert "TEKRAR_ACILDI" not in SERVIS_IS_EMRI.sonraki("TAMAMLANDI")
-    assert SERVIS_IS_EMRI.sonraki("KAPATILDI") == frozenset()
+    assert SERVIS_IS_EMRI.sonraki("KAPATILDI") == {"BEKLEMEDE", "ISLEMDE", "PLANLAMADA"}
 
 
 def test_durum_gruplari() -> None:

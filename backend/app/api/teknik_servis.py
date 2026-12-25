@@ -474,6 +474,20 @@ class TopluDurumIn(BaseModel):
     hedef: Literal["PLANLAMADA", "YOLA_CIKILDI", "SAHADA", "ISLEMDE", "ATOLYEDE"]
 
 
+class GeriAlIn(BaseModel):
+    """Şef tamamlanmış/kapatılmış işi geri çeker (2026-12-25)."""
+
+    version: int
+    hedef: Literal["ISLEMDE", "PLANLAMADA"]
+    gerekce: str = Field(min_length=3, max_length=500)
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [{"version": 5, "hedef": "PLANLAMADA", "gerekce": "Arıza sürüyor"}]
+        }
+    }
+
+
 class YolaCikisGeriAlIn(BaseModel):
     """Yönetici yola çıkışı geri alır (YOLA_CIKILDI → PLANLANDI); gerekçe ≥10."""
 
@@ -525,6 +539,9 @@ class BeklemeIn(BaseModel):
     neden: str = Field(min_length=1, max_length=30)
     aciklama: str | None = Field(default=None, max_length=500)
     beklenen_bitis_at: datetime | None = None
+    # Ekranda görülen durum. TAMAMLANDI/KAPATILDI verilirse şef kapanmış işi
+    # bilerek askıya alıyor demektir; verilmezse kapanmış iş bekletilmez (409).
+    beklenen_durum: Literal[SERVIS_DURUMLARI] | None = None  # type: ignore[valid-type]
 
     model_config = {"json_schema_extra": {"examples": [{"neden": "MALZEME"}]}}
 
@@ -2801,6 +2818,40 @@ async def kapat(
     )  # fmt: skip
 
 
+@router.post("/isler/{so_id}/geri-al", response_model=None)
+async def geri_al(
+    so_id: int, payload: GeriAlIn, request: Request, db: DbDep, clock: ClockDep, user: Kapatici
+) -> dict[str, Any]:
+    """Şef tamamlanmış/kapatılmış işi İŞLEMDE ya da PLANLAMADA'ya çeker
+    (2026-12-25 sahip kararı). Gerekçe zorunlu; tamamlanma/kapanış tarihi ve
+    ekip lideri onayı düşer, sonuç geçersizleşir. Eski `version`, faturaya
+    iletilmiş iş ve atölye işi 409."""
+    so = await _kapsamli_is(db, so_id, user)
+    if payload.version != so.version:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Kayıt başka biri tarafından değiştirildi; sayfayı yenileyin"
+        )
+    eski = is_emirleri.kapanis_ozeti(so)
+    try:
+        await is_emirleri.durum_degistir(
+            db, so, payload.hedef, kaynak="geri_al", user=user, clock=clock, gerekce=payload.gerekce
+        )
+    except _HATALAR as exc:
+        raise _hata(exc) from exc
+    await audit.log(
+        db,
+        "service_orders",
+        "durum.geri_al",
+        entity_id=so.id,
+        old_value=eski,
+        new_value={"status": so.status, "gerekce": payload.gerekce},
+        user_id=user.id,
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return await _detay(db, so, user, clock)
+
+
 @router.post("/isler/{so_id}/iptal", response_model=None)
 async def iptal(
     so_id: int, payload: GerekceIn, request: Request, db: DbDep, clock: ClockDep, user: Kapatici
@@ -2847,11 +2898,20 @@ async def _neden_adlari(db) -> dict[str, str]:
 
 @router.post("/isler/{so_id}/bekleme", response_model=None)
 async def bekleme_baslat(
-    so_id: int, payload: BeklemeIn, db: DbDep, clock: ClockDep, user: SahaYazici
+    so_id: int,
+    payload: BeklemeIn,
+    request: Request,
+    db: DbDep,
+    clock: ClockDep,
+    user: SahaYazici,
 ) -> dict[str, Any]:
     """İşi bekletir. Katalog dışı/pasif/sistem nedeni 400; DIGER açıklamasız
-    400; aktif bekleme varken 409; kapalı iş 409."""
+    400; aktif bekleme varken 409. Tamamlanmış/kapatılmış işi yalnız şef
+    (`servis.kapat`) `beklenen_durum` göndererek askıya alır (403/409)."""
     so = await _kapsamli_is(db, so_id, user)
+    _beklenen(so, payload.beklenen_durum)
+    geri_al = payload.beklenen_durum in is_emirleri.GERI_ALINABILIR
+    eski = is_emirleri.kapanis_ozeti(so)
     try:
         await bekletme.beklet(
             db,
@@ -2861,9 +2921,21 @@ async def bekleme_baslat(
             clock=clock,
             aciklama=payload.aciklama,
             beklenen_bitis_at=payload.beklenen_bitis_at,
+            geri_al=geri_al,
         )
     except _HATALAR as exc:
         raise _hata(exc) from exc
+    if geri_al:
+        await audit.log(
+            db,
+            "service_orders",
+            "durum.geri_al",
+            entity_id=so.id,
+            old_value=eski,
+            new_value={"status": so.status, "neden": payload.neden},
+            user_id=user.id,
+            ip=client_ip(request),
+        )
     await db.commit()
     return await _detay(db, so, user, clock)
 

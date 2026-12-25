@@ -242,9 +242,12 @@ SERVIS_IS_EMRI = StateMachine(
         # ama kalitesi uygun bulunmayan iş düzeltme için İŞLEMDE'ye (kayıt/
         # sonuç düzeltmesi) ya da PLANLAMADA'ya (yeniden ziyaret) döner. Bu iki
         # kenar YALNIZ `kaynak='kalite_red'` ile kullanılır (`durum_degistir`
-        # kapısı); KAPATILDI hâlâ terminaldir, yeniden açma (M1.7) yoktur.
-        TAMAMLANDI=("KAPATILDI", "ISLEMDE", "PLANLAMADA"),
-        KAPATILDI=(),
+        # kapısı); TEKRAR_ACILDI'ya dönüş (M1.7) yoktur.
+        # 2026-12-25 sahip kararı: şef (`servis.kapat`) tamamlanmış ya da
+        # kapatılmış işi görüp askıya alabilir / işlemde ya da planlamaya geri
+        # çekebilir; bu kenarlar yalnız `kaynak='geri_al'` ile kullanılır.
+        TAMAMLANDI=("KAPATILDI", "BEKLEMEDE", "ISLEMDE", "PLANLAMADA"),
+        KAPATILDI=("BEKLEMEDE", "ISLEMDE", "PLANLAMADA"),
         TEKRAR_ACILDI=(
             "PLANLAMADA",
             "PLANLANDI",

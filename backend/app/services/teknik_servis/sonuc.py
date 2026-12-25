@@ -367,8 +367,9 @@ async def yeniden_acilista_gecersiz_kil(
     db: AsyncSession, so: ServiceOrder, onceki: str, hedef: str, kaynak: str, clock: Clock
 ) -> None:
     """`durum_degisti`: TEKRAR_ACILDI'da ve kalite reddinde (rol testi tur 2) geçerli
-    sonuç geçersiz kılınır (silinmez); düzeltilen iş yeni sonuçla tamamlanır."""
-    if hedef != "TEKRAR_ACILDI" and kaynak != "kalite_red":
+    sonuç geçersiz kılınır (silinmez); düzeltilen iş yeni sonuçla tamamlanır.
+    Şefin geri alması (`geri_al`, 2026-12-25) da böyledir."""
+    if hedef != "TEKRAR_ACILDI" and kaynak not in ("kalite_red", "geri_al"):
         return
     simdi = clock.now()
     for satir in (

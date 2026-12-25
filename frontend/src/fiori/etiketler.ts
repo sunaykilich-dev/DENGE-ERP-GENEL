@@ -61,7 +61,7 @@ export const BEKLEME_NEDENI_ADLARI: Record<string, string> = {
   MUSTERI_ERISIMI: "Müşteri/saha erişimi yok",
   PERSONEL: "Personel bekleniyor",
   BAKIM_UYGUNSUZLUK: "Bakım uygunsuzluğu giderilecek",
-  DIS_SERVIS: "Dış servis/üretici bekleniyor",
+  DIS_SERVIS: "Dış servis",
   DIGER: "Diğer",
 };
 

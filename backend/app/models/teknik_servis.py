@@ -262,7 +262,7 @@ VARSAYILAN_BEKLEME_NEDENLERI = (
     ("MUSTERI_ERISIMI", "Müşteri/saha erişimi yok", True, False, False, 40),
     ("PERSONEL", "Personel bekleniyor", False, False, False, 50),
     ("BAKIM_UYGUNSUZLUK", "Bakım uygunsuzluğu giderilecek", False, False, True, 60),
-    ("DIS_SERVIS", "Dış servis/üretici bekleniyor", False, False, False, 70),
+    ("DIS_SERVIS", "Dış servis", False, False, False, 70),
     ("DIGER", "Diğer", False, True, False, 90),
 )
 VARSAYILAN_ARIZA_NEDENLERI = (

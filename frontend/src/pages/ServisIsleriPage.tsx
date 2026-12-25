@@ -488,6 +488,7 @@ type Pencere =
   | "kalite"
   | "kalite_red"
   | "yola_geri"
+  | "geri_al"
   | "atama"
   | "onay";
 
@@ -631,6 +632,7 @@ export function IsDetayCekmecesi({
           return teknikServisApi.beklet(d.id, {
             neden: v.neden as string,
             aciklama: (v.aciklama as string) || undefined,
+            beklenen_durum: beklenen,
             beklenen_bitis_at: v.beklenen_bitis_at ? dayjs(v.beklenen_bitis_at as string).toISOString() : null,
           });
         case "bekleme_bitir":
@@ -661,6 +663,8 @@ export function IsDetayCekmecesi({
           );
         case "yola_geri":
           return teknikServisApi.yolaCikisGeriAl(d.id, d.version, (v.gerekce as string).trim());
+        case "geri_al":
+          return teknikServisApi.geriAl(d.id, d.version, hedef as string, (v.gerekce as string).trim());
         case "bagli_is":
           return teknikServisApi.bagliYeniIs(d.id, {
             konu: (v.konu as string).trim(),
@@ -787,6 +791,7 @@ export function IsDetayCekmecesi({
       sonuc: "sonuc",
       kapat: "kapat",
       iptal: "iptal",
+      geri_al: "geri_al",
     };
     pencereAc(harita[uc] ?? null, h);
   };
@@ -802,6 +807,7 @@ export function IsDetayCekmecesi({
     kalite: "Ekip lideri onayı",
     kalite_red: "Kaliteyi reddet / geri gönder",
     yola_geri: "Yola çıkışı geri al",
+    geri_al: `Durumu değiştir: ${sozluk?.durumlar.find((x) => x.kod === hedef)?.ad ?? hedef ?? ""}`,
   };
   const iliski = d?.iliskili_isler;
   const sureEksik = !!d && kapali && ["EKSIK", "KISMI"].includes(d.sure_durumu);
@@ -893,7 +899,11 @@ export function IsDetayCekmecesi({
                         ? "Planla"
                         : g.uc === "yola_cikis_geri_al"
                           ? "Yola çıkışı geri al"
-                          : g.ad}
+                          : g.uc === "geri_al"
+                            ? `${g.ad} durumuna al`
+                            : g.uc === "bekleme" && kapali
+                              ? "Askıya al"
+                              : g.ad}
               </Button>
             ))}
             {d.kalite.bekliyor && yetkili("servis.kalite_onay") && (
@@ -921,7 +931,7 @@ export function IsDetayCekmecesi({
               </Tooltip>
             )}
             {yazabilir && kapali && (
-              <Tooltip title="Kapanmış iş yeniden açılmaz; bu işe bağlı yeni iş açılır">
+              <Tooltip title="Arızanın devamı için bu işe bağlı yeni iş açılır">
                 <Button icon={<PlusOutlined />} onClick={() => pencereAc("bagli_is")}>
                   Bağlı yeni iş
                 </Button>
@@ -1545,6 +1555,26 @@ export function IsDetayCekmecesi({
                 <Input maxLength={500} />
               </Form.Item>
             )}
+            {(pencere === "geri_al" || (pencere === "bekleme" && kapali)) && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                title="İş yeniden açık olur: tamamlanma, kapanış ve ekip lideri onayı düşer; iş bitince sonuç yeniden girilir."
+              />
+            )}
+            {pencere === "geri_al" && (
+              <Form.Item
+                name="gerekce"
+                label="Gerekçe"
+                rules={[
+                  { required: true, whitespace: true, message: "Gerekçe zorunlu" },
+                  { min: 3, message: "Gerekçe en az 3 karakter olmalı" },
+                ]}
+              >
+                <Input.TextArea rows={2} maxLength={500} placeholder="Ör. arıza sürüyor" />
+              </Form.Item>
+            )}
             {pencere === "bekleme" && (
               <>
                 <Form.Item name="neden" label="Bekleme nedeni" rules={[{ required: true, message: "Neden seçin" }]}>
@@ -1579,7 +1609,11 @@ export function IsDetayCekmecesi({
               </>
             )}
             {pencere === "bekleme_bitir" && (
-              <Form.Item name="not" label="Not" extra="İş beklemeden önceki durumuna döner.">
+              <Form.Item name="not" label="Not" extra={
+                  ["TAMAMLANDI", "KAPATILDI"].includes(d.bekleme?.onceki_durum ?? "")
+                    ? "İş yeniden yapılmak üzere tayin edilmiş duruma (ekibi yoksa Planlamada) döner."
+                    : "İş beklemeden önceki durumuna döner."
+                }>
                 <Input maxLength={200} />
               </Form.Item>
             )}
@@ -1749,7 +1783,7 @@ export function IsDetayCekmecesi({
                   type="info"
                   showIcon
                   style={{ marginBottom: 12 }}
-                  title={`Kapanmış iş yeniden açılmaz. Müşteri, lokasyon ve cihaz ${d.so_no} işinden kopyalanır; yeni iş bu işe bağlanır.`}
+                  title={`Müşteri, lokasyon ve cihaz ${d.so_no} işinden kopyalanır; yeni iş bu işe bağlanır.`}
                 />
                 {["PB", "ATOLYE"].includes(d.tur) && (
                   <Typography.Paragraph type="secondary">Yeni iş “Arıza” türünde açılır.</Typography.Paragraph>

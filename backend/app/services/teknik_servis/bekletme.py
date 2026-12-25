@@ -65,9 +65,12 @@ async def beklet(
     aciklama: str | None = None,
     beklenen_bitis_at: datetime | None = None,
     sistem: bool = False,
+    geri_al: bool = False,
 ) -> ServiceHold:
     """İşi BEKLEMEDE'ye alır (`durum_degistir(kaynak='bekleme')`).
-    `sistem=True` yalnız servis fonksiyonları içindir (ör. BAKIM_UYGUNSUZLUK)."""
+    `sistem=True` yalnız servis fonksiyonları içindir (ör. BAKIM_UYGUNSUZLUK).
+    `geri_al=True`: şef tamamlanmış/kapatılmış işi askıya alır (2026-12-25);
+    yalnız kullanıcının açık isteğinde verilir (`servis.kapat`)."""
     from app.services.teknik_servis import is_emirleri
 
     katalog = await db.scalar(select(ServiceHoldReason).where(ServiceHoldReason.kod == neden))
@@ -90,7 +93,18 @@ async def beklet(
         raise BeklemeHatasi("İşte zaten aktif bir bekleme var")
 
     onceki = so.status
-    await is_emirleri.durum_degistir(db, so, "BEKLEMEDE", kaynak="bekleme", user=user, clock=clock)
+    gerekce = None
+    if geri_al:
+        gerekce = (katalog.ad + (f": {aciklama}" if aciklama else ""))[:ACIKLAMA_UZUNLUGU]
+    await is_emirleri.durum_degistir(
+        db,
+        so,
+        "BEKLEMEDE",
+        kaynak="geri_al" if geri_al else "bekleme",
+        user=user,
+        clock=clock,
+        gerekce=gerekce,
+    )
     bekleme = ServiceHold(
         service_order_id=so.id,
         neden=katalog.kod,
@@ -164,6 +178,21 @@ async def _ekip_ici_mi(db: AsyncSession, so: ServiceOrder, user: User | None) ->
     ) is not None
 
 
+async def _ekibi_var_mi(db: AsyncSession, so: ServiceOrder) -> bool:
+    from app.models import ServiceOrderAssignment
+
+    return (
+        await db.scalar(
+            select(ServiceOrderAssignment.id)
+            .where(
+                ServiceOrderAssignment.service_order_id == so.id,
+                ServiceOrderAssignment.removed_at.is_(None),
+            )
+            .limit(1)
+        )
+    ) is not None
+
+
 async def beklemeyi_bitir(
     db: AsyncSession, so: ServiceOrder, *, user: User | None, clock: Clock, not_: str | None = None
 ) -> ServiceHold:
@@ -180,6 +209,10 @@ async def beklemeyi_bitir(
     hedef = _donus_durumu(
         bekleme.onceki_durum, bekleme.neden, ekip_ici=await _ekip_ici_mi(db, so, user)
     )
+    if bekleme.onceki_durum in is_emirleri.GERI_ALINABILIR and await _ekibi_var_mi(db, so):
+        # Tamamlandıktan sonra askıya alınan iş yeniden yapılacaktır: ekibi varsa
+        # tayin edilmiş iş olarak, yoksa planlama kuyruğuna döner.
+        hedef = "PLANLANDI"
     # Önce bekleme kapanır: `durum_degisti` kancası aktif bekleme bulmasın.
     bekleme.released_at = simdi
     bekleme.released_by = user.id if user is not None else None

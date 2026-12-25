@@ -190,7 +190,7 @@ async def _yeniden_acma_izi(db: AsyncSession, so: ServiceOrder, clock: Clock) ->
         .where(
             ServiceOrderEvent.service_order_id == so.id,
             ServiceOrderEvent.yeni_durum == so.status,
-            ServiceOrderEvent.eski_durum == "TAMAMLANDI"
+            ServiceOrderEvent.eski_durum.in_(("TAMAMLANDI", "KAPATILDI"))
             if so.status != "TEKRAR_ACILDI"
             else ServiceOrderEvent.yeni_durum == "TEKRAR_ACILDI",
         )
@@ -236,7 +236,7 @@ async def donem_kapanisini_guncelle(
 
     Yeniden açma ve kalite reddi (rol testi tur 2) formu TASLAK'a döndürür; bu,
     formu olan sözleşmesiz bakım işinde (PLANSIZ_BAKIM) de geçerlidir."""
-    if hedef == "TEKRAR_ACILDI" or kaynak == "kalite_red":
+    if hedef == "TEKRAR_ACILDI" or kaynak in ("kalite_red", "geri_al"):
         await _yeniden_acma_izi(db, so, clock)
     if so.tur != "PB" or so.maintenance_period_id is None:
         return

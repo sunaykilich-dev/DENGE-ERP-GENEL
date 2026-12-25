@@ -13,9 +13,15 @@ Durum geçişi YALNIZ `durum_degistir` ile yapılır:
 6. DURUM olayı (`gecmis.olay_yaz`) + `kancalar.durum_degisti` (aktif
    beklemenin kapanması, sonucun geçersiz kılınması ... aynı transaction).
 
-**Kapanmış iş yeniden açılmaz (M1.7, Faz A):** makinede TAMAMLANDI/KAPATILDI
-→ TEKRAR_ACILDI geçişi yoktur; kapanmış işin devamı `bagli_yeni_is` ile YENİ
-iş olarak açılır (`onceki_is_id`). TEKRAR_ACILDI yalnız eski kayıtlarda kalır.
+**Kapanmış iş TEKRAR_ACILDI olmaz (M1.7, Faz A):** arızanın devamı
+`bagli_yeni_is` ile YENİ iş olarak açılır (`onceki_is_id`). TEKRAR_ACILDI
+yalnız eski kayıtlarda kalır.
+
+**Şefin geri alması (2026-12-25 sahip kararı):** `servis.kapat` sahibi
+tamamlanmış/kapatılmış işi görüp askıya alır (`bekletme.beklet(geri_al=True)`)
+ya da İşlemde/Planlamada durumuna çeker (`geri_al`). Tamamlanma/kapanış
+damgaları ve ekip lideri onayı düşer, sonuç geçersizleşir; iş baştan
+tamamlanıp kapatılır. Faturaya iletilmiş ve atölye işinde yapılamaz.
 
 Servis fonksiyonları `flush` eder, `commit` ETMEZ; transaction sınırı API'dir.
 Kapsam (404) API'nin işidir; burada yalnız iş kuralı vardır.
@@ -181,7 +187,13 @@ UC_HEDEFLERI: dict[str, frozenset[str]] = {
     "kalite_red": frozenset({"ISLEMDE", "PLANLAMADA"}),
     # Yönetici "yola çıkışı geri al" (rol testi tur 2, §7.4): YOLA_CIKILDI → PLANLANDI.
     "yola_cikis_geri_al": frozenset({"PLANLANDI"}),
+    # Şef tamamlanmış/kapatılmış işi geri çeker ya da askıya alır (2026-12-25).
+    "geri_al": frozenset({"BEKLEMEDE", "ISLEMDE", "PLANLAMADA"}),
 }
+
+# Şefin durumunu geri alabildiği (tamamlanmış/kapatılmış) durumlar.
+GERI_ALINABILIR = frozenset({"TAMAMLANDI", "KAPATILDI"})
+GERI_AL_IZNI = "servis.kapat"
 
 # Hedef → ekranda kullanılacak uç (arayüz düğmeleri `gecis_secenekleri`'nden).
 _HEDEF_UCU: dict[str, tuple[str, str]] = {
@@ -205,11 +217,12 @@ _KAYNAK_IZNI: dict[str, str] = {
     "uzaktan": "servis.uzaktan_coz",
     "kalite_red": "servis.kalite_onay",
     "yola_cikis_geri_al": "servis.planla",
+    "geri_al": GERI_AL_IZNI,
 }
 
 # Gerekçesi zorunlu kaynaklar (iptal gerekçesi ayrıca `ck_so_iptal_gerekce`).
 _GEREKCE_ZORUNLU = frozenset(
-    {"iptal", "kapsam_disi", "kiralama", "kalite_red", "yola_cikis_geri_al"}
+    {"iptal", "kapsam_disi", "kiralama", "kalite_red", "yola_cikis_geri_al", "geri_al"}
 )
 
 # M1.7 kullanıcı mesajı (API'nin eski `yeniden-ac` ucu da bunu döner).
@@ -726,12 +739,18 @@ async def durum_degistir(
         raise IsEmriHatasi(
             f"'{DURUM_ADLARI[hedef]}' durumuna bu işlemle geçilemez; ilgili işlemi kullanın"
         )
-    # Tamamlanmış işten geri dönüş YALNIZ kalite reddiyle (makine kenarı tek kapıdan).
-    if onceki == "TAMAMLANDI" and hedef != "KAPATILDI" and kaynak != "kalite_red":
+    # Tamamlanmış/kapatılmış işten dönüş YALNIZ kalite reddi ya da şefin geri almasıyla.
+    if (
+        onceki in GERI_ALINABILIR
+        and hedef != "KAPATILDI"
+        and kaynak not in ("kalite_red", "geri_al")
+    ):
         raise IsEmriHatasi(
-            "Tamamlanmış iş yalnız kalite reddiyle düzeltmeye döner; "
-            "kapanmış işin devamı için bağlı yeni iş açın"
+            "Tamamlanmış/kapatılmış işin durumunu yalnız şef geri alabilir; "
+            "arızanın devamı için bağlı yeni iş açın"
         )
+    if kaynak == "geri_al" and onceki not in GERI_ALINABILIR:
+        raise IsEmriHatasi("Yalnız tamamlanmış ya da kapatılmış iş geri alınır")
     if kaynak == "kalite_red" and onceki != "TAMAMLANDI":
         raise IsEmriHatasi("Kalite reddi yalnız tamamlanmış (kapatılmamış) işe uygulanır")
     if kaynak == "yola_cikis_geri_al" and onceki != "YOLA_CIKILDI":
@@ -761,6 +780,9 @@ async def durum_degistir(
 
         await ulasim.islem_dogrula(db, so)
 
+    if kaynak == "geri_al":
+        await _geri_al_dogrula(db, so)
+
     await kancalar.durum_dogrula(db, so, hedef, kaynak)
 
     simdi = clock.now()
@@ -777,6 +799,8 @@ async def durum_degistir(
         so.cancelled_at = simdi
         so.cancelled_by = kimlik
         so.cancel_reason = gerekce
+    if kaynak == "geri_al":
+        _kapanisi_sil(so)
     so.status = hedef
     if kimlik is not None:
         so.updated_by = kimlik
@@ -801,6 +825,68 @@ async def durum_degistir(
         raise ServisGirdiHatasi("Gerekçeye irtibat adı veya telefonu yazılamaz") from exc
     await kancalar.durum_degisti(db, so, onceki, hedef, kaynak, clock)
     return so
+
+
+async def _fatura_iletildi_mi(db: AsyncSession, so: ServiceOrder) -> bool:
+    from app.models.servis_maliyet import ServiceOrderFinancial
+
+    return (
+        await db.scalar(
+            select(ServiceOrderFinancial.fatura_iletildi_at).where(
+                ServiceOrderFinancial.service_order_id == so.id
+            )
+        )
+    ) is not None
+
+
+async def _geri_al_dogrula(db: AsyncSession, so: ServiceOrder) -> None:
+    """Şefin geri alması: faturaya iletilmemiş olmalı; kiralama kurulum/toplama
+    işinde aynı türde başka açık iş olmamalı (`uq_so_kiralama_tur_acik`)."""
+    if await _fatura_iletildi_mi(db, so):
+        raise IsEmriHatasi("İş faturaya iletilmiş; önce fatura devrini geri alın")
+    if so.status == "KAPATILDI" and so.rental_id is not None:
+        acik = await db.scalar(
+            select(ServiceOrder.so_no)
+            .where(
+                ServiceOrder.rental_id == so.rental_id,
+                ServiceOrder.tur == so.tur,
+                ServiceOrder.id != so.id,
+                ServiceOrder.status.not_in(("KAPATILDI", "IPTAL")),
+                ServiceOrder.is_deleted.is_(False),
+            )
+            .limit(1)
+        )
+        if acik is not None:
+            raise IsEmriHatasi(f"Bu kiralamada aynı türde açık iş var ({acik}); iş geri alınamaz")
+
+
+def _kapanisi_sil(so: ServiceOrder) -> None:
+    """Geri alınan iş açık iştir: tamamlanma/kapanış damgaları ve onay düşer
+    (geçmişte ve denetimde kalır). `first_completed_at` ve donmuş SLA değişmez."""
+    so.completed_at = None
+    so.completed_by = None
+    so.closed_at = None
+    so.closed_by = None
+    so.kalite_onay_at = None
+    so.kalite_onaylayan_id = None
+    so.kalite_notu = None
+    # Eski ret kapanmıştı; geri alınan iş "kalitesi reddedilen" görünmesin.
+    so.kalite_red_at = None
+    so.kalite_red_by = None
+    so.kalite_red_gerekcesi = None
+
+
+def kapanis_ozeti(so: ServiceOrder) -> dict[str, Any]:
+    """Geri almanın denetim izi için sileceği kapanış bilgisi."""
+    return {
+        "status": so.status,
+        "completed_at": _deger_metni(so.completed_at),
+        "completed_by": so.completed_by,
+        "closed_at": _deger_metni(so.closed_at),
+        "closed_by": so.closed_by,
+        "kalite_onay_at": _deger_metni(so.kalite_onay_at),
+        "kalite_onaylayan_id": so.kalite_onaylayan_id,
+    }
 
 
 SON_ONAY_IZNI = "servis.son_onay"
@@ -839,8 +925,8 @@ def sonraki_durumlar(so: ServiceOrder) -> list[str]:
     hedefler = set(SERVIS_IS_EMRI.sonraki(so.status))
     if so.status == "BEKLEMEDE":
         hedefler &= {"IPTAL", "PLANLANDI", "SAHADA", "ISLEMDE", "ATOLYEDE", "PLANLAMADA"}
-    if so.status == "TAMAMLANDI":
-        # Kalite reddi kendi ucundan (`kalite-reddi`); genel geçiş düğmesi olmaz.
+    if so.status in GERI_ALINABILIR and so.tur == "ATOLYE":
+        # Atölye işi atölye kaydından geri alınır.
         hedefler &= {"KAPATILDI"}
     return [d for d in SERVIS_DURUMLARI if d in hedefler]
 
@@ -855,6 +941,8 @@ def gecis_secenekleri(so: ServiceOrder, user: User) -> list[dict[str, Any]]:
         uc, izin = _HEDEF_UCU[hedef]
         if so.status == "YOLA_CIKILDI" and hedef == "PLANLANDI":
             uc, izin = "yola_cikis_geri_al", "servis.planla"
+        elif so.status in GERI_ALINABILIR and hedef != "KAPATILDI":
+            uc, izin = ("bekleme" if hedef == "BEKLEMEDE" else "geri_al"), GERI_AL_IZNI
         sonuc.append(
             {"hedef": hedef, "ad": DURUM_ADLARI[hedef], "uc": uc, "yetkili": _izinli(user, izin)}
         )
@@ -1508,14 +1596,7 @@ async def kalite_reddet(
         raise IsEmriYetkiHatasi(
             engel.replace("kalite onayını veremezsiniz", "kaliteyi reddedemezsiniz")
         )
-    from app.models.servis_maliyet import ServiceOrderFinancial
-
-    iletildi = await db.scalar(
-        select(ServiceOrderFinancial.fatura_iletildi_at).where(
-            ServiceOrderFinancial.service_order_id == so.id
-        )
-    )
-    if iletildi is not None:
+    if await _fatura_iletildi_mi(db, so):
         raise IsEmriHatasi("İş faturaya iletilmiş; önce fatura devrini geri alın")
     await durum_degistir(
         db, so, hedef, kaynak="kalite_red", user=user, clock=clock, gerekce=gerekce
