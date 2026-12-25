@@ -2207,8 +2207,13 @@ export function ServisIsListesi({
   }, [urlSuzgeci, varsayilan, onayEkrani, alan]);
   // Atölye tarafında yol/saha düğmeleri, saha tarafında ATÖLYEDE düğmesi
   // hep boş liste verirdi (ATOLYEDE işi atölye tarafında sayılır).
-  const gorunenGruplar = durumGruplari.filter((g) =>
-    alan === "ATOLYE" ? !["YOLA_CIKILDI", "SAHADA"].includes(g.kod) : alan === "SAHA" ? g.kod !== "ATOLYEDE" : true,
+  // Kapatılan işi sunucu yalnız `servis.kapali_gor` sahibine döner (2026-12-25);
+  // diğerlerinde KAPATILDI düğmesi de yok.
+  const kapaliGorur = yetkili("servis.kapali_gor");
+  const gorunenGruplar = durumGruplari.filter(
+    (g) =>
+      (kapaliGorur || g.kod !== "KAPATILDI") &&
+      (alan === "ATOLYE" ? !["YOLA_CIKILDI", "SAHADA"].includes(g.kod) : alan === "SAHA" ? g.kod !== "ATOLYEDE" : true),
   );
   const seciliKategori = (uyanKategori ?? varsayilan)?.kod;
 
@@ -3039,7 +3044,9 @@ export function ServisIsListesi({
                 not:
                   suzgec.durum?.length || suzgec.durum_grubu || suzgec.kpi || suzgec.kapali_dahil || suzgec.kalite
                     ? undefined
-                    : "Açık işler + son 90 günde kapananlar",
+                    : kapaliGorur
+                      ? "Açık işler + son 90 günde kapananlar"
+                      : "Açık işler + son 90 günde tamamlananlar",
                 notIpucu:
                   "Düğme seçili değilken 90 günden eski tamamlanan, kapatılan ve iptal edilen işler listelenmez. Hepsini görmek için durum düğmesine basın.",
                 onSuzgec: () => setSuzgecAcik(!suzgecAcik),

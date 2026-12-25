@@ -246,8 +246,27 @@ def _kendi_isleri(user: User):
     return atanan.union(planli, acilan_bagli)
 
 
+def kapali_is_gizli_mi(user: User) -> bool:
+    """Kapatılan işler bu kullanıcıdan gizli mi? (2026-12-25 sahip kararı)
+
+    KAPATILDI işi saha takım lideri ve üstü görür (`servis.kapali_gor`).
+    TAMAMLANDI (onay bekleyen) ve IPTAL işler etkilenmez. `servis.gor`
+    taşımayan modül rollerinin (İK, kiralama deposu) kapsamı değişmez.
+    """
+    return user.has("servis.gor") and not user.has("servis.kapali_gor")
+
+
 def _is_kosulu(user: User) -> ColumnElement[bool] | None:
-    """`service_orders` satırına uygulanacak kapsam koşulu; None = süzgeç yok."""
+    """`service_orders` satırına uygulanacak koşul; None = süzgeç yok."""
+    kosul = _erisim_kosulu(user)
+    if not kapali_is_gizli_mi(user):
+        return kosul
+    acik = ServiceOrder.status != "KAPATILDI"
+    return acik if kosul is None else and_(kosul, acik)
+
+
+def _erisim_kosulu(user: User) -> ColumnElement[bool] | None:
+    """Rol kapsamı ve şirket koşulu (durumdan bağımsız); None = süzgeç yok."""
     kapsam = _kapsam(user)
     sirket = _sirket_birimleri(user)
     if kapsam == SCOPE_ALL:
@@ -290,27 +309,33 @@ def _kendi_musteri_kosulu(user: User, sirket: frozenset[str] | None) -> ColumnEl
     return and_(ServiceOrder.birim.in_(sorted(sirket)), musteri)
 
 
-def kapsam_isler(stmt: Select, user: User, so_id_sutunu) -> Select:
+def kapsam_isler(stmt: Select, user: User, so_id_sutunu, *, kapali_dahil: bool = False) -> Select:
     """Servis işine bağlı listelere (iş, plan, zaman, onay ...) kapsam süzgeci.
 
     `so_id_sutunu`: listedeki iş kimliği kolonu — `ServiceOrder.id` ya da bağlı
     tablonun `service_order_id`'si. Süzgeç alt sorgu ile uygulanır; böylece
     çağıranın JOIN yapısına dokunmaz ve sayım (`sayfala`) bozulmaz.
+
+    `kapali_dahil=True` yalnız parça/stok kayıtları içindir: iş kapanınca depo
+    hareketi ya da sökülen parça listeden düşerse stok izi kopar.
     """
-    kosul = _is_kosulu(user)
+    kosul = _erisim_kosulu(user) if kapali_dahil else _is_kosulu(user)
     if kosul is None:
         return stmt
     izinli = select(ServiceOrder.id).where(kosul)
     return stmt.where(so_id_sutunu.in_(izinli))
 
 
-async def is_erisimi_yok_mu(db: AsyncSession, user: User, so: ServiceOrder) -> bool:
+async def is_erisimi_yok_mu(
+    db: AsyncSession, user: User, so: ServiceOrder, *, kapali_dahil: bool = False
+) -> bool:
     """Tek iş için: kapsam dışı mı? (→ 404, yazma yok)
 
     Liste koşulunun AYNISI tek satıra uygulanır; iki ayrı kural yazılsaydı
-    listede görünmeyen iş kimliğiyle açılabilirdi.
+    listede görünmeyen iş kimliğiyle açılabilirdi. `kapali_dahil` parça/stok
+    uçları içindir (bkz. `kapsam_isler`): depocu kapanan işin iadesini alabilmeli.
     """
-    kosul = _is_kosulu(user)
+    kosul = _erisim_kosulu(user) if kapali_dahil else _is_kosulu(user)
     if kosul is None:
         return False
     bulunan = await db.scalar(select(ServiceOrder.id).where(ServiceOrder.id == so.id, kosul))

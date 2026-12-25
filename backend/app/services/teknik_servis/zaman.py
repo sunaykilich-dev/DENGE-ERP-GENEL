@@ -43,6 +43,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Select, and_, exists, func, not_, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.models import (
     ServiceHoldReason,
@@ -492,6 +493,194 @@ async def _denetle(
     )
 
 
+# --- Ekip sayacı (2026-12-25 sahip kararı) ----------------------------------------------
+#
+# İşe tayinli teknisyenlerden BİRİ başlatınca / faaliyet değiştirince / bitirince
+# süre ekipteki diğer teknisyenlere de işler (herkes telefona dokunmak zorunda
+# değil). Kurallar:
+# - Yalnız aktif TEKNISYEN atamaları; işlemi yapan da TEKNISYEN olmalı (şef ofisten
+#   sayaç açınca sahadakilere süre yazılmaz).
+# - Arkadaşın sayacı BAŞKA işte açıksa dokunulmaz: kişi aynı anda iki yerde olamaz.
+# - Aynı işte farklı faaliyetteyse (biri yolda, öteki sahada) dokunulmaz.
+# - Eklenen satırın `created_by`'ı işlemi yapandır ve denetim izine yazılır; konum
+#   yazılmaz (okunan konum yalnız işlemi yapanındır).
+
+
+async def _ekip_idleri(db: AsyncSession, so_id: int, user: User) -> list[int]:
+    """İşin aktif teknisyenleri, `user` hariç; `user` teknisyen değilse boş."""
+    idler = list(
+        (
+            await db.scalars(
+                select(ServiceOrderAssignment.user_id)
+                .join(User, User.id == ServiceOrderAssignment.user_id)
+                .where(
+                    ServiceOrderAssignment.service_order_id == so_id,
+                    ServiceOrderAssignment.removed_at.is_(None),
+                    ServiceOrderAssignment.rol == "TEKNISYEN",
+                    User.is_active.is_(True),
+                )
+                .order_by(ServiceOrderAssignment.user_id)
+            )
+        ).all()
+    )
+    return [i for i in idler if i != user.id] if user.id in idler else []
+
+
+async def _ekip_acik_bolumleri(
+    db: AsyncSession, so_id: int, user: User, *kosullar: Any
+) -> list[ServiceTimeEntry]:
+    """Ekip arkadaşlarının bu işteki açık bölümleri (kilitli).
+
+    `skip_locked`: arkadaş o anda kendi sayacını değiştiriyorsa onun işlemi
+    geçerlidir; iki istek birbirini beklemez (kilitlenme olmaz)."""
+    ekip = await _ekip_idleri(db, so_id, user)
+    if not ekip:
+        return []
+    return list(
+        (
+            await db.scalars(
+                select(ServiceTimeEntry)
+                .where(
+                    ServiceTimeEntry.service_order_id == so_id,
+                    ServiceTimeEntry.user_id.in_(ekip),
+                    ServiceTimeEntry.ended_at.is_(None),
+                    gecerli_bolum(),
+                    *kosullar,
+                )
+                .order_by(ServiceTimeEntry.id)
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+    )
+
+
+async def _ekibe_ac(
+    db: AsyncSession,
+    so: ServiceOrder,
+    kaynak: ServiceTimeEntry,
+    *,
+    user: User,
+    onceki: ServiceTimeEntry | None = None,
+) -> None:
+    """`kaynak` bölümüyle aynı anda başlayan bölümü ekibe açar.
+
+    `onceki` = işlemi yapanın kapanan bölümü (geçiş): onunla aynı iş ve
+    faaliyette olan arkadaş da birlikte geçer; açık sayacı olmayan katılır.
+    """
+    an = kaynak.started_at
+    for uid in await _ekip_idleri(db, so.id, user):
+        acik = await acik_bolum(db, uid)
+        eski: ServiceTimeEntry | None = None
+        if acik is not None:
+            if (
+                onceki is None
+                or acik.service_order_id != onceki.service_order_id
+                or acik.faaliyet != onceki.faaliyet
+                or acik.started_at >= an
+            ):
+                continue
+            eski = await db.scalar(
+                select(ServiceTimeEntry)
+                .where(ServiceTimeEntry.id == acik.id, ServiceTimeEntry.ended_at.is_(None))
+                .with_for_update(skip_locked=True)
+            )
+            if eski is None:
+                continue
+        elif kaynak.faaliyet == "MOLA" or await cakisan_bolum(db, uid, an, None) is not None:
+            continue
+        try:
+            async with db.begin_nested():
+                if eski is not None:
+                    await _ekip_kapat(db, eski, an, "GECIS", user=user)
+                yeni = ServiceTimeEntry(
+                    service_order_id=so.id,
+                    user_id=uid,
+                    faaliyet=kaynak.faaliyet,
+                    bekleme_nedeni=kaynak.bekleme_nedeni,
+                    started_at=an,
+                    kaynak="CANLI",
+                    onceki_bolum_id=eski.id if eski is not None else None,
+                    girildi_at=an,
+                    created_by=user.id,
+                    updated_by=user.id,
+                )
+                db.add(yeni)
+                await db.flush()
+                await _denetle(db, yeni, "ekip_baslat", user=user)
+        except IntegrityError:
+            # Arkadaş aynı anda kendi sayacını açtı: onun kaydı geçerli.
+            continue
+
+
+async def _ekip_kapat(
+    db: AsyncSession, bolum: ServiceTimeEntry, an: datetime, tur: str, *, user: User
+) -> None:
+    eski = _denetim_degeri(bolum)
+    bolum.ended_at = an
+    bolum.kapanis_turu = tur
+    bolum.updated_by = user.id
+    await db.flush()
+    await _denetle(db, bolum, "ekip_bitir", user=user, eski=eski)
+
+
+async def tamamlamada_kapat(
+    db: AsyncSession, so: ServiceOrder, *, user: User, clock: Clock
+) -> None:
+    """İşe tayinli kişi işi tamamlarken işteki açık sayaçlar (kendisi ve ekip)
+    tamamlanma anıyla kapanır.
+
+    Unutulmuş (uzun ya da dünden kalan) sayaç varsa HİÇBİRİ kapatılmaz: yanlış
+    süre sessizce yazılmasın; `acik_sayac_dogrula` 409 verir, kişi "Unuttum" ile
+    gerçek bitişi girer. Tayinli olmayan (şef, ofis) için de 409 aynen sürer.
+    """
+    if not await _aktif_atamali_mi(db, so.id, user.id):
+        return
+    if await db.scalar(
+        select(ServiceTimeEntry.id)
+        .where(ServiceTimeEntry.service_order_id == so.id, await _uzun_sayac_kosulu(db, clock))
+        .limit(1)
+    ):
+        return
+    an = clock.now()
+    acik = (
+        await db.scalars(
+            select(ServiceTimeEntry)
+            .where(
+                ServiceTimeEntry.service_order_id == so.id,
+                ServiceTimeEntry.ended_at.is_(None),
+                ServiceTimeEntry.started_at < an,
+                gecerli_bolum(),
+            )
+            .order_by(ServiceTimeEntry.id)
+            .with_for_update()
+        )
+    ).all()
+    for bolum in acik:
+        await _ekip_kapat(db, bolum, an, "BITIR", user=user)
+
+
+async def durumla_isle(db: AsyncSession, so: ServiceOrder, *, user: User, clock: Clock) -> None:
+    """Teknisyen durumu sayaç düğmesi yerine elle Yola Çıkıldı / Sahada yaptıysa
+    sayaç da işler (kendisi ve ekip). Başka işte açık sayacı varsa durum yine
+    değişir, süreye dokunulmaz."""
+    faaliyet = {"YOLA_CIKILDI": "YOL", "SAHADA": "SAHA"}.get(so.status)
+    if faaliyet is None or not user.has("zaman.yaz"):
+        return
+    if not await _aktif_atamali_mi(db, so.id, user.id):
+        return
+    acik = await acik_bolum(db, user.id, kilitle=True)
+    an = clock.now()
+    if acik is None:
+        if await cakisan_bolum(db, user.id, an, None) is None:
+            await baslat(db, so, faaliyet, user=user, clock=clock)
+    elif (
+        acik.service_order_id == so.id
+        and acik.faaliyet != faaliyet
+        and an - acik.started_at >= timedelta(minutes=int(await _ayar(db, "zaman_asgari_bolum_dk")))
+    ):
+        await gecis(db, acik, faaliyet, user=user, clock=clock)
+
+
 # --- Canlı sayaç (TS-071) -------------------------------------------------------------------
 
 
@@ -511,11 +700,35 @@ async def baslat(
     Kurallar: iş `SAYAC_ACILABILIR` (409), kişi işte aktif atamalı (400), kişinin
     açık bölümü yok (409, hangi işte olduğu yazılır). Yola Çıktım/Sahaya Vardım
     işin durumunu `durum_degistir(kaynak='sayac')` ile ilerletir.
+
+    Açık bölümü ekip arkadaşı açtıysa (`_ekibe_ac`) kişinin kendi basışı esastır:
+    aynı faaliyetse o bölüm sürer, değilse oradan geçiş yapılır.
     """
     _sayac_acilabilir(so)
     if not await _aktif_atamali_mi(db, so.id, user.id):
         raise ZamanGirdiHatasi(f"{so.so_no} işine tayin edilmediğiniz için sayaç başlatamazsınız")
     await _bekleme_nedeni_dogrula(db, faaliyet, bekleme_nedeni)
+    mevcut = await acik_bolum(db, user.id, kilitle=True)
+    if mevcut is not None and mevcut.created_by not in (None, user.id):
+        ayni_is = mevcut.service_order_id == so.id
+        if ayni_is and mevcut.faaliyet == faaliyet:
+            if mevcut.bas_konum_durumu is None:
+                _konum_yaz(mevcut, "bas", konum)
+            if konum_notu:
+                mevcut.konum_notu = konum_notu
+            await db.flush()
+            return mevcut
+        return await gecis(
+            db,
+            mevcut,
+            faaliyet,
+            user=user,
+            clock=clock,
+            hedef_is=None if ayni_is else so,
+            bekleme_nedeni=bekleme_nedeni,
+            konum=konum,
+            ekiple=ayni_is,
+        )
     await _acik_bolum_yok(db, user)
     an = clock.now()
     # Açık bölüm yokken bile ileri tarihli manuel kayıt olamaz (bitiş ≤ şimdi),
@@ -533,6 +746,7 @@ async def baslat(
     )
     _konum_yaz(bolum, "bas", konum)
     await db.flush()
+    await _ekibe_ac(db, so, bolum, user=user)
     await _durum_isle(db, so, faaliyet, user, clock)
     await kancalar.zaman_bolumu_acildi(db, bolum)
     return bolum
@@ -559,6 +773,14 @@ async def bitir(
     if aciklama:
         bolum.aciklama = aciklama
     await db.flush()
+    for diger in await _ekip_acik_bolumleri(
+        db,
+        bolum.service_order_id,
+        user,
+        ServiceTimeEntry.faaliyet == bolum.faaliyet,
+        ServiceTimeEntry.started_at < an,
+    ):
+        await _ekip_kapat(db, diger, an, "BITIR", user=user)
     return bolum
 
 
@@ -572,6 +794,7 @@ async def gecis(
     hedef_is: ServiceOrder | None = None,
     bekleme_nedeni: str | None = None,
     konum: KonumOkuma | None = None,
+    ekiple: bool = True,
 ) -> ServiceTimeEntry:
     """Faaliyet değiştir / mola / devam / sonraki işe taşı (kapat → flush → ekle).
 
@@ -619,6 +842,8 @@ async def gecis(
     )
     _konum_yaz(yeni, "bas", konum)
     await db.flush()
+    if ekiple:
+        await _ekibe_ac(db, hedef, yeni, user=user, onceki=bolum)
     await _durum_isle(db, hedef, yeni_faaliyet, user, clock)
     await kancalar.zaman_bolumu_acildi(db, yeni)
     return yeni
@@ -697,6 +922,22 @@ async def geri_al(
     bolum.updated_by = user.id
     await db.flush()
     await _denetle(db, bolum, "geri_al", user=user, eski=eski)
+    # Aynı basışın ekibe açtığı bölümler de geri alınır.
+    for diger in await _ekip_acik_bolumleri(
+        db,
+        bolum.service_order_id,
+        user,
+        ServiceTimeEntry.started_at == bolum.started_at,
+        ServiceTimeEntry.created_by == user.id,
+    ):
+        eski_diger = _denetim_degeri(diger)
+        diger.is_deleted = True
+        diger.deleted_at = an
+        diger.deleted_by = user.id
+        diger.iptal_turu = "GERI_ALINDI"
+        diger.updated_by = user.id
+        await db.flush()
+        await _denetle(db, diger, "geri_al", user=user, eski=eski_diger)
     await _sayac_durumunu_geri_al(db, bolum, user=user, clock=clock)
     return bolum
 
@@ -800,6 +1041,16 @@ async def unuttum(
     bolum.updated_by = user.id
     await db.flush()
     await _denetle(db, bolum, "kullanici_duzeltme", user=user, eski=eski)
+    for diger in await _ekip_acik_bolumleri(
+        db,
+        bolum.service_order_id,
+        user,
+        ServiceTimeEntry.faaliyet == bolum.faaliyet,
+        ServiceTimeEntry.started_at < gercek_bitis,
+    ):
+        diger.kaynak = "KULLANICI_DUZELTMESI"
+        diger.gerekce = gerekce[:300]
+        await _ekip_kapat(db, diger, gercek_bitis, "UNUTULDU", user=user)
     await _olay(
         db,
         bolum.service_order_id,

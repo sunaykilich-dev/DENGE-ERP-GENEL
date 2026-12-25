@@ -380,7 +380,11 @@ async def _formlari_ata(db: AsyncSession, so: ServiceOrder) -> None:
 
 
 def cihaz_gruplari_dogrula(tur: str, gruplar: list[CihazGrubu]) -> int:
-    """Grupların toplam cihaz sayısı. Seri zorunlu türde (PB, atölye) grup yok."""
+    """Grupların toplam cihaz sayısı. Seri zorunlu türde (PB, atölye) grup yok.
+
+    Marka/model isteğe bağlıdır (2026-12-25 sahip kararı): cihazı bilinmeyen ya da
+    katalogda olmayan işler (jeneratör, kablo ...) açılışta takılmasın.
+    """
     if not gruplar:
         return 0
     kural = TUR_KURALLARI[tur]
@@ -392,8 +396,6 @@ def cihaz_gruplari_dogrula(tur: str, gruplar: list[CihazGrubu]) -> int:
     for g in gruplar:
         if g.adet < 1:
             raise ServisGirdiHatasi("Cihaz adedi en az 1 olmalı")
-        if not _bos(g.marka) or not _bos(g.model):
-            raise ServisGirdiHatasi("Toplu cihaz için marka ve model seçilmeli")
         toplam += g.adet
     return toplam
 
@@ -550,7 +552,8 @@ async def olustur(
             *(CihazGrubu(c.get("marka"), c.get("model"), 1) for c in girdi.serisiz_cihazlar),
         ],
     )
-    if girdi.okutma_denetimi and (seriler or not serisiz):
+    # Açılışta cihaz zorunlu değil (2026-12-25); girilen serinin kaynağı istenir.
+    if girdi.okutma_denetimi and (seriler or kural.seri_zorunlu):
         await seri_okutma.acilis_dogrula(
             db,
             girdi.tur,
@@ -1665,6 +1668,7 @@ async def onceki_isler(
     kapsamı uygulanmaz, yalnız etkin şirketin birimleriyle sınırlanır (şirket
     ayrımı sürer). Her satırın `erisim`i, kişinin o işi açıp açamayacağıdır;
     açamadığı işin numarası link olmadan gösterilir. Lokasyonsuz işte cari geneli.
+    Kapatılan işler `servis.kapali_gor` olmayana dönmez (2026-12-25).
     Maliyet/fiyat ve kişi bilgisi dönmez.
     """
     if so.customer_id is None:
@@ -1679,6 +1683,8 @@ async def onceki_isler(
     sirket = sirketler.etkin_birimler(user)
     if sirket is not None:
         stmt = stmt.where(ServiceOrder.birim.in_(sorted(sirket)))
+    if kapsam.kapali_is_gizli_mi(user):
+        stmt = stmt.where(ServiceOrder.status != "KAPATILDI")
     tarih = func.coalesce(ServiceOrder.reported_at, ServiceOrder.created_at)
     stmt = stmt.order_by(tarih.desc(), ServiceOrder.id.desc()).limit(sinir)
     isler = list((await db.scalars(stmt)).all())

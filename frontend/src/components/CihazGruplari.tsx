@@ -46,6 +46,20 @@ export interface CihazGrubu {
 
 const AZAMI_ADET = 200;
 
+/** Grup doldurulmaya başlandı mı? Dokunulmamış hazır grup (adet 1, boş) cihaz
+ * sayılmaz. 2026-12-25 sahip kararı: marka/model normal servis işinde isteğe
+ * bağlı (tamire bırakılan jeneratör, kart vb. parçada marka/model olmuyor). */
+function grupDolu(g?: CihazGrubu): boolean {
+  return !!(
+    g?.cihaz_turu ||
+    g?.cihaz_tipi?.trim() ||
+    g?.marka?.trim() ||
+    g?.model?.trim() ||
+    (g?.adet ?? 0) > 1 ||
+    g?.cihazlar?.some((c) => c?.seri_no?.trim() || c?.notlar?.trim())
+  );
+}
+
 /** Açılış formu bölümü (2026-12-04 sahip isteği: Bakım Açılışı ekranındaki gibi
  * tek satırda cihaz türü + marka + model + adet; Güvenlik'te tür ve marka/model
  * bakım kataloğundan gelir, diğer birimlerde marka/model listesinden).
@@ -113,7 +127,10 @@ export function CihazGruplariAlani({
   const degerler: Record<string, CihazGrubu> | undefined = Form.useWatch("cihaz_gruplari", form);
   const toplam = anahtarlar.reduce(
     (t, k) =>
-      t + (degerler?.[k]?.marka?.trim() && degerler?.[k]?.model?.trim() ? Math.min(degerler[k].adet ?? 0, AZAMI_ADET) : 0),
+      t +
+      ((bakimFormlu ? degerler?.[k]?.marka?.trim() && degerler?.[k]?.model?.trim() : grupDolu(degerler?.[k]))
+        ? Math.min(degerler?.[k]?.adet ?? 0, AZAMI_ADET)
+        : 0),
     0,
   );
   const guvenlik = birim === "GUVENLIK";
@@ -154,22 +171,17 @@ export function CihazGruplariAlani({
         bakimFormlu
           ? "Cihaz türü, marka, model ve adedi girin; HER CİHAZ İÇİN AYRI İŞ EMRİ açılır."
           : satirdaSeri
-            ? "Cihaz türü, marka, model ve adedi girin; her cihazın satırında seriyi okutun ya da yazın. Seri boş bırakılırsa kapanışta girilir — seri girilmeden iş kapatılamaz."
-            : "Cihaz türü, marka, model ve adedi girin; seçili cari altında o kadar cihaz kartı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
+            ? "İsteğe bağlı: bildiğiniz kadarını girin (tür, marka, model, adet); her cihazın satırında seriyi okutun ya da yazın. Seri boş bırakılırsa kapanışta girilir — seri girilmeden iş kapatılamaz."
+            : "İsteğe bağlı: bildiğiniz kadarını girin (tip, marka, model, adet); seçili cari altında o kadar cihaz kartı açılır. Seriler kapanışta girilir — seri girilmeden iş kapatılamaz."
       }
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={8}>
         {anahtarlar.map((k) => {
           const g = degerler?.[k];
           const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
-          // Doldurulmaya başlanan grup zorunlu; dokunulmamış hazır grup değil.
-          const dolu = !!(
-            g?.cihaz_turu ||
-            g?.cihaz_tipi?.trim() ||
-            g?.marka?.trim() ||
-            g?.model?.trim() ||
-            g?.cihazlar?.some((c) => c?.seri_no?.trim() || c?.notlar?.trim())
-          );
+          const dolu = grupDolu(g);
+          // Tür/marka/model yalnız bakımda zorunlu (iş adı ve form bunlardan gelir).
+          const zorunlu = bakimFormlu && dolu;
           const tur = turler.find((t) => t.kod === g?.cihaz_turu);
           const modeller = (katalog.data?.modeller ?? []).filter((m) => !g?.cihaz_turu || m.tur === g.cihaz_turu);
           const markalar = [...new Set(modeller.map((m) => m.marka))];
@@ -183,7 +195,7 @@ export function CihazGruplariAlani({
               {guvenlik ? (
                 <Row gutter={12}>
                   <Col xs={24} sm={6}>
-                    <Form.Item name={["cihaz_gruplari", k, "cihaz_turu"]} label="Cihaz türü" rules={[{ required: dolu, message: "Tür seçin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "cihaz_turu"]} label="Cihaz türü" rules={[{ required: zorunlu, message: "Tür seçin" }]}>
                       <Select
                         placeholder="Seçin"
                         loading={katalog.isLoading}
@@ -199,12 +211,12 @@ export function CihazGruplariAlani({
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={6}>
-                    <Form.Item name={["cihaz_gruplari", k, "marka"]} label="Marka" rules={[{ required: dolu, whitespace: true, message: "Marka girin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "marka"]} label="Marka" rules={[{ required: zorunlu, whitespace: true, message: "Marka girin" }]}>
                       <AutoComplete options={markalar.map((m) => ({ value: m }))} filterOption={ara} placeholder="Seçin ya da yazın" />
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={8}>
-                    <Form.Item name={["cihaz_gruplari", k, "model"]} label="Model" rules={[{ required: dolu, whitespace: true, message: "Model girin" }]}>
+                    <Form.Item name={["cihaz_gruplari", k, "model"]} label="Model" rules={[{ required: zorunlu, whitespace: true, message: "Model girin" }]}>
                       <AutoComplete
                         options={modeller.filter((m) => !g?.marka || m.marka === g.marka).map((m) => ({ value: m.model }))}
                         filterOption={ara}
@@ -224,7 +236,7 @@ export function CihazGruplariAlani({
                     <CihazTipiAlani onek={["cihaz_gruplari", k]} birim={birim} />
                   </Col>
                   <Col xs={24} sm={14}>
-                    <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} zorunlu={dolu} />
+                    <MarkaModelAlanlari onek={["cihaz_gruplari", k]} birim={birim} />
                   </Col>
                   <Col xs={24} sm={4}>
                     <Form.Item name={["cihaz_gruplari", k, "adet"]} label="Adet" rules={[{ required: dolu, message: "Adet" }]}>
@@ -271,7 +283,7 @@ export function CihazGruplariAlani({
           );
         })}
         <Button type="dashed" icon={<PlusOutlined />} onClick={ekle}>
-          Marka/model ile cihaz ekle
+          Cihaz ekle
         </Button>
         {toplam > 0 && (
           <Typography.Text type="secondary">
@@ -286,8 +298,8 @@ export function CihazGruplariAlani({
 }
 
 export interface SerisizCihaz {
-  marka: string;
-  model: string;
+  marka?: string;
+  model?: string;
   cihaz_tipi?: string;
   notlar?: string;
 }
@@ -295,8 +307,8 @@ export interface SerisizCihaz {
 export interface SeriliCihaz {
   seri_no: string;
   kaynak: OkumaKaynagi;
-  marka: string;
-  model: string;
+  marka?: string;
+  model?: string;
   cihaz_tipi?: string;
   notlar?: string;
 }
@@ -308,7 +320,6 @@ export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCiha
     const marka = g?.marka?.trim();
     const model = g?.model?.trim();
     const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
-    if (!marka || !model) continue;
     for (let i = 0; i < adet; i++) {
       const c = g.cihazlar?.[i];
       const seri = c?.seri_no?.trim();
@@ -318,8 +329,8 @@ export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCiha
       sonuc.push({
         seri_no: seri,
         kaynak: c?.seri_kaynak ?? "ELLE",
-        marka,
-        model,
+        ...(marka ? { marka } : {}),
+        ...(model ? { model } : {}),
         ...(cihaz_tipi ? { cihaz_tipi } : {}),
         ...(notlar ? { notlar } : {}),
       });
@@ -328,22 +339,22 @@ export function seriliCihazlar(gruplar?: Record<string, CihazGrubu>): SeriliCiha
   return sonuc;
 }
 
-/** Formdaki grupları cihaz cihaz gövdeye çevirir (marka, model ve adedi dolu,
- * satırda serisi girilmemiş olanlar). */
+/** Formdaki grupları cihaz cihaz gövdeye çevirir (doldurulmuş, satırda serisi
+ * girilmemiş olanlar; marka/model isteğe bağlı). */
 export function serisizCihazlarGovdesi(gruplar?: Record<string, CihazGrubu>): SerisizCihaz[] {
   const sonuc: SerisizCihaz[] = [];
   for (const g of Object.values(gruplar ?? {})) {
     const marka = g?.marka?.trim();
     const model = g?.model?.trim();
     const adet = Math.min(g?.adet ?? 0, AZAMI_ADET);
-    if (!marka || !model || adet < 1) continue;
+    if (!grupDolu(g) || adet < 1) continue;
     for (let i = 0; i < adet; i++) {
       if (g.cihazlar?.[i]?.seri_no?.trim()) continue;
       const notlar = g.cihazlar?.[i]?.notlar?.trim();
       const cihaz_tipi = g.cihaz_tipi?.trim();
       sonuc.push({
-        marka,
-        model,
+        ...(marka ? { marka } : {}),
+        ...(model ? { model } : {}),
         ...(cihaz_tipi ? { cihaz_tipi } : {}),
         ...(notlar ? { notlar } : {}),
       });

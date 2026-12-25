@@ -93,6 +93,11 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "Teknik Servis",
         "Servis işlerini, planı ve servis panelini görür (kapsamı kadar)",
     ),
+    # 2026-12-25 sahip kararı: kapatılan işi saha takım lideri ve üstü görür.
+    "servis.kapali_gor": (
+        "Teknik Servis",
+        "Kapatılan (KAPATILDI) servis işlerini görür; yoksa iş kapanınca listeden çıkar",
+    ),
     # 2026-11-09: teknisyen menüsü sadeleşti. Ana panel, servis paneli,
     # planlama panosu ve takip/KPI listeleri ekip yönetimi ekranlarıdır;
     # saha teknisyeni kendi işini "Benim İşlerim"den yürütür.
@@ -1074,6 +1079,24 @@ TAKIP_IZNI_OLMAYAN_ROLLER = frozenset({"SERVIS_TEKNISYEN", "SAHA_TEKNISYEN"})
 for _kod, (_ad, _izinler, _kapsam) in list(ROLES.items()):
     if "servis.gor" in _izinler and _kod not in TAKIP_IZNI_OLMAYAN_ROLLER:
         ROLES[_kod] = (_ad, (*_izinler, "takip.gor"), _kapsam)
+
+# `servis.kapali_gor` (2026-12-25 sahip kararı): kapatılan işi saha takım lideri
+# ve üstü görür. Aşağıdaki servis rollerinde YOK; servis dışı roller (finans,
+# satış, yönetim) fatura ve satış takibi için görmeye devam eder. Canlıya
+# migration fdu000000001 aynı kuralla ekler.
+KAPALI_IS_GORMEYEN_ROLLER = frozenset(
+    {
+        "SERVIS_TEKNISYEN",
+        "SAHA_TEKNISYEN",
+        "ATOLYE",
+        "SAHA_SORUMLUSU",
+        "SERVIS_OPERASYON",
+        "SERVIS_DEPO",
+    }
+)
+for _kod, (_ad, _izinler, _kapsam) in list(ROLES.items()):
+    if "servis.gor" in _izinler and _kod not in KAPALI_IS_GORMEYEN_ROLLER:
+        ROLES[_kod] = (_ad, tuple(dict.fromkeys((*_izinler, "servis.kapali_gor"))), _kapsam)
 del _kod, _ad, _izinler, _kapsam
 
 # 2026-12-08 sahip kararı: Kurumsal İletişim üç şirketteki herkese görev atar.
