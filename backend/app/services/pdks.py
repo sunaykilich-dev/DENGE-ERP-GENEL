@@ -42,15 +42,18 @@ from app.services.teknik_servis.zaman import KonumOkuma
 
 IZIN = "pdks.yonet"
 MUKERRER_SANIYE = 120
-AYDINLATMA_SURUMU = "2026-12-16"
+AYDINLATMA_SURUMU = "2026-12-28"
 AYDINLATMA_METNI = (
     "Denge şirketleri olarak, iş sözleşmenizin yürütülmesi ve çalışma süresine ilişkin "
     "yasal yükümlülüklerimiz kapsamında işe giriş ve çıkış saatlerinizi kaydediyoruz. "
     "Mesai düğmesine bastığınız ya da kapı QR'ını okuttuğunuz anda, telefonunuz izin "
     "verirse o anki konumunuz ve bağlandığınız ağ bilgisi de kaydedilir; sürekli konum "
-    "takibi yapılmaz ve biyometrik veri işlenmez. Giriş-çıkış kayıtları 5 yıl, konum "
-    "bilgisi 1 yıl saklanır. Kayıtlarınızı kendiniz, yöneticiniz ekibi için ve İnsan "
-    "Kaynakları görür. Haklarınız için İnsan Kaynakları'na başvurabilirsiniz. "
+    "takibi yapılmaz ve biyometrik veri işlenmez. Geç kalma halinde şirketin verdiği iş "
+    "cebinize WhatsApp mesajı gönderilebilir (mesaj WhatsApp'ın sahibi Meta üzerinden "
+    "iletilir) ve kayıtlarınız savunma sürecinde kullanılabilir. "
+    "Giriş-çıkış kayıtları 5 yıl, konum bilgisi 1 yıl saklanır. "
+    "Kayıtlarınızı kendiniz, yöneticiniz ekibi için ve İnsan Kaynakları görür. "
+    "Haklarınız için İnsan Kaynakları'na başvurabilirsiniz. "
     "(Taslak metin — İK ve hukuk onayı bekliyor.)"
 )
 

@@ -12,6 +12,7 @@ from app.api import accounts as accounts_api
 from app.api import alt_stoklar as alt_stoklar_api
 from app.api import ana_panel as ana_panel_api
 from app.api import ana_panel_duzeni as ana_panel_duzeni_api
+from app.api import arac_takip as arac_takip_api
 from app.api import atolye as atolye_api
 from app.api import attachments as attachments_api
 from app.api import audit_api, settings_api
@@ -30,6 +31,7 @@ from app.api import izin as izin_api
 from app.api import kiralamalar as kiralamalar_api
 from app.api import kvkk as kvkk_api
 from app.api import lokasyonlar as lokasyonlar_api
+from app.api import mesai_bildirim as mesai_bildirim_api
 from app.api import orders as orders_api
 from app.api import oturum as oturum_api
 from app.api import ozluk as ozluk_api
@@ -253,6 +255,8 @@ def create_app() -> FastAPI:
     app.include_router(rehber_api.router)
     app.include_router(zimmet_api.router)
     app.include_router(pdks_api.router)
+    app.include_router(mesai_bildirim_api.router)
+    app.include_router(arac_takip_api.router)
     app.include_router(search_api.router)
     app.include_router(settings_api.router)
     app.include_router(audit_api.router)

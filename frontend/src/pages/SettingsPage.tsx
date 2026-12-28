@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { api, type ApiError } from "../api/client";
 import AtolyeIscilikUcretleri from "../components/AtolyeIscilikUcretleri";
 import IskontoLimitleri from "../components/IskontoLimitleri";
+import WhatsappBaglantisi from "../components/WhatsappBaglantisi";
 
 /** Anahtarları kullanıcıya anlamlı başlıklar altında toplar. */
 const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
@@ -94,6 +95,13 @@ const GRUPLAR: { baslik: string; aciklama?: string; anahtarlar: string[] }[] = [
       "yapılıp yapılmadığı yukarıdaki Erişim yeri listesine göre işaretlenir (engellemez).",
     anahtarlar: ["pdks_mesai_baslangic", "pdks_mesai_bitis", "pdks_tolerans_dk"],
   },
+  {
+    baslik: "WhatsApp",
+    aciklama:
+      "Mesajlar Meta WhatsApp Cloud API ile gider. Telefon kimliği ve erişim anahtarı Meta Business hesabınızdan alınır. " +
+      "Kapalıyken mesajlar yalnız kaydedilir, kimseye gitmez. Geç kalma ve araç kuralları kendi ekranlarından açılır.",
+    anahtarlar: ["whatsapp_acik", "whatsapp_telefon_kimligi", "whatsapp_erisim_anahtari", "whatsapp_api_surumu"],
+  },
 ];
 
 const ETIKET: Record<string, string> = {
@@ -128,6 +136,10 @@ const ETIKET: Record<string, string> = {
   pdks_mesai_baslangic: "Mesai başlangıcı (SS:DD)",
   pdks_mesai_bitis: "Mesai bitişi (SS:DD)",
   pdks_tolerans_dk: "Geç sayılma toleransı (dk)",
+  whatsapp_acik: "WhatsApp gönderimi açık",
+  whatsapp_telefon_kimligi: "Telefon numarası kimliği (Phone number ID)",
+  whatsapp_erisim_anahtari: "Erişim anahtarı",
+  whatsapp_api_surumu: "API sürümü",
   servis_tayin_suresi_kritik_gun: "Tayin süresi, kritik iş (mesai günü)",
   servis_tayin_suresi_gun: "Tayin süresi, diğer işler (mesai günü)",
   kiralama_adet_duzeltme_acik: "Kiralık depoda adet düzeltme açık",
@@ -138,6 +150,7 @@ const GIZLI = new Set([
   "operator_api_key",
   "smtp_password",
   "webhook_signing_key",
+  "whatsapp_erisim_anahtari",
 ]);
 
 export default function SettingsPage() {
@@ -222,6 +235,7 @@ export default function SettingsPage() {
         </Button>
         <IskontoLimitleri />
         <AtolyeIscilikUcretleri />
+        <WhatsappBaglantisi />
       </Space>
     </Form>
   );

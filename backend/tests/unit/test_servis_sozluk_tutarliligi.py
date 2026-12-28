@@ -164,6 +164,33 @@ _SERI_OKUTMA_EKLERI = {"servis_seri_okutma_zorunlu"}
 _ATOLYE_TEKLIF_EKLERI = {"servis_teklif_onay_esigi", "atolye_iscilik_ucretleri"}
 # PDKS_KARARLAR 2026-12-16: mesai saatleri ve geç kalma toleransı.
 _PDKS_EKLERI = {"pdks_mesai_baslangic", "pdks_mesai_bitis", "pdks_tolerans_dk"}
+# 2026-12-28 Genel Müdür talimatı: WhatsApp, geç kalma, savunma, araç kuralları.
+_BILDIRIM_EKLERI = {
+    "whatsapp_acik",
+    "whatsapp_api_surumu",
+    "whatsapp_telefon_kimligi",
+    "mesai_bildirim_acik",
+    "mesai_bildirim_saat_1",
+    "mesai_bildirim_saat_2",
+    "mesai_bildirim_baslangic",
+    "mesai_savunma_acik",
+    "mesai_savunma_esik_gun",
+    "mesai_savunma_sure_gun",
+    "savunma_talep_metni",
+    "savunma_imtina_metni",
+    "arac_bildirim_acik",
+    "arac_aksam_saati",
+    "arac_gece_saati",
+    "arac_sabah_saati",
+    "arac_cumartesi_saati",
+    "arac_gunluk_km_siniri",
+    "arac_izinli_iller",
+    "arac_merkez_enlem",
+    "arac_merkez_boylam",
+    "arac_sehir_yaricap_km",
+    "arac_bildirim_yonetici_idleri",
+    "arac_veri_saklama_gun",
+}
 
 
 def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
@@ -179,6 +206,7 @@ def test_plan_ayar_anahtarlarinin_hepsi_var_ve_sinirli() -> None:
         | _SERI_OKUTMA_EKLERI
         | _ATOLYE_TEKLIF_EKLERI
         | _PDKS_EKLERI
+        | _BILDIRIM_EKLERI
     )
     assert beklenen <= set(ayar.DEFAULTS)
     # Her yeni anahtar sınır tablosunda; tablo yalnız yeni anahtarları kapsar.
@@ -195,6 +223,14 @@ def test_yayin_bayraklari_kapali_baslar() -> None:
     assert ayar.DEFAULTS["bakim_otomatik_uretim"] is False
     assert ayar.DEFAULTS["servis_sla_yururluk_at"] is None
     assert ayar.DEFAULTS["servis_eposta_acik"] is False
+    # 2026-12-28: WhatsApp, geç kalma, savunma ve araç takibi elle açılır.
+    for bayrak in (
+        "whatsapp_acik",
+        "mesai_bildirim_acik",
+        "mesai_savunma_acik",
+        "arac_bildirim_acik",
+    ):
+        assert ayar.DEFAULTS[bayrak] is False
     assert ayar.DEFAULTS["servis_onay_zorunlu_turler"] == ["PB"]  # KD-19
     assert set(ayar.DEFAULTS["servis_onay_zorunlu_turler"]) <= set(teknik_servis.SERVIS_TURLERI)
 

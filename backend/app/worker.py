@@ -199,6 +199,29 @@ async def izin_yukseltme(db: AsyncSession, clock: Clock) -> str:
     return await izin.yukselt(db, clock)
 
 
+async def mesai_bildirimleri(db: AsyncSession, clock: Clock) -> str:
+    """Geç kalma uyarısı ve savunma süreci (2026-12-28). Kapalıyken yazmaz; idempotent."""
+    from app.services import mesai_bildirim, savunma
+
+    uyari = await mesai_bildirim.gorev(db, clock)
+    return f"{uyari}; {await savunma.gorev(db, clock)}"
+
+
+async def whatsapp_gonderimi(db: AsyncSession, clock: Clock) -> str:
+    """Kutudaki WhatsApp mesajlarını yollar. Aynı mesaj iki kez gitmez."""
+    from app.services import whatsapp
+
+    return await whatsapp.gonderim_gorevi(db, clock)
+
+
+async def bildirim_temizligi(db: AsyncSession, clock: Clock) -> str:
+    """Süresi dolan ham araç verisini ve eski mesaj kayıtlarını siler (KVKK)."""
+    from app.services import arac_takip, whatsapp
+
+    arac = await arac_takip.temizle(db, clock)
+    return f"{arac} araç kaydı, {await whatsapp.temizle(db, clock)} mesaj kaydı silindi"
+
+
 GOREVLER: tuple[Gorev, ...] = (
     Gorev("cihaz-uzlastirma", timedelta(hours=24), cihaz_uzlastirma),
     Gorev("oturum-temizligi", timedelta(hours=6), oturum_temizligi),
@@ -211,6 +234,9 @@ GOREVLER: tuple[Gorev, ...] = (
     Gorev("servis-eposta", timedelta(minutes=5), servis_eposta),
     Gorev("vekalet-sona-erme", timedelta(hours=24), vekalet_sona_erme),
     Gorev("izin-yukseltme", timedelta(minutes=15), izin_yukseltme),
+    Gorev("mesai-bildirimleri", timedelta(minutes=5), mesai_bildirimleri),
+    Gorev("whatsapp-gonderimi", timedelta(minutes=1), whatsapp_gonderimi),
+    Gorev("bildirim-temizligi", timedelta(hours=24), bildirim_temizligi),
 )
 
 

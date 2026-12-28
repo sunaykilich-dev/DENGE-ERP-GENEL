@@ -9,7 +9,7 @@ Kilitlenenler:
 - ERP'nin ürettiği kapı QR'ı (19 Ara): kod sunucuda üretilir; telefon kamerası
   sayfası kodu, ERP içi okuyucu tam adresi gönderir, ikisi de aynı kapıya düşer;
   günün ilk okutması giriş, sonraki çıkış. Kaldırılan kapının QR'ı reddedilir.
-- Gün özeti: tolerans sınırı (08:40 geç değil, 08:41 geç), dünkü çıkışsız gün
+- Gün özeti: tolerans sınırı (08:55 geç değil, 08:56 geç), dünkü çıkışsız gün
   CIKIS_YOK, hafta sonu kaydı MESAI_DISI.
 - Görünürlük: kişi kendini, yönetici bağlısını, İK herkesi; başkası 404.
 """
@@ -174,7 +174,7 @@ def test_qr_cozumle():
     assert qr_cozumle("https://erp.x/pdks/okut") == "https://erp.x/pdks/okut"
 
 
-@pytest.mark.parametrize("dakika,durum,gec", [(40, "TAM", 0), (41, "GEC", 11)])
+@pytest.mark.parametrize("dakika,durum,gec", [(55, "TAM", 0), (56, "GEC", 11)])
 async def test_tolerans_siniri(client, ortam, dakika, durum, gec):
     client.clock.set(_an(14, 8, dakika))
     await _hazir(client, "calisan")

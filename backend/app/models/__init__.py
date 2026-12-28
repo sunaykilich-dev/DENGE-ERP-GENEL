@@ -11,6 +11,15 @@ from app.models.account import (
 from app.models.ana_panel import AnaPanelDuzeni
 from app.models.attachment import Attachment
 from app.models.audit import AuditLog
+from app.models.bildirim import (
+    AracCikisBildirimi,
+    AracIhlali,
+    AracKullanimKaydi,
+    MesaiMuafiyeti,
+    ResmiTatil,
+    SavunmaSureci,
+    WhatsappBildirimi,
+)
 from app.models.catalog import Product, ProductBundleItem, UrunEskiKodu
 from app.models.device import Device, DeviceStatusHistory
 from app.models.egitim import (
@@ -53,6 +62,7 @@ from app.models.izin import IzinOnayi, IzinTalebi
 from app.models.login_attempt import LoginAttempt
 from app.models.order import Order, OrderLine, OrderReservation
 from app.models.ozluk import OzlukBelgesi, OzlukBelgeTuru
+from app.models.pdks import PdksAydinlatmaOkumasi, PdksKapisi, PdksKaydi
 from app.models.personel import PersonnelNameMap
 from app.models.pricing import PriceBatch
 from app.models.purchase import (
@@ -172,7 +182,6 @@ from app.models.workorder import (
     WorkOrderItem,
 )
 from app.models.zimmet import Zimmet, ZimmetKategorisi, ZimmetTeslimi
-from app.models.pdks import PdksAydinlatmaOkumasi, PdksKapisi, PdksKaydi
 
 __all__ = [
     "RmaCase",
@@ -349,4 +358,12 @@ __all__ = [
     "PdksAydinlatmaOkumasi",
     "PdksKapisi",
     "PdksKaydi",
+    # --- Mesai ve araç kuralı bildirimleri (2026-12-28) ---
+    "AracCikisBildirimi",
+    "AracIhlali",
+    "AracKullanimKaydi",
+    "MesaiMuafiyeti",
+    "ResmiTatil",
+    "SavunmaSureci",
+    "WhatsappBildirimi",
 ]

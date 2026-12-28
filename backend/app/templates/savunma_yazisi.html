@@ -1,0 +1,32 @@
+{#
+  Savunma talebi / imtina yazısı (2026-12-28). Metin süreçte donmuştur
+  (`savunma_surecleri`); burada yalnız basılır. İmza alanı şarttır: WhatsApp
+  ve ERP bildirimi İş Kanunu m.109'daki tebliğin yerine geçmez.
+#}
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>{{ baslik }}</title>
+<style>
+{% include "_belge_fontlari.html" %}
+  .metin { margin: 8mm 0; line-height: 1.6; white-space: pre-line; }
+  .imzalar { display: flex; gap: 10mm; margin-top: 16mm; }
+  .imzalar div { flex: 1; border-top: 0.3mm solid #333; padding-top: 1.5mm; font-size: 8.5pt; }
+</style>
+</head>
+<body>
+  <div class="ust">
+    <div class="firma"><div class="ad">{{ firma }}</div></div>
+    <div class="belge">
+      <div class="baslik">{{ baslik }}</div>
+      <div>Tarih: {{ tarih }}</div>
+    </div>
+  </div>
+  <p class="metin">{{ metin }}</p>
+  <div class="imzalar">
+    <div>İşveren / İnsan Kaynakları<br>Ad soyad, imza</div>
+    <div>Tebellüğ eden: {{ kisi }}<br>Tarih, saat, imza</div>
+  </div>
+</body>
+</html>

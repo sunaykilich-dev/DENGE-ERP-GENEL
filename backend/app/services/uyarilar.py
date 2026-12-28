@@ -241,6 +241,21 @@ async def topla(db: AsyncSession, clock: Clock, user: User) -> UyariOzeti:
                 aciklama="Personelin kendi yüklediği belge, onaylanana dek geçerli sayılmaz.",
             )
         )
+    # 2026-12-28: yazmam gereken savunma, İK ya da Genel Müdür kararı.
+    from app.services import savunma
+
+    savunma_bekleyen = await savunma.bekleyen_sayisi(db, user)
+    if savunma_bekleyen:
+        ozet.uyarilar.append(
+            Uyari(
+                kod="savunma.bekleyen",
+                baslik="İşlem bekleyen savunma dosyası",
+                adet=savunma_bekleyen,
+                yol="/mesai-bildirimleri",
+                onem="kritik",
+                aciklama="Süresi içinde yanıtlanmayan savunma verilmemiş sayılır.",
+            )
+        )
     if user.has("servis.yonlendir") or user.has("servis.planla"):
         from app.services.teknik_servis import yonlendirme
 

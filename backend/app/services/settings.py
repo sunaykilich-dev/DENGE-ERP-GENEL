@@ -32,7 +32,24 @@ SENSITIVE_KEYS = {
     "operator_api_key",
     "smtp_password",
     "webhook_signing_key",
+    "whatsapp_erisim_anahtari",
+    "arac_takip_anahtari",
 }
+
+# Savunma yazılarının başlangıç metni (2026-12-28). İK kendi metnini Mesai
+# Bildirimleri › Ayarlar'dan yazar; alanlar `savunma.YER_TUTUCULAR`.
+_SAVUNMA_TALEP = """Sayın {ad},
+
+{donem} döneminde aşağıda yazılı {gec_sayisi} günde işe geç geldiğiniz giriş kayıtlarından tespit edilmiştir:
+
+{gec_gunler}
+
+Çalışma saatlerine uymamanızın nedenlerini açıklayan yazılı savunmanızı en geç {son_tarih} günü mesai bitimine kadar İnsan Kaynakları'na vermenizi rica ederiz. Bu süre içinde savunma vermemeniz halinde savunma hakkınızdan vazgeçmiş sayılacağınızı bilgilerinize sunarız."""  # noqa: E501
+_SAVUNMA_IMTINA = """Sayın {ad},
+
+{donem} dönemindeki {gec_sayisi} günlük geç kalmanız hakkında {talep_tarihi} tarihinde sizden yazılı savunma istenmiş, {son_tarih} tarihine kadar süre verilmiştir.
+
+Verilen süre içinde savunmanız ulaşmamıştır. Savunma vermekten imtina ettiğiniz kabul edilerek değerlendirmenin mevcut kayıtlara göre yapılacağını bildiririz."""  # noqa: E501
 
 DEFAULTS: dict[str, Any] = {
     # --- Vergi ve kesinti (§4.7 madde 6) — mali müşavir teyidi şart ---------
@@ -211,9 +228,44 @@ DEFAULTS: dict[str, Any] = {
     # uygulama X-Forwarded-For'a kendisi bakmaz (güvenilmeyen başlık).
     "ofis_ag_listesi": [],
     # PDKS (2026-12-16, K3): tek mesai + tolerans; servis SLA mesaisinden ayrı.
-    "pdks_mesai_baslangic": "08:30",
-    "pdks_mesai_bitis": "18:00",
+    # 2026-12-28 Genel Müdür talimatı: 08:45–18:30 (önce 08:30–18:00'di).
+    "pdks_mesai_baslangic": "08:45",
+    "pdks_mesai_bitis": "18:30",
     "pdks_tolerans_dk": 10,
+    # --- WhatsApp (2026-12-28) --------------------------------------------------
+    # Kapalıyken mesajlar yalnız kaydedilir (DENEME), dışarı hiçbir şey gitmez.
+    "whatsapp_acik": False,
+    "whatsapp_api_surumu": "v24.0",
+    "whatsapp_telefon_kimligi": "",
+    "whatsapp_erisim_anahtari": "",
+    # --- Mesaiye geç kalma ve savunma (2026-12-28) ------------------------------
+    "mesai_bildirim_acik": False,
+    "mesai_bildirim_saat_1": "09:00",
+    "mesai_bildirim_saat_2": "09:30",
+    # Görev damgalar: takip açılmadan ÖNCEKİ geç kalmalar savunmaya sayılmaz.
+    "mesai_bildirim_baslangic": None,
+    "mesai_savunma_acik": False,
+    "mesai_savunma_esik_gun": 3,
+    "mesai_savunma_sure_gun": 2,
+    "savunma_talep_metni": _SAVUNMA_TALEP,
+    "savunma_imtina_metni": _SAVUNMA_IMTINA,
+    # --- Araç kullanım kuralları (2026-12-28) -----------------------------------
+    "arac_bildirim_acik": False,
+    "arac_takip_anahtari": "",
+    "arac_aksam_saati": "19:00",
+    "arac_gece_saati": "23:00",
+    "arac_sabah_saati": "06:00",
+    "arac_cumartesi_saati": "13:00",
+    "arac_gunluk_km_siniri": 50,
+    # Şehir dışı: il adı gelirse listeyle, gelmezse merkez + yarıçapla bakılır.
+    # İkisi de boşsa kural çalışmaz (yanlış uyarı üretmez).
+    "arac_izinli_iller": [],
+    "arac_merkez_enlem": None,
+    "arac_merkez_boylam": None,
+    "arac_sehir_yaricap_km": 50,
+    # Şoförün kendi yöneticisine EK olarak haber verilecek kişiler.
+    "arac_bildirim_yonetici_idleri": [],
+    "arac_veri_saklama_gun": 30,
     # --- Eğitim ---------------------------------------------------------------
     "egitim_gozlem_basari_esigi_yuzde": 85,
     "egitim_rozet_sari_esigi_yuzde": 65,
@@ -240,6 +292,9 @@ DEFAULTS: dict[str, Any] = {
 #   "rol_limitleri" → {rol kodu: yüzde}; değer [alt, ust], kod büyük harf
 #                  (DIGER = tabloda olmayan roller); kanonik: sayı, 2 hane
 #   "kod_tutarlari" → {büyük harf kod: tutar}; boş tablo geçerli; kanonik 2 hane
+#   "kalip" → `alt` düzenli ifadesine uyan metin; `ust` hata metni
+#   "metin" → uzunluğu [alt, ust] metin;  "ondalik" → [alt, ust] sayı ya da None
+#   "kimlikler" → kayıt kimliği (pozitif tam sayı) listesi
 #   "cidr_liste" → IPv4/IPv6 ağ listesi ("10.0.0.0/8", tek adres "1.2.3.4");
 #                  kanonik biçime çevrilir, tekrarlar atılır
 # Süre sınırları (15–1440 dk plan, 18 saat zaman bölümü, 62 gün takvim)
@@ -306,6 +361,30 @@ AYAR_SINIRLARI: dict[str, tuple[str, Any, Any]] = {
     "pdks_mesai_baslangic": ("saat", None, None),
     "pdks_mesai_bitis": ("saat", None, None),
     "pdks_tolerans_dk": ("tam", 0, 120),
+    "whatsapp_acik": ("bool", None, None),
+    "whatsapp_api_surumu": ("kalip", r"v\d{1,3}\.\d", "v24.0 gibi olmalı"),
+    "whatsapp_telefon_kimligi": ("kalip", r"\d{0,30}", "yalnız rakam olmalı"),
+    "mesai_bildirim_acik": ("bool", None, None),
+    "mesai_bildirim_saat_1": ("saat", None, None),
+    "mesai_bildirim_saat_2": ("saat", None, None),
+    "mesai_bildirim_baslangic": ("zaman", None, None),
+    "mesai_savunma_acik": ("bool", None, None),
+    "mesai_savunma_esik_gun": ("tam", 2, 22),
+    "mesai_savunma_sure_gun": ("tam", 1, 10),
+    "savunma_talep_metni": ("metin", 50, 5000),
+    "savunma_imtina_metni": ("metin", 50, 5000),
+    "arac_bildirim_acik": ("bool", None, None),
+    "arac_aksam_saati": ("saat", None, None),
+    "arac_gece_saati": ("saat", None, None),
+    "arac_sabah_saati": ("saat", None, None),
+    "arac_cumartesi_saati": ("saat", None, None),
+    "arac_gunluk_km_siniri": ("tam", 1, 2000),
+    "arac_izinli_iller": ("liste", None, None),
+    "arac_merkez_enlem": ("ondalik", 35, 43),
+    "arac_merkez_boylam": ("ondalik", 25, 46),
+    "arac_sehir_yaricap_km": ("tam", 1, 500),
+    "arac_bildirim_yonetici_idleri": ("kimlikler", None, None),
+    "arac_veri_saklama_gun": ("tam", 1, 365),
     "egitim_gozlem_basari_esigi_yuzde": ("tam", 1, 100),
     "egitim_rozet_sari_esigi_yuzde": ("tam", 1, 100),
     "egitim_duzeltici_termin_gun": ("tam", 1, 365),
@@ -359,6 +438,28 @@ def ayar_dogrula(key: str, value: Any) -> Any:
             yabanci = sorted(set(value) - set(alt))
             if yabanci:
                 raise AyarHatasi(f"{key}: bilinmeyen değer(ler): {', '.join(yabanci)}")
+        return list(dict.fromkeys(value))
+    if tip == "kalip":
+        if not isinstance(value, str) or not re.fullmatch(alt, value.strip()):
+            raise AyarHatasi(f"{key}: {ust}")
+        return value.strip()
+    if tip == "metin":
+        if not isinstance(value, str) or not alt <= len(value.strip()) <= ust:
+            raise AyarHatasi(f"{key}: {alt}–{ust} karakter olmalı")
+        return value.strip()
+    if tip == "ondalik":
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise AyarHatasi(f"{key}: sayı olmalı")
+        if not alt <= value <= ust:
+            raise AyarHatasi(f"{key}: {alt} ile {ust} arasında olmalı")
+        return value
+    if tip == "kimlikler":
+        if not isinstance(value, list) or not all(
+            isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in value
+        ):
+            raise AyarHatasi(f"{key}: kişi listesi olmalı")
         return list(dict.fromkeys(value))
     if tip == "saat":
         if not isinstance(value, str) or not _SAAT_KALIBI.match(value):
@@ -458,6 +559,30 @@ async def _mesai_penceresi_dogrula(db: AsyncSession, degerler: dict[str, Any]) -
         raise AyarHatasi("servis_mesai_bitis: mesai bitişi başlangıçtan sonra olmalı")
 
 
+# Birbirinden sonra gelmesi gereken saatler (2026-12-28).
+_SAAT_SIRALARI = (
+    (
+        ("pdks_mesai_baslangic", "mesai_bildirim_saat_1", "mesai_bildirim_saat_2"),
+        "Önce mesai başlangıcı, sonra 1. bildirim, sonra 2. bildirim saati gelmeli",
+    ),
+    (
+        ("arac_sabah_saati", "arac_aksam_saati", "arac_gece_saati"),
+        "Araç saatleri sabah, akşam, gece sırasında olmalı",
+    ),
+)
+
+
+async def _saat_sirasi_dogrula(
+    db: AsyncSession, degerler: dict[str, Any], sira: tuple[str, ...], mesaj: str
+) -> None:
+    if not any(k in degerler for k in sira):
+        return
+    saatler = [degerler[k] if k in degerler else await get(db, k) for k in sira]
+    # "SS:DD" sıfır dolgulu: metin sırası saat sırasıdır.
+    if any(a >= b for a, b in zip(saatler, saatler[1:], strict=False)):
+        raise AyarHatasi(mesaj)
+
+
 async def set_many(db: AsyncSession, values: dict[str, Any], user_id: int | None) -> None:
     # Önce HEPSİ doğrulanır, sonra yazılır: üçüncü anahtar hatalıyken ilk
     # ikisinin oturuma yazılmış kalması yarım güncelleme demekti.
@@ -467,6 +592,8 @@ async def set_many(db: AsyncSession, values: dict[str, Any], user_id: int | None
             raise KeyError(f"Bilinmeyen ayar: {key}")
         dogrulanmis[key] = ayar_dogrula(key, value)
     await _mesai_penceresi_dogrula(db, dogrulanmis)
+    for sira, mesaj in _SAAT_SIRALARI:
+        await _saat_sirasi_dogrula(db, dogrulanmis, sira, mesaj)
     for key, value in dogrulanmis.items():
         stored = (
             crypto.encrypt(value) if key in SENSITIVE_KEYS and isinstance(value, str) else value

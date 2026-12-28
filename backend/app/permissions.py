@@ -350,6 +350,17 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
         "PDKS",
         "Kapı QR'ını tanıtır, bütün personelin giriş-çıkışını görür",
     ),
+    # 2026-12-28 (fdw000000001): kişi kendi ihlalini, yönetici ekibininkini
+    # izinsiz görür; bu izin kurallar ve herkesin ihlali içindir.
+    "arac_takip.yonet": (
+        "Araç Takibi",
+        "Araç kullanım kurallarını belirler, bütün kural ihlallerini görür",
+    ),
+    # Genel Müdür rolü yok: kişiye istisnayla verilir (iskonto_ust_onay emsali).
+    "savunma.fesih_onay": (
+        "Savunma",
+        "Savunma sürecinin sonunda fesih önerisini onaylar ya da reddeder (Genel Müdür)",
+    ),
     # KARARLAR 2026-11-20 §5-6: satış/kiralama talebini birime yönlendirme.
     "servis.yonlendir": (
         "Teknik Servis",
@@ -488,6 +499,7 @@ HASSAS_IZINLER = YUKSEK_YETKILI_IZINLER | {
     "personel.cikis",
     "servis.irtibat_gor",
     "tahsilat.gor",
+    "savunma.fesih_onay",
 }
 
 # Süreli vekâletle verilemeyecek izinler (Dalga 4, TS-213; `api/vekalet.py`
@@ -507,6 +519,8 @@ VEKALETE_KAPALI = YUKSEK_YETKILI_IZINLER | {
     "harcirah.finans",
     # Bordro gizlidir (G10.8 maaş); "birkaç günlüğüne" başkasına açılmaz.
     "bordro.yonet",
+    # Fesih kararı devredilmez.
+    "savunma.fesih_onay",
 }
 
 _READ_ONLY_ALL = tuple(c for c in PERMISSIONS if c.endswith(".gor")) + ("rapor.disaaktar",)
@@ -955,6 +969,7 @@ ROLES: dict[str, tuple[str, tuple[str, ...], str]] = {
             "izin.yonet",
             "zimmet.yonet",
             "pdks.yonet",
+            "arac_takip.yonet",
             "egitim.gor",
             "egitim.detay",
             "egitim.yaz",
