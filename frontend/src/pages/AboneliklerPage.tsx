@@ -265,7 +265,7 @@ export default function AboneliklerPage() {
 
   const urunler = useQuery({
     queryKey: ["urunler-abonelik"],
-    queryFn: () => api.get<Urun[]>("/api/urunler?limit=500"),
+    queryFn: () => api.get<Urun[]>("/api/urunler?limit=20000"),
     enabled: yeniAcik,
   });
 

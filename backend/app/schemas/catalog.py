@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.catalog import KIMLIK_TIPLERI, SEBEKE_TEKNOLOJILERI, URUN_TIPLERI
@@ -85,6 +87,16 @@ class PaketKalemi(BaseModel):
     product_name: str | None = None
     quantity: int = 1
     price_share: float | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class UrunAlisFiyatiIn(BaseModel):
+    """Alış ve bayi fiyatı; yalnız `maliyet.gor` (bkz. models `UrunAlisFiyati`)."""
+
+    alis_fiyati: float | None = Field(default=None, ge=0, lt=10**10)
+    bayi_fiyati: float | None = Field(default=None, ge=0, lt=10**10)
+    currency: Literal["TRY", "USD", "EUR"] = "TRY"
 
     model_config = {"from_attributes": True}
 

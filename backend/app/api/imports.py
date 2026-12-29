@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.api.deps import ClockDep, CurrentUser, DbDep, client_ip, require_permission
+from app.api.deps import ClockDep, CurrentUser, DbDep, client_ip, require_permission, sees_cost
 from app.models import ImportBatch, User
 from app.services import audit
 from app.services import export as export_svc
@@ -67,6 +67,22 @@ def _izin_kontrol(user: User, kod: str) -> None:
     gereken = ice.PROFIL_IZINLERI[kod]
     if not user.has(gereken):
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Bu işlem için yetkiniz yok ({gereken})")
+
+
+def _maliyetsiz(user: User, parti: ImportBatch) -> list[dict]:
+    """Parti satırları; `maliyet.gor` yoksa alış/bayi alanları çıkarılır."""
+    satirlar = parti.staged_rows or []
+    gizli = ice.PROFILLER[parti.profile].maliyet_alanlari if parti.profile in ice.PROFILLER else ()
+    if not gizli or sees_cost(user):
+        return satirlar
+    return [
+        {
+            **s,
+            "veri": {k: v for k, v in (s.get("veri") or {}).items() if k not in gizli},
+            "ham": {k: v for k, v in (s.get("ham") or {}).items() if k not in gizli},
+        }
+        for s in satirlar
+    ]
 
 
 def _ozet(satirlar: list[dict], atilan: int = 0) -> dict[str, int]:
@@ -135,6 +151,14 @@ async def yukle(kod: str, file: UploadFile, request: Request, db: DbDep, user: K
     if not okuma.satirlar:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Dosyada veri satırı yok")
 
+    if not sees_cost(user) and any(
+        s.get(alan) for s in okuma.satirlar for alan in profil.maliyet_alanlari
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Dosyada alış/bayi fiyatı var; bu sütunlar için yetkiniz yok (maliyet.gor)",
+        )
+
     sonuclar = await profil.dogrula(db, okuma.satirlar)
     staged = [s.sozluk() for s in sonuclar]
     ozet = _ozet(staged, okuma.atilan)
@@ -181,7 +205,7 @@ async def parti_getir(parti_id: int, db: DbDep, user: Kullanici) -> dict:
     if parti is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Parti bulunamadı")
     _izin_kontrol(user, parti.profile)
-    return {"parti": PartiOut.model_validate(parti), "satirlar": parti.staged_rows or []}
+    return {"parti": PartiOut.model_validate(parti), "satirlar": _maliyetsiz(user, parti)}
 
 
 @router.post("/partiler/{parti_id}/uygula")
@@ -283,7 +307,7 @@ async def karantina(parti_id: int, db: DbDep, user: Kullanici) -> Response:
 
     profil = _profil(parti.profile)
     sorunlular = [
-        s for s in (parti.staged_rows or []) if s["hatalar"] or s.get("cakisma") or s["uyarilar"]
+        s for s in _maliyetsiz(user, parti) if s["hatalar"] or s.get("cakisma") or s["uyarilar"]
     ]
     basliklar = ["Satır", "Sorun", "Açıklama"] + [s.baslik for s in profil.sutunlar]
     tablo = []

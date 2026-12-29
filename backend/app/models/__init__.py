@@ -20,7 +20,7 @@ from app.models.bildirim import (
     SavunmaSureci,
     WhatsappBildirimi,
 )
-from app.models.catalog import Product, ProductBundleItem, UrunEskiKodu
+from app.models.catalog import Product, ProductBundleItem, UrunAlisFiyati, UrunEskiKodu
 from app.models.device import Device, DeviceStatusHistory
 from app.models.egitim import (
     Competency,
@@ -230,6 +230,7 @@ __all__ = [
     "Permission",
     "Product",
     "ProductBundleItem",
+    "UrunAlisFiyati",
     "UrunEskiKodu",
     "Board",
     "BoardColumn",

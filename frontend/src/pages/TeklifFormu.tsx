@@ -116,6 +116,10 @@ const satirTutari = (k: Kalem) => {
   return brut - brut * ((k.discount_pct || 0) / 100);
 };
 
+/** Ürünün liste fiyatı; belgeyle aynı para biriminde değilse yok sayılır. */
+const listeFiyati = (u: Urun | undefined, paraBirimi: string) =>
+  u?.list_price != null && u.currency === paraBirimi ? Number(u.list_price) : undefined;
+
 const bicim = (v: number, para = "TRY") =>
   `${v.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${
     PARA_ISARETI[para] ?? para
@@ -188,7 +192,7 @@ export default function TeklifFormu({
 
   const urunler = useQuery({
     queryKey: ["teklif-urunler"],
-    queryFn: () => api.get<Urun[]>("/api/urunler?limit=500"),
+    queryFn: () => api.get<Urun[]>("/api/urunler?limit=20000"),
   });
   const musteriler = useQuery({
     queryKey: ["teklif-musteri", musteriArama],
@@ -243,6 +247,20 @@ export default function TeklifFormu({
     setKalemler((o) => o.map((k) => (k.anahtar === anahtar ? { ...k, ...yama } : k)));
   }
 
+  /** Para birimi değişince liste fiyatından gelen fiyatlar yeniden kurulur;
+   *  elle yazılmış fiyata dokunulmaz. */
+  function paraBirimiDegis(yeni: string) {
+    setKalemler((o) =>
+      o.map((k) => {
+        if (k.item_type !== "URUN" || !k.product_id) return k;
+        const u = urunler.data?.find((x) => x.id === k.product_id);
+        if (!u || (k.unit_price ?? undefined) !== listeFiyati(u, paraBirimi)) return k;
+        return { ...k, unit_price: listeFiyati(u, yeni) };
+      }),
+    );
+    setParaBirimi(yeni);
+  }
+
   function urunSec(anahtar: number, product_id: number) {
     const u = urunler.data?.find((x) => x.id === product_id);
     degis(anahtar, {
@@ -250,7 +268,8 @@ export default function TeklifFormu({
       // Liste fiyatı ve KDV ürün kartından doluyor; ikisi de elle
       // değiştirilebilir ve kaydedilince belgeye DONDURULUR.
       description: u ? (u.brand ? `${u.brand} ${u.name}` : u.name) : "",
-      unit_price: u?.list_price ?? undefined,
+      // Başka para birimindeki liste fiyatı yazılmaz: 10 USD, TL teklifte 10 TL olurdu.
+      unit_price: listeFiyati(u, paraBirimi),
       vat_rate: u?.vat_rate ?? kdvVarsayilan,
     });
   }
@@ -274,6 +293,11 @@ export default function TeklifFormu({
   if (!musteriId) eksikler.push("müşteri");
   if (kalemler.length === 0) eksikler.push("en az bir kalem");
   kalemler.forEach((k, i) => {
+    if (k.item_type === "URUN" && k.product_id && k.unit_price == null) {
+      const u = urunler.data?.find((x) => x.id === k.product_id);
+      if (u?.list_price && u.currency !== paraBirimi)
+        eksikler.push(`${i + 1}. kalemde fiyat (liste fiyatı ${bicim(Number(u.list_price), u.currency)})`);
+    }
     if (k.item_type === "URUN" && !k.product_id) eksikler.push(`${i + 1}. kalemde ürün`);
     if (k.item_type !== "URUN" && (!k.description.trim() || k.unit_price == null))
       eksikler.push(`${i + 1}. kalemde açıklama ve fiyat`);
@@ -401,7 +425,7 @@ export default function TeklifFormu({
               <Alan etiket="Para birimi">
                 <Select
                   value={paraBirimi}
-                  onChange={setParaBirimi}
+                  onChange={paraBirimiDegis}
                   style={{ width: 110 }}
                   options={["TRY", "USD", "EUR"].map((p) => ({ value: p, label: p }))}
                 />

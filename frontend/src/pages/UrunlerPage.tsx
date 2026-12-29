@@ -93,6 +93,17 @@ const MARKASIZ = "-";
 // Select boş değer taşıyamaz; "ortak" (sirket = null) bu işaretle gider.
 const ORTAK = "ORTAK";
 
+interface AlisFiyati {
+  alis_fiyati: number | null;
+  bayi_fiyati: number | null;
+  currency: string;
+}
+
+const alisMetni = (v: number | null | undefined, para: string | undefined) =>
+  v == null
+    ? "—"
+    : `${Number(v).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${para}`;
+
 export default function UrunlerPage() {
   const qc = useQueryClient();
   const { message } = App.useApp();
@@ -135,12 +146,28 @@ export default function UrunlerPage() {
     enabled: !!id,
   });
 
+  // Alış ve bayi fiyatı ayrı uçtan gelir; ürün yanıtında hiç yer almaz.
+  const maliyetGorur = yetkili("maliyet.gor");
+  const alis = useQuery({
+    queryKey: ["urun-alis", id],
+    queryFn: () => api.get<AlisFiyati>(`/api/urunler/${id}/alis-fiyati`),
+    enabled: maliyetGorur && !!id,
+  });
+
   const kaydet = useMutation({
-    mutationFn: ({ sirket, ...v }: Record<string, unknown>) => {
+    mutationFn: async ({ sirket, alis_fiyati, bayi_fiyati, alis_para, ...v }: Record<string, unknown>) => {
       const govde = { ...v, sirket: sirket === ORTAK ? null : sirket };
-      return duzenlenen
-        ? api.patch<Urun>(`/api/urunler/${duzenlenen.id}`, { ...govde, version: duzenlenen.version })
-        : api.post<Urun>("/api/urunler", govde);
+      const kayit = duzenlenen
+        ? await api.patch<Urun>(`/api/urunler/${duzenlenen.id}`, { ...govde, version: duzenlenen.version })
+        : await api.post<Urun>("/api/urunler", govde);
+      if (maliyetGorur && (duzenlenen || alis_fiyati != null || bayi_fiyati != null)) {
+        await api.put(`/api/urunler/${kayit.id}/alis-fiyati`, {
+          alis_fiyati: alis_fiyati ?? null,
+          bayi_fiyati: bayi_fiyati ?? null,
+          currency: alis_para ?? "TRY",
+        });
+      }
+      return kayit;
     },
     onSuccess: () => {
       message.success(duzenlenen ? "Ürün güncellendi" : "Ürün eklendi");
@@ -150,6 +177,7 @@ export default function UrunlerPage() {
       void qc.invalidateQueries({ queryKey: ["urunler"] });
       void qc.invalidateQueries({ queryKey: ["urun-markalar"] });
       void qc.invalidateQueries({ queryKey: ["urun", id] });
+      void qc.invalidateQueries({ queryKey: ["urun-alis"] });
     },
     onError: (e: ApiError) => void message.error(e.message),
   });
@@ -158,12 +186,19 @@ export default function UrunlerPage() {
     setDuzenlenen(u);
     form.setFieldsValue(
       u
-        ? { ...u, sirket: u.sirket ?? ORTAK }
+        ? {
+            ...u,
+            sirket: u.sirket ?? ORTAK,
+            alis_fiyati: alis.data?.alis_fiyati ?? null,
+            bayi_fiyati: alis.data?.bayi_fiyati ?? null,
+            alis_para: alis.data?.currency ?? u.currency,
+          }
         : {
             type: "CIHAZ_SERILI",
             identity_kind: "IMEI",
             warranty_months: 24,
             currency: "TRY",
+            alis_para: "TRY",
             sirket: aktif?.kod ?? ORTAK,
           },
     );
@@ -333,7 +368,7 @@ export default function UrunlerPage() {
         size={720}
         onClose={() => navigate("/urunler")}
         loading={secili.isLoading}
-        extra={yetkili("urun.yaz") && u && <Button onClick={() => duzenle(u)}>Düzenle</Button>}
+        extra={yetkili("urun.yaz") && u && <Button disabled={maliyetGorur && !alis.data} onClick={() => duzenle(u)}>Düzenle</Button>}
       >
         {secili.isError && <Empty description="Ürün bulunamadı" />}
         {u && (
@@ -385,6 +420,12 @@ export default function UrunlerPage() {
                       minimumFractionDigits: 2,
                     })} ${u.currency}`}
               </Descriptions.Item>
+              {maliyetGorur && (
+                <Descriptions.Item label="Alış / bayi fiyatı" span={2}>
+                  {alisMetni(alis.data?.alis_fiyati, alis.data?.currency)} /{" "}
+                  {alisMetni(alis.data?.bayi_fiyati, alis.data?.currency)}
+                </Descriptions.Item>
+              )}
               {(u.is_112_approved || u.is_school_service_ready) && (
                 <Descriptions.Item label="Onaylar" span={2}>
                   <Space size={4} wrap>
@@ -523,6 +564,19 @@ export default function UrunlerPage() {
               <Select options={["TRY", "USD", "EUR"].map((c) => ({ value: c, label: c }))} />
             </Form.Item>
           </Space>
+          {maliyetGorur && (
+            <Space style={{ display: "flex" }}>
+              <Form.Item name="alis_fiyati" label="Alış fiyatı" style={{ flex: 1 }}>
+                <InputNumber min={0} precision={4} decimalSeparator="," style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item name="bayi_fiyati" label="Bayi fiyatı" style={{ flex: 1 }}>
+                <InputNumber min={0} precision={4} decimalSeparator="," style={{ width: "100%" }} />
+              </Form.Item>
+              <Form.Item name="alis_para" label="Para birimi" style={{ width: 110 }}>
+                <Select options={["TRY", "USD", "EUR"].map((c) => ({ value: c, label: c }))} />
+              </Form.Item>
+            </Space>
+          )}
           <Form.Item
             name="vat_rate"
             label="KDV oranı"

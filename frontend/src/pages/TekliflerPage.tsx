@@ -270,6 +270,8 @@ function KalemAlanlari({
                       style={{ width: 280 }}
                       optionFilterProp="label"
                       options={urunler.map((u) => ({ value: u.id, label: `${u.code} · ${u.name}` }))}
+                      // Fiyat önceki ürüne aitti; boş kalırsa sunucu liste fiyatını yazar.
+                      onChange={() => form.setFieldValue(["kalemler", name, "unit_price"], undefined)}
                     />
                   </Form.Item>
                 ) : (
@@ -295,6 +297,11 @@ function KalemAlanlari({
                       <InputNumber placeholder="Birim fiyat" style={{ width: 130 }} min={0} />
                     </Form.Item>
                   </>
+                )}
+                {tip === "URUN" && (
+                  <Form.Item {...rest} name={[name, "unit_price"]} noStyle>
+                    <InputNumber placeholder="Liste fiyatı" style={{ width: 130 }} min={0} />
+                  </Form.Item>
                 )}
                 <Form.Item {...rest} name={[name, "qty"]} noStyle initialValue={1}>
                   <InputNumber placeholder="Adet" style={{ width: 80 }} min={0.01} />
@@ -331,7 +338,7 @@ const kalemGovdesi = (k: KalemFormu) => ({
   product_id: k.item_type === "URUN" ? k.product_id : null,
   description: k.description ?? null,
   qty: k.qty ?? 1,
-  unit_price: k.item_type === "URUN" ? null : k.unit_price,
+  unit_price: k.unit_price ?? null,
   discount_pct: k.discount_pct ?? 0,
   ...(k.vat_rate != null ? { vat_rate: k.vat_rate } : {}),
   ...(k.service_order_id ? { service_order_id: k.service_order_id } : {}),
@@ -426,7 +433,7 @@ export default function TekliflerPage() {
 
   const urunler = useQuery({
     queryKey: ["urunler-teklif"],
-    queryFn: () => api.get<Urun[]>("/api/urunler?limit=500"),
+    queryFn: () => api.get<Urun[]>("/api/urunler?limit=20000"),
     enabled: revizeAcik != null,
   });
 

@@ -13,15 +13,18 @@ Anahtar ürün kodudur (`uq_products_code`): sistemde olan kod çakışma verir,
 varsayılan ATLA; "güncelle" kararıyla dosyada dolu alanlar yazılır.
 """
 
+import re
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import Clock
-from app.models import Product
+from app.models import Product, UrunAlisFiyati
 from app.models.catalog import OLCU_BIRIMLERI
 from app.permissions import SIRKETLER
 from app.services.imports.cekirdek import Profil, SatirSonucu, Sutun
+from app.services.imports.ortak import tutar_coz
 from app.services.normalize import clean_cell, tr_normkey
 from app.services.urun_kodu import urunler_bul
 
@@ -44,6 +47,13 @@ TUR_ESLEME: dict[str, tuple[str, str]] = {
     "yedek parca": ("AKSESUAR", "YOK"),
     "parca": ("AKSESUAR", "YOK"),
 }
+# (ürün alanı, dosya alanı, saklanan ondalık hane)
+FIYAT_ALANLARI = (
+    ("list_price", "liste_fiyati", 2),
+    ("alis_fiyati", "alis_fiyati", 4),
+    ("bayi_fiyati", "bayi_fiyati", 4),
+)
+PARA_BIRIMLERI = ("TRY", "USD", "EUR")
 YEDEK_PARCA_YAZIMLARI = {"yedek parca", "parca"}
 ORTAK_YAZIMLARI = {"", "ortak", "hepsi", "tum sirketler", "tumu"}
 
@@ -74,8 +84,53 @@ SUTUNLAR = (
         ("ERP Kodu", "Tedarikçi Kodu", "Tedarikci Kodu"),
         aciklama="Eski ERP / tedarikçi kodu (ürün kodundan farklıysa).",
     ),
+    Sutun(
+        "liste_fiyati",
+        ("Liste Fiyatı", "Son Kullanıcı Fiyatı"),
+        aciklama="Son kullanıcı fiyatı. Ondalık virgülle: 1,25.",
+        ham=True,
+    ),
+    Sutun(
+        "alis_fiyati",
+        ("Alış Fiyatı",),
+        aciklama="Yalnız maliyet yetkisi olan yükleyebilir ve görür.",
+        ham=True,
+    ),
+    Sutun(
+        "bayi_fiyati",
+        ("Bayi Fiyatı",),
+        aciklama="Yalnız maliyet yetkisi olan yükleyebilir ve görür.",
+        ham=True,
+    ),
+    Sutun(
+        "para_birimi",
+        ("Para Birimi",),
+        aciklama="TRY / USD / EUR; üç fiyat için ortak. Boşsa TRY.",
+        ham=True,
+    ),
     Sutun("notlar", ("Not", "Notlar", "Açıklama"), aciklama="Serbest not."),
 )
+
+
+def _fiyat_coz(deger: object, hane: int) -> Decimal | None:
+    """Fiyat hücresi; boş ve 0 = fiyat yok.
+
+    `"1.734"` belirsizdir (1,734 mü, 1734 mü): `tutar_coz` binlik sayar, sayı
+    biçimli Excel hücresi ise ondalık gönderir. Parça listesinde yanlış yorum
+    fiyatı bin kat değiştirir; bu yüzden tahmin edilmez, hata verilir.
+    """
+    metin = clean_cell(deger)
+    if not metin:
+        return None
+    if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", metin):
+        raise ValueError(f"{metin} belirsiz; ondalığı virgülle yazın (ör. 1,734 ya da 1734)")
+    if re.fullmatch(r"\d+\.\d+", metin):
+        tutar = Decimal(metin)
+    else:
+        tutar = tutar_coz(metin)
+    if not tutar.is_finite() or tutar < 0 or tutar >= 10**10:
+        raise ValueError(f"geçersiz tutar: {metin}")
+    return tutar.quantize(Decimal(1).scaleb(-hane), ROUND_HALF_UP) or None
 
 
 def _sirket_coz(deger: str) -> str | None:
@@ -94,6 +149,7 @@ class UrunProfili(Profil):
     ad = "Ürünler"
     aciklama = "Ürün kataloğu: cihaz, aksesuar, hizmet; şirkete ait ya da ortak."
     sutunlar = SUTUNLAR
+    maliyet_alanlari = ("alis_fiyati", "bayi_fiyati")
 
     async def dogrula(self, db: AsyncSession, satirlar: list[dict]) -> list[SatirSonucu]:
         sonuclar: list[SatirSonucu] = []
@@ -143,6 +199,21 @@ class UrunProfili(Profil):
                     r.hatalar.append(f"{kaynak}: {SINIRLAR[alan]} karakteri aşıyor")
                 else:
                     r.veri[alan] = deger
+            for alan, kaynak, hane in FIYAT_ALANLARI:
+                try:
+                    fiyat = _fiyat_coz(ham.get(kaynak), hane)
+                except ValueError as exc:
+                    r.hatalar.append(f"{kaynak}: {exc}")
+                    continue
+                if fiyat is not None:
+                    r.veri[alan] = fiyat
+            para = (clean_cell(ham.get("para_birimi")) or "TRY").upper()
+            para = "TRY" if para == "TL" else para
+            if para not in PARA_BIRIMLERI:
+                r.hatalar.append(f"para birimi tanınmadı: {para} ({' / '.join(PARA_BIRIMLERI)})")
+            elif any(alan in r.veri for alan, _k, _h in FIYAT_ALANLARI):
+                r.veri["currency"] = para
+
             notlar = clean_cell(ham.get("notlar"))
             if notlar:
                 r.veri["notes"] = notlar
@@ -167,8 +238,8 @@ class UrunProfili(Profil):
                         "kayit_id": mevcut.id,
                         "aciklama": (
                             f"{mevcut.code} — {mevcut.name} zaten kayıtlı. Güncellenirse ad, "
-                            "şirket, birim, marka ve not yazılır (Tür 'Yedek parça' ise parça "
-                            "olarak işaretlenir); tür ve kimlik değişmez."
+                            "şirket, birim, marka, not ve dosyadaki fiyatlar yazılır (Tür "
+                            "'Yedek parça' ise parça olarak işaretlenir); tür ve kimlik değişmez."
                         ),
                     }
         return sonuclar
@@ -183,8 +254,16 @@ class UrunProfili(Profil):
         kararlar: dict[int, str],
     ) -> dict[str, int]:
         sayac = self.bos_sayac()
+        yeniler: list[tuple[Product, dict[str, Decimal], str]] = []
         for satir, _karar in self.uygulanacaklar(satirlar, kararlar):
             veri: dict[str, Any] = {k: v for k, v in satir["veri"].items() if v is not None}
+            # Parti satırı metin olarak saklanır.
+            alis = {a: Decimal(veri.pop(a)) for a in self.maliyet_alanlari if a in veri}
+            para = veri.get("currency", "TRY")
+            if "list_price" in veri:
+                veri["list_price"] = Decimal(veri["list_price"])
+            else:
+                veri.pop("currency", None)
             if satir.get("cakisma"):
                 mevcut = await db.get(Product, satir["cakisma"]["kayit_id"])
                 if mevcut is None:
@@ -194,6 +273,10 @@ class UrunProfili(Profil):
                 for alan in ("name", "name_key", "birim", "brand", "supplier_code", "notes"):
                     if alan in veri:
                         setattr(mevcut, alan, veri[alan])
+                if "list_price" in veri:
+                    mevcut.list_price, mevcut.currency = veri["list_price"], para
+                if alis:
+                    await self._alis_yaz(db, mevcut.id, alis, para, user_id)
                 mevcut.sirket = satir["veri"].get("sirket")
                 # "Yedek parça" türüyle güncellenen serisiz ürün parça olarak
                 # işaretlenir (2026-11-30: katalogdaki parçalar işaretsiz açılmıştı).
@@ -204,11 +287,33 @@ class UrunProfili(Profil):
                 continue
             if "yedek_parca" in veri:  # parti satırı metin olarak saklanır
                 veri["yedek_parca"] = str(veri["yedek_parca"]).lower() == "true"
-            db.add(Product(**veri, created_by=user_id))
+            urun = Product(**veri, created_by=user_id)
+            db.add(urun)
+            if alis:
+                yeniler.append((urun, alis, para))
             sayac["eklendi"] += 1
+        await db.flush()
+        for urun, alis, para in yeniler:
+            db.add(UrunAlisFiyati(product_id=urun.id, currency=para, created_by=user_id, **alis))
         await db.flush()
         sayac["atlandi"] = len(satirlar) - sayac["eklendi"] - sayac["guncellendi"]
         return sayac
+
+    @staticmethod
+    async def _alis_yaz(
+        db: AsyncSession, urun_id: int, alis: dict[str, Decimal], para: str, user_id: int | None
+    ) -> None:
+        kayit = await db.get(UrunAlisFiyati, urun_id)
+        if kayit is None:
+            db.add(UrunAlisFiyati(product_id=urun_id, currency=para, created_by=user_id, **alis))
+            return
+        if kayit.currency != para:
+            # Dosyada olmayan fiyat eski para biriminde kalıp yeni birimle okunmasın.
+            kayit.alis_fiyati = kayit.bayi_fiyati = None
+        for alan, deger in alis.items():
+            setattr(kayit, alan, deger)
+        kayit.currency = para
+        kayit.updated_by = user_id
 
 
 PROFIL = UrunProfili()

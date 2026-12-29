@@ -319,6 +319,18 @@ def _iki_hane(veri: dict) -> dict:
     return veri
 
 
+async def _fiyat_birimi_dogrula(db: AsyncSession, product_id: int, para_birimi: str) -> None:
+    """Liste fiyatı belgeyle aynı para biriminde değilse fiyat elle istenir.
+
+    Kur bilinmeden 10 USD'lik parça TL belgeye 10 TL yazılırdı.
+    """
+    urun = await db.get(Product, product_id)
+    if urun is not None and urun.list_price and (urun.currency or "TRY") != para_birimi:
+        raise ValueError(
+            f"{urun.code}: liste fiyatı {urun.currency}, belge {para_birimi}; birim fiyatı yazın"
+        )
+
+
 async def kalem_alanlari(
     db: AsyncSession,
     *,
@@ -329,6 +341,7 @@ async def kalem_alanlari(
     unit_price: Decimal | None,
     discount_pct: Decimal,
     vat_rate: Decimal | None,
+    para_birimi: str | None = None,
 ) -> dict:
     """Bir belge kaleminin DONDURULACAK alanlarını üretir.
 
@@ -342,6 +355,8 @@ async def kalem_alanlari(
     if product_id:
         veri = await urun_kaleminden(db, product_id, qty, iskonto=discount_pct)
         veri["item_type"] = item_type
+        if unit_price is None and para_birimi:
+            await _fiyat_birimi_dogrula(db, product_id, para_birimi)
         if unit_price is not None:
             veri["unit_price"] = unit_price
         if description:
@@ -1324,7 +1339,7 @@ async def kalemleri_yaz(
         if k.get("description") and len(k["description"]) > sinir:
             raise TeklifGirdiHatasi(f"Kalem açıklaması en çok {sinir} karakter olabilir")
         try:
-            veri = await kalem_alanlari(db, **k)
+            veri = await kalem_alanlari(db, **k, para_birimi=versiyon.currency)
         except ValueError as exc:
             raise TeklifGirdiHatasi(str(exc)) from exc
         if len(veri["description"] or "") > sinir:

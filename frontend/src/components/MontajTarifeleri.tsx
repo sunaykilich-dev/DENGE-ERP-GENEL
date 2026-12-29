@@ -101,7 +101,7 @@ export default function MontajTarifeleri({ hesapId }: { hesapId: number }) {
   });
   const urunler = useQuery({
     queryKey: ["urunler-tarife"],
-    queryFn: () => api.get<Urun[]>("/api/urunler?limit=500"),
+    queryFn: () => api.get<Urun[]>("/api/urunler?limit=20000"),
     staleTime: 300_000,
   });
   const isTipleri = useQuery({
