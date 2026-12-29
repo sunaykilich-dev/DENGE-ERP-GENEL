@@ -94,6 +94,7 @@ import {
   type BagliIsIliskisi,
   type BagliIsSatiri,
   type FormVerileri,
+  type GecmisBilgi,
   type IsSatiri,
   type IsSuzgeci,
   type OnayGirdisi,
@@ -150,6 +151,7 @@ function suzgecOku(p: URLSearchParams): IsSuzgeci {
     durum: p.getAll("durum").length ? p.getAll("durum") : undefined,
     atanmamis: p.get("atanmamis") === "true" || undefined,
     kapali_dahil: p.get("kapali_dahil") === "true" || undefined,
+    gecmis: p.get("gecmis") === "true" || undefined,
     kpi: p.get("kpi") ?? undefined,
     donem: p.get("donem") ?? undefined,
     alan: p.get("alan") ?? undefined,
@@ -1086,8 +1088,20 @@ export function IsDetayCekmecesi({
                         {d.musteri?.title ?? d.customer_name_raw ?? "—"}
                       </Descriptions.Item>
                       <Descriptions.Item label="Lokasyon" span={2}>
-                        {d.lokasyon ? [d.lokasyon.ad, d.lokasyon.il].filter(Boolean).join(" · ") : "—"}
+                        {d.lokasyon
+                          ? [d.lokasyon.ad, d.lokasyon.il].filter(Boolean).join(" · ")
+                          : (d.location_raw ?? "—")}
                       </Descriptions.Item>
+                      {d.is_emri_veren && (
+                        <Descriptions.Item label="İş emrini veren" span={2}>
+                          {d.is_emri_veren}
+                        </Descriptions.Item>
+                      )}
+                      {(d.gecmis_bilgi?.plakalar ?? d.arac_plaka) && (
+                        <Descriptions.Item label="Araç plakası" span={2}>
+                          {d.gecmis_bilgi?.plakalar ?? d.arac_plaka}
+                        </Descriptions.Item>
+                      )}
                       <Descriptions.Item label="Saha yetkilisi">
                         {d.irtibat?.full_name ?? d.iletisim_ad ?? "—"}
                       </Descriptions.Item>
@@ -1220,6 +1234,7 @@ export function IsDetayCekmecesi({
                           .join(" · ")}
                       />
                     )}
+                    {d.gecmis_bilgi && <GecmisKayit b={d.gecmis_bilgi} />}
                     {d.sonuc && (
                       <Card size="small" title="Sonuç">
                         <Space orientation="vertical" size={2}>
@@ -2067,6 +2082,56 @@ const HATIRLANAN_SUZGECLER = [
 ] as const;
 const gun = (t: string | null) => (t ? dayjs(t).format("DD.MM.YYYY") : "—");
 
+/** Kâğıt formdan aktarılan eski iş: her gidiş ayrı satır (2026-12-29). */
+function GecmisKayit({ b }: { b: GecmisBilgi }) {
+  const gidisler = b.gidisler ?? [];
+  return (
+    <Card size="small" title={`Geçmiş kayıt · servis formları (${gidisler.length})`}>
+      <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+        {b.kontrol && <Alert type="warning" showIcon message={`Formda kesin okunamayan: ${b.kontrol}`} />}
+        {gidisler.map((g, i) => (
+          <div key={i}>
+            <Typography.Text strong>
+              {i + 1}. gidiş · {gun(g.tarih ?? null)}
+              {g.baslangic || g.bitis ? ` · ${g.baslangic ?? "?"}–${g.bitis ?? "?"}` : ""}
+            </Typography.Text>
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {[
+                  g.form_no && `Form ${g.form_no}`,
+                  g.teknisyenler,
+                  g.plaka,
+                  g.is_emri_veren && `İş emri: ${g.is_emri_veren}`,
+                  g.imzalayan && `İmzalayan: ${g.imzalayan}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography.Text>
+            </div>
+            {g.planlanan_is && <div>Planlanan: {g.planlanan_is}</div>}
+            <Typography.Text style={{ whiteSpace: "pre-wrap" }}>{g.yapilan}</Typography.Text>
+          </div>
+        ))}
+        {!!b.cihazlar?.length && (
+          <div>
+            <Typography.Text strong>Cihazlar: </Typography.Text>
+            {b.cihazlar
+              .map((c) => [c.model, c.seri, c.supheli && "(seri kesin değil)"].filter(Boolean).join(" "))
+              .join(" · ")}
+          </div>
+        )}
+        {!!b.parcalar?.length && (
+          <div>
+            <Typography.Text strong>Takılan parçalar: </Typography.Text>
+            {b.parcalar.map((p) => `${p.parca ?? "?"}${p.adet ? ` × ${p.adet}` : ""}`).join(" · ")}
+          </div>
+        )}
+        {b.ek_iletisim && <div>Diğer irtibat: {b.ek_iletisim}</div>}
+      </Space>
+    </Card>
+  );
+}
+
 /** Telsiz programlama kaydı (Frekans Ayarlama işi; düzenleme "Düzenle" penceresinden). */
 function ProgramlamaBolumu({ p }: { p: Programlama }) {
   return (
@@ -2389,6 +2454,7 @@ export function ServisIsListesi({
     suzgec.oncelik,
     suzgec.atanmamis,
     suzgec.kapali_dahil,
+    suzgec.gecmis,
     suzgec.kalite,
     suzgec.sonuc,
     suzgec.siralama,
@@ -2436,6 +2502,7 @@ export function ServisIsListesi({
               {ONCELIK_ETIKETLERI[r.oncelik]}
             </span>
           )}
+          {r.gecmis_kayit && <span className="fl-alt-not">Geçmiş kayıt</span>}
         </>
       ),
     },
@@ -2913,6 +2980,12 @@ export function ServisIsListesi({
             onChange={(e) => suzgecDegistir({ ...urlSuzgeci, kapali_dahil: e.target.checked || undefined })}
           >
             Eski kapalı işler dahil
+          </Checkbox>
+          <Checkbox
+            checked={!!suzgec.gecmis}
+            onChange={(e) => suzgecDegistir({ ...urlSuzgeci, gecmis: e.target.checked || undefined })}
+          >
+            Yalnız geçmiş kayıtlar
           </Checkbox>
           <Checkbox
             checked={suzgec.kalite === "BEKLEYEN"}

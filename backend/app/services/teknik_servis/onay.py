@@ -691,6 +691,15 @@ async def ziyaret_formu_pdf(db: AsyncSession, is_idler: Sequence[int], *, clock:
 # --- KVKK kancaları (E01-18 (5), B6) ------------------------------------------------------
 
 
+def gecmis_kisisel_temizle(bilgi: dict[str, Any]) -> dict[str, Any]:
+    """Geçmiş servis kaydından müşteri kişilerini (ilgili, imzalayan) çıkarır."""
+    yeni = {k: v for k, v in bilgi.items() if k != "ek_iletisim"}
+    yeni["gidisler"] = [
+        {k: v for k, v in g.items() if k != "imzalayan"} for g in bilgi.get("gidisler", [])
+    ]
+    return yeni
+
+
 async def _servis_kvkk_anonimlestir(db: AsyncSession, account_id: int, clock: Clock) -> dict:
     """Hesabın servis işlerinde irtibat adı/telefonu, onaylarda imzalayan
     adı/unvanı temizlenir; imza PNG'leri indirilemez hâle getirilir.
@@ -710,6 +719,8 @@ async def _servis_kvkk_anonimlestir(db: AsyncSession, account_id: int, clock: Cl
             so.iletisim_ad = None
             so.iletisim_telefon = None
             irtibat += 1
+        if so.gecmis_bilgi is not None:
+            so.gecmis_bilgi = gecmis_kisisel_temizle(so.gecmis_bilgi)
     is_idleri = [so.id for so in isler]
     onaylar = (
         list(

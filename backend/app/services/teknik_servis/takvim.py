@@ -462,6 +462,8 @@ def havuz_sorgusu(
             ServiceOrder.is_deleted.is_(False),
             ServiceOrder.status.not_in(KAPALI),
             ServiceOrder.id.not_in(aktif),
+            # Geçmiş servis kaydı havuzu doldurmaz; işin kendisinden planlanır.
+            ServiceOrder.gecmis_bilgi.is_(None),
         )
     )
     stmt = _suz(stmt, user, birim=birim, tur=tur)

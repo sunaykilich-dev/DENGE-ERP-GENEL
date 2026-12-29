@@ -193,8 +193,13 @@ def _ay_araligi(clock: Clock) -> tuple[date, date]:
 
 
 def _servis(stmt: Select) -> Select:
-    """Servis kutularının tabanı: silinmemiş, PB OLMAYAN işler."""
-    return stmt.where(ServiceOrder.is_deleted.is_(False), ServiceOrder.tur != "PB")
+    """Servis kutularının tabanı: silinmemiş, PB OLMAYAN, geçmiş kayıt olmayan işler."""
+    return stmt.where(
+        ServiceOrder.is_deleted.is_(False),
+        ServiceOrder.tur != "PB",
+        # Kâğıt formdan aktarılan eski işler günlük sayaçlara girmez (2026-12-29).
+        ServiceOrder.gecmis_bilgi.is_(None),
+    )
 
 
 def _bakim(stmt: Select) -> Select:

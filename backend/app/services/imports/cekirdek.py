@@ -97,6 +97,10 @@ class Profil:
     # Var olan kaydı güncelleme seçeneği sunulsun mu (çakışma çözümü).
     guncelleme_destekli: bool = True
 
+    def dosya_oku(self, dosya_adi: str, icerik: bytes) -> Okuma:
+        """Dosyayı satırlara çevirir. Birden çok sayfayı birleştiren profil bunu ezer."""
+        return oku(dosya_adi, icerik, self)
+
     async def dogrula(self, db: AsyncSession, satirlar: list[dict]) -> list[SatirSonucu]:
         raise NotImplementedError
 

@@ -96,6 +96,8 @@ _EK_PROFIL_MODULLERI = (
     "app.services.imports.stok_acilis",
     # 2026-12-02: kiralama kataloğu + kiralama deposu + kiralık envanter.
     "app.services.imports.kiralama_aktarim",
+    # 2026-12-29: kâğıt servis formlarından geçmiş servis kayıtları.
+    "app.services.imports.gecmis_servis",
 )
 
 

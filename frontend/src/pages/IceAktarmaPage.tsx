@@ -72,6 +72,11 @@ function satirDurumu(s: Satir): "hata" | "cakisma" | "uyari" | "gecerli" {
   return "gecerli";
 }
 
+/** "Benzer iş" çakışmasında mevcut kayıt değişmez; seçilirse satır YENİ iş olur. */
+function yeniIsKarari(s: Satir): boolean {
+  return s.cakisma?.tip === "BENZER_IS";
+}
+
 export default function IceAktarmaPage() {
   const qc = useQueryClient();
   const { message, modal } = App.useApp();
@@ -158,7 +163,9 @@ export default function IceAktarmaPage() {
   function uygulaSor() {
     if (!parti) return;
     const cakismali = satirlar.filter((s) => s.cakisma && !s.hatalar.length);
-    const guncellenecek = cakismali.filter((s) => kararlar[s.satir_no] === "guncelle").length;
+    const guncellenecek = cakismali.filter(
+      (s) => kararlar[s.satir_no] === "guncelle" && !yeniIsKarari(s),
+    ).length;
     const yazilacak = satirlar.filter(
       (s) => !s.hatalar.length && (!s.cakisma || kararlar[s.satir_no] === "guncelle"),
     ).length;
@@ -325,8 +332,16 @@ export default function IceAktarmaPage() {
             {parti.conflict_rows > 0 && (
               <Alert
                 type="warning"
-                title={`${parti.conflict_rows} satır zaten sistemde kayıtlı`}
-                description="Karar verilmeyen çakışmalı satır ATLANIR. Mevcut kaydın üzerine yazılmasını istiyorsanız satırda 'Güncelle' seçin."
+                title={
+                  satirlar.some(yeniIsKarari)
+                    ? `${parti.conflict_rows} satır ERP'de zaten girilmiş olabilir`
+                    : `${parti.conflict_rows} satır zaten sistemde kayıtlı`
+                }
+                description={
+                  satirlar.some(yeniIsKarari)
+                    ? "Karar verilmeyen satır ATLANIR. Açıklamadaki işle aynı değilse satırda 'Yeni iş' seçin."
+                    : "Karar verilmeyen çakışmalı satır ATLANIR. Mevcut kaydın üzerine yazılmasını istiyorsanız satırda 'Güncelle' seçin."
+                }
               />
             )}
 
@@ -407,7 +422,7 @@ export default function IceAktarmaPage() {
                         }
                         options={[
                           { label: "Atla", value: "atla" },
-                          { label: "Güncelle", value: "guncelle" },
+                          { label: yeniIsKarari(s) ? "Yeni iş" : "Güncelle", value: "guncelle" },
                         ]}
                         optionType="button"
                       />

@@ -45,6 +45,9 @@
       {% if s.lokasyon.ilce or s.lokasyon.il %} ({{ [s.lokasyon.ilce, s.lokasyon.il] | select | join(" / ") }}){% endif %}
       {% if not s.lokasyon.ad and not s.lokasyon.adres %}—{% endif %}
     </td></tr>
+    {% if gecmis and (s.irtibat or telefon) %}<tr><th>FİRMA YETKİLİSİ / TEL</th><td>{{ s.irtibat or "—" }} / {{ telefon or "—" }}</td></tr>{% endif %}
+    {% if is_emri_veren %}<tr><th>İŞ EMRİNİ VEREN</th><td>{{ is_emri_veren }}</td></tr>{% endif %}
+    {% if arac_plaka %}<tr><th>ARAÇ PLAKASI</th><td>{{ arac_plaka }}</td></tr>{% endif %}
   </table>
 
   <div class="bolum">MARKA / MODEL — SERİ NUMARASI</div>
@@ -71,6 +74,7 @@
   </div>
   {% endif %}{% endfor %}
 
+  {% if gecmis and form.yapilan_islem %}<div class="bolum">YAPILAN İŞLEM</div><div style="white-space:pre-wrap">{{ form.yapilan_islem }}</div>{% endif %}
   {% if form.not %}<div class="bolum">NOT</div><div style="white-space:pre-wrap">{{ form.not }}</div>{% endif %}
 
   {% include "_is_akisi.html" %}
@@ -86,7 +90,7 @@
         <div>İsim / Soy İsim / Ünvan: {{ onay.imzalayan_ad or "—" }}{% if onay.imzalayan_unvan %} / {{ onay.imzalayan_unvan }}{% endif %}</div>
         {% if onay.imza %}<img src="{{ onay.imza }}" alt="İmza">{% elif onay.eksik_nedeni %}<div>İmza alınamadı: {{ onay.eksik_nedeni }}</div>{% endif %}
       {% else %}
-        <div>İsim / Soy İsim / Ünvan:</div><div>İmza:</div>
+        <div>İsim / Soy İsim / Ünvan:{% if imzalayan %} {{ imzalayan }}{% endif %}</div><div>İmza:</div>
       {% endif %}
     </div>
   </div>

@@ -174,6 +174,11 @@ export interface IsSatiri {
   oncelik: string;
   musteri: { id: number; title: string } | null;
   customer_name_raw: string | null;
+  /** Tesise bağlanamayan (içe aktarılan) işin ham adresi. */
+  location_raw?: string | null;
+  /** 2026-12-29: kâğıt servis formundan aktarılan eski iş. */
+  gecmis_kayit?: boolean;
+  is_emri_veren?: string | null;
   lokasyon: { id: number; ad: string | null; il: string | null } | null;
   konu: string;
   seriler: string[];
@@ -296,6 +301,8 @@ export const PROGRAMLAMA_TURLERI = [
 export interface IsDetayi extends Omit<IsSatiri, "seriler"> {
   /** Frekans Ayarlama işinde programlama kaydı; başka türde null. */
   programlama?: Programlama | null;
+  gecmis_bilgi?: GecmisBilgi | null;
+  arac_plaka?: string | null;
   address_id: number | null;
   /** 2026-12-03: Güvenlik Teknik Servis / Servis Bakım Formu sıra no. */
   customer_id: number | null;
@@ -403,6 +410,35 @@ export interface IsSuzgeci {
   sonuc?: string;
   /** Çalışma yeri (2026-12-15): SAHA / ATOLYE; "TUMU" sunucuya gönderilmez. */
   alan?: string;
+  /** Yalnız kâğıt formdan aktarılan geçmiş kayıtlar. */
+  gecmis?: boolean;
+}
+
+/** Geçmiş servis kaydının formlardan gelen ayrıntısı. */
+export interface GecmisBilgi {
+  gidisler?: {
+    tarih?: string;
+    baslangic?: string;
+    bitis?: string;
+    form_no?: string;
+    teknisyenler?: string;
+    imzalayan?: string;
+    is_emri_veren?: string;
+    plaka?: string;
+    planlanan_is?: string;
+    yapilan?: string;
+    sonuc?: string;
+    foto?: string;
+  }[];
+  cihazlar?: { model?: string; seri?: string; supheli?: string }[];
+  parcalar?: { parca?: string; adet?: string }[];
+  form_no?: string;
+  formdaki_durum?: string;
+  kalan_is?: string;
+  kontrol?: string;
+  plakalar?: string;
+  teknisyenler?: string;
+  ek_iletisim?: string;
 }
 
 export function suzgecParametreleri(s: IsSuzgeci): URLSearchParams {

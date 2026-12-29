@@ -41,7 +41,12 @@ AZAMI_KM = 9_999_999
 
 
 def kapsamda(so: ServiceOrder) -> bool:
-    return so.birim in ULASIM_BIRIMLERI and so.kategori != "ATOLYE"
+    # Geçmiş servis kaydında (kâğıt formdan) ulaşım/km sorulmaz: iş çoktan yapılmış.
+    return (
+        so.birim in ULASIM_BIRIMLERI
+        and so.kategori != "ATOLYE"
+        and getattr(so, "gecmis_bilgi", None) is None
+    )
 
 
 async def zorunlu_mu(db: AsyncSession, so: ServiceOrder) -> bool:

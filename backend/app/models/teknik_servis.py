@@ -456,6 +456,12 @@ class ServiceOrder(
             name="ck_so_pb_bag",
         ),
         CheckConstraint("reopen_count >= 0", name="ck_so_yeniden_acilma"),
+        # Geçmiş servis kaydı yalnız içe aktarmadan gelir (fdx000000001).
+        CheckConstraint(
+            "gecmis_bilgi IS NULL OR (jsonb_typeof(gecmis_bilgi) = 'object' "
+            "AND source_system IS NOT NULL)",
+            name="ck_so_gecmis_bilgi",
+        ),
         # --- Faz A (e1a000000001) --------------------------------------------
         # Kapanmış iş yeniden açılmaz; yeni iş açılıp öncekine bağlanır (M1.7).
         CheckConstraint("onceki_is_id <> id", name="ck_so_onceki_kendisi"),
@@ -528,6 +534,13 @@ class ServiceOrder(
     form_no: Mapped[str | None] = mapped_column(String(10))
     # Güvenlik Teknik Servis Formu alanları (`guvenlik_formlari`; fcz000000001).
     teknik_servis_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # 2026-12-29 (fdx000000001): kâğıt formdan aktarılan eski iş. NULL = ERP'de
+    # açılmış iş. Gidişler, parçalar ve formdaki notlar; anahtarlar
+    # `services/imports/gecmis_servis.py`'de. Panel sayaçları, uyarılar ve
+    # planlama havuzu bu işleri saymaz (`gecmis_kayit_mi`).
+    gecmis_bilgi: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # İş emrini veren kişinin adı (iş planından); hesabı olmayabilir → metin.
+    is_emri_veren: Mapped[str | None] = mapped_column(String(120))
     birim: Mapped[str] = mapped_column(String(20))
     tur: Mapped[str] = mapped_column(String(20))
     kategori: Mapped[str] = mapped_column(String(20))

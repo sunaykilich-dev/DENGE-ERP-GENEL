@@ -111,6 +111,38 @@ async def _sure_saatleri(db: AsyncSession, so_id: int) -> tuple[str | None, str 
     return bicim(ilk), bicim(son)
 
 
+def _gecmis_yapilan(so: ServiceOrder) -> str | None:
+    """Açık kalan geçmiş kayıtta sonuç yoktur; formlarda yazan işler basılır."""
+    gidisler = _gidisler(so)
+    if len(gidisler) == 1:
+        return gidisler[0].get("yapilan")
+    satirlar = []
+    for i, g in enumerate(gidisler, start=1):
+        if g.get("yapilan"):
+            gun = ".".join(reversed((g.get("tarih") or "")[:10].split("-")))
+            satirlar.append(f"{i}. gidiş {gun}: {g['yapilan']}")
+    return "\n".join(satirlar) or None
+
+
+def _gecmis_parcalar(so: ServiceOrder) -> list[dict[str, Any]]:
+    """Kâğıt formda yazan parçalar (stok kaydı değildir)."""
+    return [
+        {"ad": p.get("parca") or "—", "miktar": p.get("adet") or "", "birim": ""}
+        for p in (so.gecmis_bilgi or {}).get("parcalar") or []
+    ]
+
+
+def _seri_yazisi(so: ServiceOrder, s: Any) -> str:
+    """Geçmiş kayıtta kesin okunamayan seri basılı formda da "(?)" ile gösterilir."""
+    isaret = " (?)" if so.gecmis_bilgi and "kesin okunamadı" in (s.notlar or "") else ""
+    return f"{s.seri_no}{isaret}" if s.seri_no else "—"
+
+
+def _gidisler(so: ServiceOrder) -> list[dict[str, Any]]:
+    """Geçmiş kaydın kâğıt formları; ERP'de açılmış işte boş."""
+    return (so.gecmis_bilgi or {}).get("gidisler") or []
+
+
 async def teknik_form(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
     """Ekrana: kayıtlı alanlar + boşlar için öneriler (`oneri_*`)."""
     from app.services.teknik_servis import sonuc as sonuc_svc
@@ -118,6 +150,10 @@ async def teknik_form(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
     kayit = dict(so.teknik_servis_formu or {})
     gecerli = await sonuc_svc.gecerli_sonuc(db, so)
     bas, bit = await _sure_saatleri(db, so.id)
+    if len(gidisler := _gidisler(so)) == 1:
+        # Tek gidişli geçmiş kayıtta saat, kâğıt formda yazan saattir.
+        bas = bas or gidisler[0].get("baslangic")
+        bit = bit or gidisler[0].get("bitis")
     oneri_sonuc = None
     if so.status == "IPTAL":
         oneri_sonuc = "SERVIS_IPTAL"
@@ -133,7 +169,8 @@ async def teknik_form(db: AsyncSession, so: ServiceOrder) -> dict[str, Any]:
         "baslangic_saati": kayit.get("baslangic_saati") or bas,
         "bitis_saati": kayit.get("bitis_saati") or bit,
         "yapilan_islem": kayit.get("yapilan_islem")
-        or (gecerli.yapilan_islem if gecerli is not None else None),
+        or (gecerli.yapilan_islem if gecerli is not None else None)
+        or _gecmis_yapilan(so),
         "sonuc": kayit.get("sonuc") or oneri_sonuc,
         "not": kayit.get("not"),
         "kayitli": bool(kayit),
@@ -179,7 +216,10 @@ async def _ortak(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dict[str, 
 
     bolum = await onay._is_bolumu(db, so)
     hesap = await db.get(Account, so.customer_id) if so.customer_id else None
-    tarih = so.completed_at.astimezone(YEREL).date() if so.completed_at else yerel_bugun(clock)
+    if so.completed_at or so.gecmis_bilgi:
+        tarih = (so.completed_at or so.created_at).astimezone(YEREL).date()
+    else:
+        tarih = yerel_bugun(clock)
     return {
         "firma": await onay._firma(db),
         "s": bolum,
@@ -188,6 +228,13 @@ async def _ortak(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dict[str, 
         "vergi_dairesi": hesap.tax_office if hesap else None,
         "vergi_no": hesap.tax_no if hesap else None,
         "telefon": so.iletisim_telefon,
+        "is_emri_veren": so.is_emri_veren,
+        # Birden çok araçla gidilen geçmiş kayıtta plakaların tamamı ayrıntıda.
+        "arac_plaka": (so.gecmis_bilgi or {}).get("plakalar") or so.arac_plaka,
+        "gecmis": so.gecmis_bilgi is not None,
+        "imzalayan": next(
+            (g["imzalayan"] for g in _gidisler(so)[::-1] if g.get("imzalayan")), None
+        ),
         "alt_not": ALT_NOT,
         "form_kodu": FORM_KODU,
     }
@@ -214,11 +261,11 @@ async def teknik_baglam(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dic
         "urunler": [
             {
                 "marka_model": " ".join(x for x in (s.marka, s.model) if x) or "—",
-                "seri": s.seri_no or "—",
+                "seri": _seri_yazisi(so, s),
             }
             for s in seriler
         ],
-        "parcalar": (await servis_fisleri.parcalar(db, so.id))[:12],
+        "parcalar": (_gecmis_parcalar(so) or await servis_fisleri.parcalar(db, so.id))[:12],
     }
 
 
@@ -238,7 +285,7 @@ async def bakim_baglam(db: AsyncSession, so: ServiceOrder, clock: Clock) -> dict
             {
                 "sira": i,
                 "marka_model": " ".join(x for x in (s.marka, s.model) if x) or "—",
-                "seri": s.seri_no or "—",
+                "seri": _seri_yazisi(so, s),
                 "sablon": sbf.SABLON_ADLARI.get(sbf.cihaz_turu(kayit) or "")
                 or sbf.CIHAZ_TURLERI.get(sbf.cihaz_turu(kayit) or ""),
                 "not": kayit.get("not"),

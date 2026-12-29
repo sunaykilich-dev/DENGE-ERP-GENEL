@@ -129,7 +129,7 @@ async def yukle(kod: str, file: UploadFile, request: Request, db: DbDep, user: K
         # dosyayı olay döngüsünde ayrıştırmak, süresi boyunca TÜM istekleri
         # bekletir — plan §3.5'in "deseni kopyalarken yapılabilecek tek
         # gerçek hata" dediği yer.
-        okuma = await asyncio.to_thread(ice.oku, file.filename or "dosya", icerik, profil)
+        okuma = await asyncio.to_thread(profil.dosya_oku, file.filename or "dosya", icerik)
     except ice.DosyaHatasi as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     if not okuma.satirlar:

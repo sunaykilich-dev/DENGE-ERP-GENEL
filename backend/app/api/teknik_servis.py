@@ -704,6 +704,15 @@ def _telefon(user: User, deger: str | None) -> str | None:
     return deger if _irtibat_tam(user) else kvkk.maskele(deger)
 
 
+def _gecmis_bilgi(user: User, so: ServiceOrder) -> dict[str, Any] | None:
+    """Geçmiş servis kaydı ayrıntısı; ek telefon irtibat yetkisi olmayana gitmez."""
+    if so.gecmis_bilgi is None:
+        return None
+    if _irtibat_tam(user):
+        return so.gecmis_bilgi
+    return {k: v for k, v in so.gecmis_bilgi.items() if k != "ek_iletisim"}
+
+
 def _beklenen(so: ServiceOrder, beklenen: str | None) -> None:
     if beklenen is not None and so.status != beklenen:
         raise HTTPException(
@@ -769,6 +778,9 @@ async def _satirlar(db, sos: list[ServiceOrder], user: User) -> list[dict[str, A
                 "oncelik": s.oncelik,
                 "musteri": musteriler.get(s.customer_id) if s.customer_id else None,
                 "customer_name_raw": s.customer_name_raw,
+                "location_raw": s.location_raw,
+                "gecmis_kayit": s.gecmis_bilgi is not None,
+                "is_emri_veren": s.is_emri_veren,
                 "lokasyon": lokasyonlar.get(s.address_id) if s.address_id else None,
                 "konu": s.konu,
                 "seriler": [x.seri_no for x in s.seriler if x.is_active and x.seri_no],
@@ -879,6 +891,8 @@ async def _detay(db, so: ServiceOrder, user: User, clock) -> dict[str, Any]:
             "cihaz_bilgisi_kurali": cihaz_bilgisi.kural(so),
             "cihaz_bilgisi_eksik": await cihaz_bilgisi.eksikler(db, so),
             "aciklama": so.aciklama,
+            "arac_plaka": so.arac_plaka,
+            "gecmis_bilgi": _gecmis_bilgi(user, so),
             "seriler": [
                 {
                     "id": x.id,
@@ -1268,7 +1282,7 @@ async def mukerrer_kontrol(
 def _filtre(
     birim, kategori, tur, durum, durum_grubu_, oncelik, musteri_id, adres_id, teknisyen_id,
     atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite=None, sef_id=None,
-    sonuc_=None, alan=None,
+    sonuc_=None, alan=None, gecmis=None,
 ) -> is_emirleri.ListeFiltresi:  # fmt: skip
     return is_emirleri.ListeFiltresi(
         birim=birim,
@@ -1292,6 +1306,7 @@ def _filtre(
         sef_id=sef_id,
         sonuc=sonuc_,
         alan=alan,
+        gecmis=gecmis,
     )
 
 
@@ -1333,6 +1348,7 @@ async def listele(
     sef_id: int | None = None,
     sonuc_: Annotated[str | None, Query(alias="sonuc", max_length=20)] = None,
     alan: str | None = Query(default=None, max_length=10),
+    gecmis: bool | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
@@ -1346,7 +1362,7 @@ async def listele(
     f = _filtre(
         birim, kategori, tur, durum, durum_grubu, oncelik, musteri_id, adres_id, teknisyen_id,
         atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite, sef_id, sonuc_,
-        alan,
+        alan, gecmis,
     )  # fmt: skip
     stmt = _sorgu(user, f, clock)
     satirlar = await sayfala(db, response, stmt, limit=limit, offset=offset)
@@ -1410,6 +1426,7 @@ async def disa_aktar(
     kalite: str | None = Query(default=None, max_length=10),
     sonuc_: Annotated[str | None, Query(alias="sonuc", max_length=20)] = None,
     alan: str | None = Query(default=None, max_length=10),
+    gecmis: bool | None = None,
 ) -> Response:
     """Ekrandaki süzgecin AYNISIYLA Excel (Servis İşleri + Durum Özeti).
 
@@ -1420,7 +1437,7 @@ async def disa_aktar(
     f = _filtre(
         birim, kategori, tur, durum, durum_grubu, oncelik, musteri_id, adres_id, teknisyen_id,
         atanmamis, bas, bit, q, kapali_dahil, kpi, donem, siralama, kalite, sonuc_=sonuc_,
-        alan=alan,
+        alan=alan, gecmis=gecmis,
     )  # fmt: skip
     stmt = _sorgu(user, f, clock)
     toplam = await db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))

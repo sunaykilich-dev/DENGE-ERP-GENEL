@@ -1845,6 +1845,8 @@ class ListeFiltresi:
     sonuc: str | None = None
     # 2026-12-15: SAHA / ATOLYE (`alan_kosulu`).
     alan: str | None = None
+    # 2026-12-29: geçmiş servis kayıtları — True yalnız onlar, False onlar hariç.
+    gecmis: bool | None = None
 
 
 SIRALAMALAR = ("yeni", "eski", "oncelik", "no")
@@ -1909,6 +1911,9 @@ def liste_sorgusu(user: User, f: ListeFiltresi, clock: Clock) -> Select:
         stmt = stmt.where(ServiceOrder.status.in_(f.durum))
     if f.durum_grubu:
         stmt = stmt.where(ServiceOrder.status.in_(sorted(DURUM_GRUPLARI[f.durum_grubu])))
+    if f.gecmis is not None:
+        bos = ServiceOrder.gecmis_bilgi.is_(None)
+        stmt = stmt.where(not_(bos) if f.gecmis else bos)
     if f.oncelik:
         stmt = stmt.where(ServiceOrder.oncelik == f.oncelik)
     if f.musteri_id is not None:
@@ -1974,7 +1979,7 @@ def liste_sorgusu(user: User, f: ListeFiltresi, clock: Clock) -> Select:
         stmt = panel.kpi_uygula(stmt, f.kpi, user=user, clock=clock, donem=f.donem)
     if f.kalite:
         stmt = stmt.where(kalite_kosulu(f.kalite))
-    varsayilan = not (f.durum or f.durum_grubu or f.kpi or f.kapali_dahil or f.kalite)
+    varsayilan = not (f.durum or f.durum_grubu or f.kpi or f.kapali_dahil or f.kalite or f.gecmis)
     if varsayilan:
         sinir = clock.now() - timedelta(days=LISTE_KAPALI_GUN)
         # Kapanış tarihi boş kapalı iş (ör. tarihsiz iptal) son değişikliğe

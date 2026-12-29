@@ -200,6 +200,16 @@ class IsTaslagi:
     # Excel talep listesi (KARARLAR 2026-11-27): sonuç notu ve elle yazılan plaka.
     sonuc_metni: str | None = None
     arac_plaka: str | None = None
+    # Geçmiş servis kaydı (KARARLAR 2026-12-29): kâğıt formdan aktarılan iş.
+    gecmis_bilgi: dict[str, Any] | None = None
+    is_emri_veren: str | None = None
+    iletisim_ad: str | None = None
+    iletisim_telefon: str | None = None
+    sla_kaynak: str | None = None
+    # Seri satırına ek bilgi: ham seri → {marka, model, cihaz_tipi, notlar}.
+    seri_bilgisi: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Kütüğe BAĞLANMAYACAK seriler (formdan kesin okunamamış).
+    supheli_seriler: frozenset[str] = frozenset()
 
 
 def sigdir(deger: str | None, sinir: int, ad: str, ekler: list[str]) -> str | None:
@@ -527,6 +537,8 @@ async def is_yaz(db: AsyncSession, t: IsTaslagi, bag: YazmaBaglami) -> int | Non
     """Tek işi yazar. Yeni yazıldıysa kimliği, zaten varsa None döner."""
     ekipman = None
     for s in t.seriler:
+        if s in t.supheli_seriler:
+            continue
         adaylar = bag.ekipmanlar.get((t.birim, normalize_seri(s)), [])
         if len(adaylar) == 1:
             ekipman = adaylar[0]
@@ -550,6 +562,11 @@ async def is_yaz(db: AsyncSession, t: IsTaslagi, bag: YazmaBaglami) -> int | Non
         "aciklama": t.aciklama,
         "equipment_id": ekipman,
         "arac_plaka": t.arac_plaka,
+        "gecmis_bilgi": t.gecmis_bilgi,
+        "is_emri_veren": t.is_emri_veren,
+        "iletisim_ad": t.iletisim_ad,
+        "iletisim_telefon": t.iletisim_telefon,
+        "sla_kaynak": t.sla_kaynak,
         "source_system": GOC_SISTEMI,
         "source_ref": t.ref,
         "created_by": bag.user_id,
@@ -592,7 +609,11 @@ async def is_yaz(db: AsyncSession, t: IsTaslagi, bag: YazmaBaglami) -> int | Non
             "olay_turu": "OLUSTUR",
             "eski_durum": None,
             "yeni_durum": None,
-            "ozet": f"Eski sistemden aktarıldı ({t.eski_no or so_no})"[:500],
+            "ozet": (
+                "Kâğıt servis formundan aktarıldı"
+                if t.gecmis_bilgi
+                else f"Eski sistemden aktarıldı ({t.eski_no or so_no})"
+            )[:500],
             "veri": {"kaynak": t.ref, "eski_no": t.eski_no},
             "olusma_zamani": t.acilis,
         },
@@ -607,6 +628,7 @@ async def is_yaz(db: AsyncSession, t: IsTaslagi, bag: YazmaBaglami) -> int | Non
                 seri_no=s,
                 seri_norm=normalize_seri(s),
                 created_by=bag.user_id,
+                **t.seri_bilgisi.get(s, {}),
             )
         )
     if t.durum in ("TAMAMLANDI", "KAPATILDI") and t.kanal in COZUM_KANALLARI:

@@ -45,6 +45,8 @@
     </td></tr>
     <tr><th>VERGİ DAİRESİ / NO</th><td>{{ vergi_dairesi or "—" }} / {{ vergi_no or "—" }}</td></tr>
     <tr><th>FİRMA YETKİLİSİ / TEL</th><td>{{ s.irtibat or "—" }} / {{ telefon or "—" }}</td></tr>
+    {% if is_emri_veren %}<tr><th>İŞ EMRİNİ VEREN</th><td>{{ is_emri_veren }}</td></tr>{% endif %}
+    {% if arac_plaka %}<tr><th>ARAÇ PLAKASI</th><td>{{ arac_plaka }}</td></tr>{% endif %}
     <tr><th>SERVİS TÜRÜ</th><td>{{ servis_turu }}</td></tr>
     <tr><th>BİLDİRİLEN ARIZA</th><td>{{ s.konu }}{% if s.aciklama %}<br>{{ s.aciklama }}{% endif %}</td></tr>
   </table>
@@ -87,7 +89,7 @@
         <div>Ad-Soyad / Ünvan: {{ onay.imzalayan_ad or "—" }}{% if onay.imzalayan_unvan %} / {{ onay.imzalayan_unvan }}{% endif %}</div>
         {% if onay.imza %}<img src="{{ onay.imza }}" alt="İmza">{% elif onay.eksik_nedeni %}<div>İmza alınamadı: {{ onay.eksik_nedeni }}</div>{% endif %}
       {% else %}
-        <div>Ad-Soyad / Ünvan:</div><div>İmza:</div>
+        <div>Ad-Soyad / Ünvan:{% if imzalayan %} {{ imzalayan }}{% endif %}</div><div>İmza:</div>
       {% endif %}
     </div>
   </div>
