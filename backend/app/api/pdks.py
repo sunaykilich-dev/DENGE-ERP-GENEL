@@ -7,17 +7,20 @@
 - `GET /api/pdks/kisiler`: görebildiğim kişiler (kendim, ekibim, İK'ya hepsi).
 - `GET/POST/DELETE /api/pdks/kapilar`: kapı QR'ı (`pdks.yonet`).
 - `POST /api/pdks/kapilar/yeni-qr`: ERP adresli kapı QR'ı üretir (telefon kamerası; `pdks.yonet`).
+- `GET /api/pdks/gun`, `GET /api/pdks/ay-toplu`: görülebilen bütün personel (Tüm personel).
 """
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
 
 from app.api.deps import ClockDep, CurrentUser, DbDep, client_ip, require_permission
 from app.models import User
+from app.services import mesai_bildirim
 from app.services import pdks as svc
+from app.services import pdks_toplu as toplu
 from app.services.teknik_servis.yerel_zaman import yerel_gun
 from app.services.teknik_servis.zaman import KonumOkuma
 
@@ -104,13 +107,29 @@ async def aydinlatma_okudum(
 
 @router.get("/kisiler")
 async def kisiler(db: DbDep, user: CurrentUser) -> list[dict[str, Any]]:
-    sorgu = select(User.id, User.full_name).where(
-        User.is_active.is_(True), User.ayrilis_tarihi.is_(None), User.account_id.is_(None)
-    )
-    if not user.has(svc.IZIN):
-        sorgu = sorgu.where(or_(User.id == user.id, User.yonetici_id == user.id))
-    satirlar = (await db.execute(sorgu.order_by(User.full_name))).all()
-    return [{"id": i, "ad": ad} for i, ad in satirlar]
+    return [{"id": k.id, "ad": k.full_name} for k in await toplu.gorunen_kisiler(db, user)]
+
+
+@router.get("/gun")
+async def gun(
+    db: DbDep, user: CurrentUser, clock: ClockDep, gun: date | None = None
+) -> dict[str, Any]:
+    """Günlük takip: görülebilen bütün personelin o günkü giriş-çıkışı."""
+    try:
+        return await toplu.gun(db, user, gun or yerel_gun(clock.now()), clock.now())
+    except svc.PdksHatasi as exc:
+        raise _hata(exc) from exc
+
+
+@router.get("/ay-toplu")
+async def ay_toplu(
+    db: DbDep, user: CurrentUser, clock: ClockDep, yil: int, ay: int
+) -> dict[str, Any]:
+    """Görülebilen bütün personelin ay özeti (kişi başına bir satır)."""
+    try:
+        return await toplu.ay(db, user, yil, ay, clock.now())
+    except svc.PdksHatasi as exc:
+        raise _hata(exc) from exc
 
 
 @router.get("/ay")
@@ -127,7 +146,7 @@ async def ay(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kişi bulunamadı")
     bugun_ = yerel_gun(clock.now())
     try:
-        return await svc.ay(
+        sonuc = await svc.ay(
             db,
             kisi,
             yil or bugun_.year,
@@ -137,6 +156,13 @@ async def ay(
         )
     except svc.PdksHatasi as exc:
         raise _hata(exc) from exc
+    if gunler := sonuc["gunler"]:
+        tarihler = [date.fromisoformat(g["gun"]) for g in gunler]
+        t = await mesai_bildirim.takvim(db, tarihler[-1], tarihler[0], [kisi.id])
+        for g, tarih in zip(gunler, tarihler, strict=True):
+            toplu.nedeni_isle(g, t, kisi.id, tarih)
+        sonuc["sayac"] = toplu.say(gunler)
+    return sonuc
 
 
 @router.get("/kapilar")

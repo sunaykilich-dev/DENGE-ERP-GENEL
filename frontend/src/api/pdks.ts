@@ -3,7 +3,7 @@ import { ApiError, api } from "./client";
 import { konumAl } from "./servisZaman";
 
 export type Yon = "GIRIS" | "CIKIS";
-export type GunDurumu = "TAM" | "GEC" | "CIKIS_YOK" | "GIRIS_YOK" | "KAYIT_YOK" | "HAFTA_SONU" | "MESAI_DISI";
+export type GunDurumu = "TAM" | "GEC" | "CIKIS_YOK" | "GIRIS_YOK" | "KAYIT_YOK" | "HAFTA_SONU" | "MESAI_DISI" | "IZINLI" | "TATIL";
 
 export interface PdksKaydi {
   id: number;
@@ -49,6 +49,28 @@ export interface AyOzeti {
   sayac: Partial<Record<GunDurumu, number>>;
 }
 
+type MesaiSaati = AyOzeti["mesai"];
+
+/** Tüm personelin bir günü. */
+export interface GunToplu {
+  gun: string;
+  mesai: MesaiSaati;
+  satirlar: (GunOzeti & { kisi: { id: number; ad: string } })[];
+  sayac: Partial<Record<GunDurumu, number>>;
+}
+
+/** Tüm personelin ay özeti: kişi başına bir satır. */
+export interface AyToplu {
+  mesai: MesaiSaati;
+  satirlar: {
+    kisi: { id: number; ad: string };
+    sayac: Partial<Record<GunDurumu, number>>;
+    gelinen_gun: number;
+    gec_dk: number;
+    calisilan_dk: number;
+  }[];
+}
+
 export const DURUM_RENGI: Record<GunDurumu, string> = {
   TAM: "green",
   GEC: "orange",
@@ -57,6 +79,8 @@ export const DURUM_RENGI: Record<GunDurumu, string> = {
   KAYIT_YOK: "default",
   HAFTA_SONU: "default",
   MESAI_DISI: "blue",
+  IZINLI: "purple",
+  TATIL: "default",
 };
 
 /** 409 "önce aydınlatma metnini okuyun" mu? */
@@ -93,6 +117,8 @@ export const pdksApi = {
     if (kisi_id) p.set("kisi_id", String(kisi_id));
     return api.get<AyOzeti>(`/api/pdks/ay?${p}`);
   },
+  gun: (gun: string) => api.get<GunToplu>(`/api/pdks/gun?gun=${gun}`),
+  ayToplu: (yil: number, ay: number) => api.get<AyToplu>(`/api/pdks/ay-toplu?yil=${yil}&ay=${ay}`),
   kapilar: () => api.get<PdksKapisi[]>("/api/pdks/kapilar"),
   kapiOlustur: (ad: string) => api.post<{ id: number; ad: string; qr_kodu: string }>("/api/pdks/kapilar/yeni-qr", { ad }),
   kapiTanit: (ad: string, qr_metni: string) => api.post<{ id: number; ad: string }>("/api/pdks/kapilar", { ad, qr_metni }),
