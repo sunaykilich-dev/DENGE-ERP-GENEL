@@ -27,9 +27,9 @@ def _set_session_cookie(response: Response, token: str, istemci: str) -> None:
     # Masaüstünde çerez ömrü eskisi gibi hareketsizlik süresi; mobilde mutlak
     # üst sınır (G3.7) — sunucu yine hareketsizliği ve mutlak süreyi denetler.
     omur = (
-        auth_service.SESSION_MAX_MOBIL
-        if istemci == auth_service.ISTEMCI_MOBIL
-        else auth_service.SESSION_TTL
+        auth_service.SESSION_TTL
+        if istemci == auth_service.ISTEMCI_MASAUSTU
+        else auth_service.oturum_sureleri(istemci)[1]
     )
     response.set_cookie(
         SESSION_COOKIE,
@@ -42,12 +42,15 @@ def _set_session_cookie(response: Response, token: str, istemci: str) -> None:
     )
 
 
-async def _ofis_disi_reddet(db, request: Request, user: User, adim: str) -> None:
+async def _ofis_disi_reddet(db, request: Request, user: User, adim: str, ipucu: str | None) -> None:
     """G3.8: ofise bağlı rol ofis dışından GİRİŞ yapamaz (oturum açılmaz).
 
     Parola doğru olduğu için başarısız giriş sayacına YAZILMAZ; denetime
     `giris.ofis_disi` düşer (yönetici "neden giremiyor" sorusunu buradan görür).
     """
+    # Mesai uygulaması muaf: oturumu yalnız mesai kaydına yarar (deps.UYGULAMA_YOLLARI).
+    if auth_service.istemci_turu(ipucu) == auth_service.ISTEMCI_UYGULAMA:
+        return
     if not await erisim_yeri.ofis_disinda_mi(db, user, client_ip(request)):
         return
     await audit.log(
@@ -109,7 +112,7 @@ async def login(
 
     await auth_service.reset_login_attempts(db, user.username)
     # 2b) Erişim yeri (G3.8): MFA'dan ÖNCE — dışarıdan kod adımına da geçilmez.
-    await _ofis_disi_reddet(db, request, user, "parola")
+    await _ofis_disi_reddet(db, request, user, "parola", payload.istemci)
 
     # 3) MFA açıksa oturumu HENÜZ açma; kodu iste
     if user.mfa_enabled:
@@ -169,7 +172,7 @@ async def login_mfa(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Doğrulama kodu hatalı")
 
     await auth_service.reset_login_attempts(db, user.username)
-    await _ofis_disi_reddet(db, request, user, "mfa")
+    await _ofis_disi_reddet(db, request, user, "mfa", payload.istemci)
     istemci = auth_service.istemci_turu(payload.istemci)
     token = await auth_service.create_session(db, user, clock, istemci)
     await auth_service.giris_tamamlandi(db, user, clock)

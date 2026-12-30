@@ -32,16 +32,26 @@ SESSION_TTL_MOBIL = timedelta(hours=12)
 SESSION_MAX_MOBIL = timedelta(hours=24)
 ISTEMCI_MASAUSTU = "MASAUSTU"
 ISTEMCI_MOBIL = "MOBIL"
+# --- Android mesai uygulaması (kullanıcı kararı, 30 Ara 2026) ---------------------
+# Personel her sabah parola girmesin diye 90 gün. Süre uzun, YETKİ DARDIR: bu
+# oturum yalnız kendi mesai kaydına yarar (`api/deps.UYGULAMA_YOLLARI`); çalınan
+# telefonla ERP'nin başka hiçbir ucu açılmaz.
+SESSION_MAX_UYGULAMA = timedelta(days=90)
+ISTEMCI_UYGULAMA = "UYGULAMA"
 # istemci -> (hareketsizlik, mutlak üst sınır)
 OTURUM_SURELERI: dict[str, tuple[timedelta, timedelta]] = {
     ISTEMCI_MASAUSTU: (SESSION_TTL, SESSION_MAX),
     ISTEMCI_MOBIL: (SESSION_TTL_MOBIL, SESSION_MAX_MOBIL),
+    ISTEMCI_UYGULAMA: (SESSION_MAX_UYGULAMA, SESSION_MAX_UYGULAMA),
 }
+
+
+_IPUCLARI = {"mobil": ISTEMCI_MOBIL, "uygulama": ISTEMCI_UYGULAMA}
 
 
 def istemci_turu(ipucu: str | None) -> str:
     """İstemci ipucunu oturum türüne çevirir; bilinmeyen/boş → masaüstü (kısa)."""
-    return ISTEMCI_MOBIL if (ipucu or "").strip().casefold() == "mobil" else ISTEMCI_MASAUSTU
+    return _IPUCLARI.get((ipucu or "").strip().casefold(), ISTEMCI_MASAUSTU)
 
 
 def oturum_sureleri(istemci: str | None) -> tuple[timedelta, timedelta]:
@@ -337,6 +347,7 @@ async def resolve_session(db: AsyncSession, token: str, clock: Clock) -> User | 
     user = await db.get(User, sess.user_id)
     if user is None or not user.giris_yapabilir_mi():
         return None
+    user.oturum_istemcisi = sess.istemci
     # Etkin şirket her istekte üyeliğe karşı doğrulanır ve kullanıcıya bağlanır
     # (kapsam yardımcıları buradan okur). Üyelik kaldırıldıysa/şirket pasifse
     # varsayılana düşülür ve oturum satırı güncellenir (aşağıdaki commit'le).

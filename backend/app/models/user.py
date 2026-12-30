@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import ClassVar
 
 from sqlalchemy import (
     BigInteger,
@@ -228,6 +229,8 @@ class User(Base, PkMixin, TimestampMixin, VersionedMixin):
     # `izin_anini_ata(clock.now())`); model saat okumaz. Atanmamışsa süreli
     # satırlar sayılmaz (fail-closed), kalıcı istisnalar eskisi gibi çalışır.
     _izin_ani = None
+    # İsteği taşıyan oturumun istemci türü (`auth.resolve_session` bağlar).
+    oturum_istemcisi: ClassVar[str | None] = None
 
     def izin_anini_ata(self, an: datetime | None) -> None:
         """Süreli istisnaların değerlendirileceği anı bağlar (istek başına)."""
@@ -261,7 +264,7 @@ ISTEMCI_TURLERI = ("MASAUSTU", "MOBIL")
 class Session(Base):
     __tablename__ = "sessions"
     __table_args__ = (
-        CheckConstraint("istemci IN ('MASAUSTU', 'MOBIL')", name="ck_sessions_istemci"),
+        CheckConstraint("istemci IN ('MASAUSTU', 'MOBIL', 'UYGULAMA')", name="ck_sessions_istemci"),
     )
 
     token: Mapped[str] = mapped_column(String(64), primary_key=True)

@@ -60,6 +60,40 @@ PAROLA_MUAF_YOLLAR = frozenset(
 )
 
 
+# Android mesai uygulamasının 90 günlük oturumunun erişebildiği TEK uçlar
+# (30 Ara 2026). Beyaz listedir: yeni eklenen her uç kendiliğinden kapalıdır.
+# Yönetici de olsa uygulamadan yalnız KENDİ kaydını görür (`kisi_id` reddedilir).
+UYGULAMA_YOLLARI = frozenset(
+    {
+        ("GET", "/api/auth/me"),
+        ("POST", "/api/auth/logout"),
+        ("GET", "/api/pdks/bugun"),
+        ("POST", "/api/pdks/basis"),
+        ("GET", "/api/pdks/aydinlatma"),
+        ("POST", "/api/pdks/aydinlatma/okudum"),
+        ("GET", "/api/pdks/ay"),
+    }
+)
+
+
+def uygulama_oturumu_mu(user: User) -> bool:
+    return user.oturum_istemcisi == auth_service.ISTEMCI_UYGULAMA
+
+
+def _uygulama_kapsami(request: Request) -> None:
+    if (
+        request.method,
+        request.url.path,
+    ) not in UYGULAMA_YOLLARI or "kisi_id" in request.query_params:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "kod": "UYGULAMA_KAPSAMI",
+                "mesaj": "Bu işlem mesai uygulamasından yapılamaz; ERP'yi tarayıcıdan açın.",
+            },
+        )
+
+
 def mfa_kurulumu_gerekli(user: User) -> bool:
     # Kural User.mfa_kurulumu_gerekli()'de; burada yalnız devredilir.
     return user.mfa_kurulumu_gerekli()
@@ -77,11 +111,18 @@ async def current_user(request: Request, db: DbDep, clock: ClockDep) -> User:
     user = await auth_service.resolve_session(db, token, clock)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Oturum geçersiz veya süresi dolmuş")
+    uygulama = uygulama_oturumu_mu(user)
+    if uygulama:
+        _uygulama_kapsami(request)
     # G3.8: ofise bağlı rol dışarıdan istek atamaz (oturum ofiste açılmış olsa da).
+    # Mesai uygulaması muaf: şirkette mobil veri kullanan kişi ağdan "dışarıda"
+    # görünür; o oturum zaten yalnız mesai kaydına yarar, yeri konum belirler.
     # Oturum düşürülmez: kullanıcı ofise dönünce aynı oturumla devam eder.
     # Çıkış her yerden yapılabilir (oturumu kapatmak kısıtı gevşetmez).
-    if request.url.path != "/api/auth/logout" and await erisim_yeri.ofis_disinda_mi(
-        db, user, client_ip(request)
+    if (
+        not uygulama
+        and request.url.path != "/api/auth/logout"
+        and await erisim_yeri.ofis_disinda_mi(db, user, client_ip(request))
     ):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, {"kod": erisim_yeri.KOD, "mesaj": erisim_yeri.MESAJ}
