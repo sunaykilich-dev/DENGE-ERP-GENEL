@@ -6,6 +6,8 @@ dosyasıdır ve OLDUĞU GİBİ yüklenir: "İşler" sayfasındaki her satır bir
 
 Kurallar (KARARLAR 2026-12-29):
 - Servis numarası dosyadaki numaradır (`2025-0001`: yıl + yıl içi sıra).
+  Haberleşme işlerinin sırası ayrıdır ve önek alır (`H-2026-0001`).
+- "Birim" sütunu yoksa ya da boşsa iş Güvenlik Sistemleri'nindir.
 - KAPALI → KAPATILDI, kapanış formdaki tarih. AÇIK ve KONTROL EDİLECEK →
   PLANLAMADA; "Kararınız" sütununda "Kapat" yazıyorsa son gidiş tarihiyle
   KAPATILDI.
@@ -39,11 +41,18 @@ from app.models import Account, ServiceOrder, ServiceOrderAssignment, ServiceOrd
 from app.services.imports.cekirdek import DosyaHatasi, Okuma, Profil, SatirSonucu, Sutun
 from app.services.imports.servis_talep import ServisTalepProfili, plaka_coz
 from app.services.normalize import clean_cell, normalize_seri, tr_normkey
+from app.services.teknik_servis.is_emirleri import TUR_KURALLARI
 from app.services.teknik_servis.veri_kalitesi import hesap_esleyici
 from app.services.teknik_servis.yerel_zaman import yerel_gun
 
 KAYNAK_ONEKI = "GecmisForm:"
-BIRIM = "GUVENLIK"
+VARSAYILAN_BIRIM = "GUVENLIK"
+BIRIM_ESLEME = {
+    "guvenlik": "GUVENLIK",
+    "guvenlik sistemleri": "GUVENLIK",
+    "haberlesme": "HABERLESME",
+}
+NO_ONEKI = {"GUVENLIK": "", "HABERLESME": "H-"}
 ERP_BASLANGICI = date(2026, 12, 1)
 MUSTERI_YAKINLIK_GUN = 10
 SERI_YAKINLIK_GUN = 30
@@ -55,6 +64,13 @@ TUR_ESLEME = {
     "kurulum / teslim": "KURULUM",
     "iade / sokum": "DEMONTAJ",
     "egitim": "DESTEK",
+    "destek": "DESTEK",
+    "bakim": "PLANSIZ_BAKIM",
+    "ariza": "ARIZA",
+    "kurulum": "KURULUM",
+    "demontaj": "DEMONTAJ",
+    "kesif": "KESIF",
+    "programlama": "FREKANS_AYARLAMA",
 }
 DURUM_ESLEME = {
     "kapali": "KAPATILDI",
@@ -79,16 +95,23 @@ MARKALAR = (
     "Astrophysics",
     "Secustar",
     "Hikvision",
+    "Motorola",
     "Rapiscan",
     "Heimann",
     "Elektrol",
     "Garrett",
+    "Aselsan",
     "Secuda",
+    "Hytera",
+    "InHand",
+    "Vertex",
     "Smiths",
     "Dahua",
+    "Entel",
     "Ceia",
+    "Icom",
 )
-_SERVIS_NO = re.compile(r"^(20\d{2})-(\d{4,})$")
+_SERVIS_NO = re.compile(r"^(?P<onek>H-)?(?P<yil>20\d{2})-\d{4,}$")
 _SORU = re.compile(r"\s*\(\?\)\s*$")
 _TIP = re.compile(r"\s*\(([^()]*)\)\s*$")
 
@@ -122,6 +145,7 @@ SUTUNLAR = (
     Sutun("karar", ("Kararınız",), ham=True, aciklama="Kapat / Açık kalsın (boş = açık)."),
     Sutun("form_no", ("Form No",)),
     Sutun("kontrol", ("Kontrol Edilecek Bilgi",)),
+    Sutun("birim", ("Birim",), aciklama="Güvenlik / Haberleşme (boş = Güvenlik)."),
 )
 
 GIDIS_ALANLARI = {
@@ -306,10 +330,16 @@ class GecmisServisProfili(Profil):
                 ham={k: str(v) for k, v in h.items() if not k.startswith("_")},
             )
             sonuclar.append(r)
+            birim = BIRIM_ESLEME.get(tr_normkey(h.get("birim", ""))) if h.get("birim") else None
+            if h.get("birim") and birim is None:
+                r.hatalar.append(f"Birim tanınmadı: {h['birim']} (Güvenlik / Haberleşme)")
+            birim = birim or VARSAYILAN_BIRIM
             no = h.get("no", "")
             yil = _SERVIS_NO.match(no)
-            if yil is None:
-                r.hatalar.append(f"Servis no biçimi yanlış: {no or 'boş'} (2025-0001 olmalı)")
+            if yil is None or (yil["onek"] or "") != NO_ONEKI[birim]:
+                r.hatalar.append(
+                    f"Servis no biçimi yanlış: {no or 'boş'} ({NO_ONEKI[birim]}2025-0001 olmalı)"
+                )
             elif no in gorulen_no:
                 r.hatalar.append("Bu servis no dosyada iki kez var")
             gorulen_no.add(no)
@@ -317,6 +347,8 @@ class GecmisServisProfili(Profil):
             tur = TUR_ESLEME.get(tr_normkey(h.get("tur", "")))
             if tur is None:
                 r.hatalar.append(f"İş türü tanınmadı: {h.get('tur') or 'boş'}")
+            elif birim not in (TUR_KURALLARI[tur].birim_kisiti or {birim}):
+                r.hatalar.append(f"Bu iş türü bu birimde açılmaz: {h.get('tur')}")
             durum = DURUM_ESLEME.get(tr_normkey(h.get("durum", "")))
             if durum is None:
                 r.hatalar.append(f"Durum tanınmadı: {h.get('durum') or 'boş'}")
@@ -327,7 +359,7 @@ class GecmisServisProfili(Profil):
             acilis = gun_coz(h.get("acilis"))
             if acilis is None:
                 r.hatalar.append(f"Açılış tarihi okunamadı: {h.get('acilis') or 'boş'}")
-            elif yil and acilis.year != int(yil.group(1)):
+            elif yil and acilis.year != int(yil["yil"]):
                 r.hatalar.append("Servis no'daki yıl ile açılış yılı farklı")
 
             gidisler = json.loads(h.get("_gidisler") or "[]")
@@ -379,6 +411,7 @@ class GecmisServisProfili(Profil):
                 {
                     "ref": ref,
                     "no": no,
+                    "birim": birim,
                     "tur": tur,
                     "durum": durum,
                     "eski_durum": h.get("durum"),
@@ -450,10 +483,18 @@ class GecmisServisProfili(Profil):
                 )
 
     async def _erpdeki_benzerler(self, db: AsyncSession, sonuclar: list[SatirSonucu]) -> None:
-        """ERP'de açılmış (geçmiş kayıt olmayan) işlerle tarih + müşteri/seri kıyası."""
-        gecerli = [r for r in sonuclar if r.gecerli]
-        if not gecerli:
-            return
+        """ERP'de açılmış (geçmiş kayıt olmayan) işlerle tarih + müşteri/seri kıyası.
+
+        Kıyas birim içindedir: aynı müşterinin Güvenlik işi Haberleşme işinin eşi değildir.
+        """
+        gruplar: dict[str, list[SatirSonucu]] = defaultdict(list)
+        for r in sonuclar:
+            if r.gecerli:
+                gruplar[r.veri["birim"]].append(r)
+        for birim, gecerli in gruplar.items():
+            await self._birim_kiyasi(db, birim, gecerli)
+
+    async def _birim_kiyasi(self, db: AsyncSession, birim: str, gecerli: list[SatirSonucu]) -> None:
         pay = timedelta(days=SERI_YAKINLIK_GUN + 1)
         bas = min(date.fromisoformat(r.veri["acilis"]) for r in gecerli) - pay
         bit = max(date.fromisoformat(r.veri["son_gun"]) for r in gecerli) + pay
@@ -470,7 +511,7 @@ class GecmisServisProfili(Profil):
                 )
                 .outerjoin(Account, Account.id == ServiceOrder.customer_id)
                 .where(
-                    ServiceOrder.birim == BIRIM,
+                    ServiceOrder.birim == birim,
                     ServiceOrder.is_deleted.is_(False),
                     ServiceOrder.gecmis_bilgi.is_(None),
                     ServiceOrder.created_at >= _an(bas),
@@ -646,7 +687,7 @@ def taslak(v: dict[str, Any]) -> servis_goc.IsTaslagi:
     return servis_goc.IsTaslagi(
         ref=v["ref"],
         eski_no=v["no"],
-        birim=BIRIM,
+        birim=v.get("birim") or VARSAYILAN_BIRIM,
         tur=v["tur"],
         durum=v["durum"],
         kanal="YERINDE" if kapali else None,

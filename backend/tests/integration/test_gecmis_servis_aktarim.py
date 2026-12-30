@@ -18,7 +18,7 @@ IS_BASLIK = [
     "Servis No", "Açılış", "Kapanış", "Gidiş Sayısı", "Cari", "Formdaki Müşteri Adı",
     "Adres / Şube", "İlgili Kişi", "İlgili Kişi Telefonu", "İş Türü", "Bildirilen Arıza",
     "Yapılan İşler", "Teknisyenler", "İş Emrini Veren", "Araç Plakası", "Durum",
-    "Kalan İş / Açıklama", "Kararınız", "Form No", "Kontrol Edilecek Bilgi",
+    "Kalan İş / Açıklama", "Kararınız", "Form No", "Kontrol Edilecek Bilgi", "Birim",
 ]  # fmt: skip
 
 
@@ -242,6 +242,34 @@ class TestAktarim:
         assert sonuc["eklendi"] == 2
         _, sonuc = await _aktar(client, icerik, {1: "guncelle"})
         assert sonuc["eklendi"] == 1 and await _is(db, "2026-0001") is not None
+
+    async def test_haberlesme_isleri(self, client, kullanici_ac, db):
+        """Haberleşme: ayrı numara serisi, telsiz markası, frekans işi; kıyas birim içinde."""
+        await _giris(client, kullanici_ac)
+        db.add(ServiceOrder(
+            so_no="SRV-202611-000001", birim="GUVENLIK", tur="ARIZA", kategori="GUNLUK_SERVIS",
+            konu="x", customer_name_raw="Örnek AVM", source_system="Test", source_ref="1",
+            created_at=datetime(2026, 11, 10, 9, tzinfo=UTC),
+        ))  # fmt: skip
+        await db.commit()
+        h = {"Birim": "Haberleşme"}
+        s, sonuc = await _aktar(client, dosya(
+            [
+                is_satiri("H-2026-0001", G(2026, 11, 10), **h, **{"İş Türü": "Programlama"}),
+                is_satiri("2026-0001", G(2026, 5, 1)),
+                is_satiri("2026-0002", G(2026, 5, 1), **h),
+                is_satiri("H-2026-0003", G(2026, 5, 1)),
+                is_satiri("2026-0004", G(2026, 5, 1), **{"İş Türü": "Programlama"}),
+                is_satiri("2026-0005", G(2026, 5, 1), Birim="Bilinmez"),
+            ],
+            cihazlar=[["H-2026-0001", None, None, "Hytera HM789", "22X00A0001", None]],
+        ))  # fmt: skip
+        assert [bool(x["hatalar"]) for x in s] == [False, False, True, True, True, True]
+        assert s[0]["cakisma"] is None and sonuc["eklendi"] == 2
+        so = await _is(db, "H-2026-0001")
+        assert (so.birim, so.tur, so.status) == ("HABERLESME", "FREKANS_AYARLAMA", "KAPATILDI")
+        assert (so.seriler[0].marka, so.seriler[0].model) == ("Hytera", "HM789")
+        assert (await _is(db, "2026-0001")).birim == "GUVENLIK"
 
     async def test_ayni_is_isareti_ve_eksik_sayfa(self, client, kullanici_ac):
         await _giris(client, kullanici_ac)
