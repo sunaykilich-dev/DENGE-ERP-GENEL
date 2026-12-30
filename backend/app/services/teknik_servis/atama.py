@@ -348,16 +348,17 @@ async def _uygula(
 
 
 # Kullanıcı kararı (2026-11-20): şef işi birine verdiğinde iş "verildi"
-# sayılır → PLANLANDI ("TAYİN EDİLDİ"). Ekip boşaltılırsa ve aktif plan
-# yoksa iş tayin bekleyene (PLANLAMADA) döner. Atölye işinin durumu atölye
-# akışından yürür; diğer durumlar (sahada, beklemede...) değişmez.
+# sayılır → PLANLANDI ("TAYİN EDİLDİ"). Ekip boşaltılırsa iş, planı dursa
+# bile tayin bekleyene (PLANLAMADA) döner (2026-12-30: plan tayin değildir).
+# Atölye işinin durumu atölye akışından yürür; diğer durumlar (sahada,
+# beklemede...) değişmez.
 TAYIN_BEKLEYEN_DURUMLAR = frozenset({"MUSTERI_TALEBI", "PLANLAMADA", "TEKRAR_ACILDI"})
 
 
 async def _durumu_esitle(
     db: AsyncSession, so: ServiceOrder, ekip_var: bool, *, user: User, clock: Clock
 ) -> None:
-    from app.services.teknik_servis import is_emirleri, planlama
+    from app.services.teknik_servis import is_emirleri
 
     if so.tur == "ATOLYE":
         return
@@ -365,7 +366,7 @@ async def _durumu_esitle(
         await is_emirleri.durum_degistir(
             db, so, "PLANLANDI", kaynak="tayin", user=user, clock=clock
         )
-    elif not ekip_var and so.status == "PLANLANDI" and await planlama.aktif_plan(db, so.id) is None:
+    elif not ekip_var and so.status == "PLANLANDI":
         await is_emirleri.durum_degistir(
             db, so, "PLANLAMADA", kaynak="tayin", user=user, clock=clock
         )

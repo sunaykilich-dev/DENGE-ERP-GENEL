@@ -12,7 +12,9 @@
  * - KPI kutusu sayısı = açılan liste (`/kpi-liste`), kutu tıklanınca liste
  *   çekmecede açılır (`?kpi=` adresi paylaşılabilir).
  * - Kapalı işin planı soluk ve salt okunur; düğmeler `yetkili()` ile.
- * - P3 (TS-190): Kaynak sekmesi (personel × gün "plan" dakikası, müsaitlik
+ * - Plan gün bazlıdır (2026-12-30): çok günlük plan kapsadığı her günde kart
+ *   olur ("2/5. gün"); istenirse saat ya da dakika bazlı planlanır.
+ * - P3 (TS-190): Kaynak sekmesi (personel × gün planlanan iş/süre, müsaitlik
  *   ve eğitim blokları), Plan Uyumu sekmesi (aynı İstanbul günü; eksik
  *   paydada yok) ve havuzdaki işe aynı ilçe önerisi (seçilen iş AYRI tekli plan).
  */
@@ -66,8 +68,12 @@ import {
   type Plan,
   type PlansizIs,
   type TakvimSatiri,
+  planGunleri,
+  planGunSayisi,
   planlamaApi,
   planlamaP3Api,
+  planSaati,
+  planSuresi,
 } from "../api/servisPlanlama";
 import { useAuth } from "../auth/AuthContext";
 import KategoriSeridi from "../fiori/KategoriSeridi";
@@ -102,19 +108,25 @@ interface Kart {
   satirlar: TakvimSatiri[];
 }
 
-function kartlaraBol(satirlar: TakvimSatiri[]): Map<string, Kart[]> {
+/** Gün → ziyaret kartları. Çok günlük plan, görünen aralıkta kapsadığı HER günde çizilir. */
+function kartlaraBol(satirlar: TakvimSatiri[], bas: string, bit: string): Map<string, Kart[]> {
   const gunler = new Map<string, Map<string, Kart>>();
   for (const s of satirlar) {
-    const gun = gunler.get(s.plan_tarihi) ?? new Map<string, Kart>();
-    const kart = gun.get(s.kart_anahtari) ?? {
-      anahtar: s.kart_anahtari,
-      gun: s.plan_tarihi,
-      saat: s.baslangic_saati,
-      satirlar: [],
-    };
-    kart.satirlar.push(s);
-    gun.set(s.kart_anahtari, kart);
-    gunler.set(s.plan_tarihi, gun);
+    const son = s.bitis_tarihi < bit ? s.bitis_tarihi : bit;
+    let g = s.plan_tarihi > bas ? s.plan_tarihi : bas;
+    while (g <= son) {
+      const gun = gunler.get(g) ?? new Map<string, Kart>();
+      const kart = gun.get(s.kart_anahtari) ?? {
+        anahtar: s.kart_anahtari,
+        gun: g,
+        saat: s.baslangic_saati,
+        satirlar: [],
+      };
+      kart.satirlar.push(s);
+      gun.set(s.kart_anahtari, kart);
+      gunler.set(g, gun);
+      g = dayjs(g, ISO).add(1, "day").format(ISO);
+    }
   }
   const sonuc = new Map<string, Kart[]>();
   for (const [gun, kartlar] of gunler) {
@@ -165,6 +177,7 @@ function ZiyaretKarti({ kart, onAc }: { kart: Kart; onAc: () => void }) {
   const kapali = kart.satirlar.every((s) => s.kapali);
   const cakisma = kart.satirlar.some((s) => s.cakisma);
   const ekip = [...new Map(kart.satirlar.flatMap((s) => s.ekip).map((u) => [u.user_id, u])).values()];
+  const gunSayisi = planGunSayisi(ilk);
   return (
     <Card
       size="small"
@@ -179,7 +192,14 @@ function ZiyaretKarti({ kart, onAc }: { kart: Kart; onAc: () => void }) {
       styles={{ body: { padding: 6 } }}
     >
       <Space size={4} wrap style={{ fontSize: 12 }}>
-        <Typography.Text strong>{kart.saat ?? "Saat belirsiz"}</Typography.Text>
+        <Typography.Text strong>{planSaati(ilk)}</Typography.Text>
+        {gunSayisi > 1 && (
+          <Tooltip title={planGunleri(ilk)}>
+            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+              {dayjs(kart.gun).diff(dayjs(ilk.plan_tarihi), "day") + 1}/{gunSayisi}. gün
+            </Tag>
+          </Tooltip>
+        )}
         <Tag style={{ marginInlineEnd: 0 }}>{kartTuru(kart)}</Tag>
         {kart.satirlar.length > 1 && <Badge count={kart.satirlar.length} color="#1677ff" />}
         {cakisma && (
@@ -197,7 +217,7 @@ function ZiyaretKarti({ kart, onAc }: { kart: Kart; onAc: () => void }) {
       <div
         style={{ fontSize: 11, color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
       >
-        {ekip.map((u) => u.ad).join(", ") || "Ekip yok"}
+        {ekip.map((u) => u.ad).join(", ") || "Tayin edilmedi"}
         {ilk.arac_plaka ? ` · ${ilk.arac_plaka}` : ""}
       </div>
     </Card>
@@ -316,7 +336,14 @@ export default function ServisPlanlamaPage() {
   });
 
   const tazele = () => {
-    for (const k of ["servis-takvim", "servis-havuz", "servis-plan-kpi", "servis-plan-kpi-liste"]) {
+    for (const k of [
+      "servis-takvim",
+      "servis-takvim-plansiz",
+      "servis-kaynak",
+      "servis-havuz",
+      "servis-plan-kpi",
+      "servis-plan-kpi-liste",
+    ]) {
       void qc.invalidateQueries({ queryKey: [k] });
     }
   };
@@ -334,7 +361,10 @@ export default function ServisPlanlamaPage() {
       void message.error(e.cakisma ? `${e.message} Gerekirse sayfayı yenileyin.` : e.message),
   });
 
-  const kartlar = useMemo(() => kartlaraBol(takvim.data ?? []), [takvim.data]);
+  const kartlar = useMemo(
+    () => kartlaraBol(takvim.data ?? [], basStr, bitStr),
+    [takvim.data, basStr, bitStr],
+  );
   // Plansız işler: başlangıçtan bitişe her gün (görünen aralıkla sınırlı).
   const plansizGunleri = useMemo(() => {
     const m = new Map<string, PlansizIs[]>();
@@ -637,7 +667,7 @@ export default function ServisPlanlamaPage() {
       }
     >
       <Typography.Paragraph type="secondary">
-        {dayjs(acikKart.gun).format("DD.MM.YYYY")} · {acikKart.saat ?? "saat belirsiz"} ·{" "}
+        {planGunleri(acikKart.satirlar[0])} · {planSaati(acikKart.satirlar[0])} ·{" "}
         {acikKart.satirlar[0].musteri}
         {acikKart.satirlar[0].lokasyon ? ` · ${acikKart.satirlar[0].lokasyon}` : ""}
         {acikKart.satirlar[0].il ? ` (${acikKart.satirlar[0].il})` : ""}
@@ -669,7 +699,8 @@ export default function ServisPlanlamaPage() {
         >
           <div>{s.konu}</div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {s.sure_dk} dk planlı · {s.ekip.map((u) => `${u.ad}${u.rol === "SEF" ? " (şef)" : ""}`).join(", ") || "ekip yok"}
+            {planSuresi(s)} planlı ·{" "}
+            {s.ekip.map((u) => `${u.ad}${u.rol === "SEF" ? " (şef)" : ""}`).join(", ") || "tayin edilmedi"}
             {s.arac_plaka ? ` · ${s.arac_plaka}` : ""}
           </Typography.Text>
           {(s.irtibat_adi || s.irtibat_telefon) && (
@@ -748,7 +779,7 @@ export default function ServisPlanlamaPage() {
             title: "Plan",
             render: (_, r) =>
               "plan_tarihi" in r
-                ? `${dayjs(r.plan_tarihi).format("DD.MM")} ${r.baslangic_saati ?? "—"}`
+                ? `${planGunleri(r)} · ${planSaati(r)}`
                 : "Plansız",
           },
           { title: "Durum", dataIndex: "durum", render: (d: string) => DURUM_ETIKETLERI[d] ?? d },
@@ -1047,8 +1078,7 @@ export default function ServisPlanlamaPage() {
               children: (
                 <>
                   <Typography.Text strong>
-                    {DEGISIM_ETIKETLERI[p.degisim] ?? p.degisim}: {dayjs(p.plan_tarihi).format("DD.MM.YYYY")}{" "}
-                    {p.baslangic_saati ?? "saat belirsiz"} ({p.sure_dk} dk)
+                    {DEGISIM_ETIKETLERI[p.degisim] ?? p.degisim}: {planGunleri(p)} {planSaati(p)} ({planSuresi(p)})
                   </Typography.Text>
                   <div style={{ fontSize: 12 }}>
                     {p.planlayan ?? "sistem"} · {p.olusturma ? dayjs(p.olusturma).format("DD.MM.YYYY HH:mm") : ""}
@@ -1069,7 +1099,7 @@ export default function ServisPlanlamaPage() {
                     <div style={{ fontSize: 12 }}>Çakışma gerekçesi: {p.cakisma_gerekcesi}</div>
                   )}
                   <div style={{ fontSize: 12, color: "#888" }}>
-                    {p.ekip.map((u) => u.ad).join(", ") || "ekip yok"}
+                    {p.ekip.map((u) => u.ad).join(", ") || "tayin edilmedi"}
                   </div>
                 </>
               ),

@@ -1,6 +1,7 @@
 """Planlama kapalı/ilerlemiş işin durumunu geri çekmez (TS-040, E02-02 — KRİTİK).
 
-MUSTERI_TALEBI/PLANLAMADA/TEKRAR_ACILDI → PLANLANDI; saha/atölye/bekleme
+MUSTERI_TALEBI/PLANLAMADA/TEKRAR_ACILDI → PLANLANDI (ekibi varsa; ekipsiz plan
+PLANLAMADA'da kalır, `test_plan_gun_araligi.py`); saha/atölye/bekleme
 durumunda yalnız plan güncellenir; kapalı işte 409 ve `db.refresh` sonrası
 plan, üye ve durum değişmemiş olur. Toplu plan ve yeniden plan da aynı kuralı
 uygular.
@@ -26,7 +27,8 @@ YOL = "/api/teknik-servis/planlama/isler/{}/plan"
 async def test_planlanabilir_durum_planlandiya_gecer(ortam, servis_isi_ac, db, durum) -> None:
     so = await servis_isi_ac(musteri=ortam.musteri, lokasyon=ortam.lokasyon, durum=durum)
     sef = await ortam.ist("sef_g")
-    r = await sef.put(YOL.format(so.id), json=plan_govdesi())
+    ekip = {"teknisyen_idler": [ortam.kisi("tek1").id]}
+    r = await sef.put(YOL.format(so.id), json=plan_govdesi(ekip=ekip))
     assert r.status_code == 200, r.text
     await db.refresh(so)
     assert so.status == "PLANLANDI"

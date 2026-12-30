@@ -255,8 +255,7 @@ def _bugun_plan_kosulu(gun_bas: date, gun_bit: date):
         ServicePlan.service_order_id == ServiceOrder.id,
         ServicePlan.is_active.is_(True),
         ServicePlan.is_deleted.is_(False),
-        ServicePlan.plan_date >= gun_bas,
-        ServicePlan.plan_date < gun_bit,
+        ServicePlan.kapsar(gun_bas, gun_bit - timedelta(days=1)),
     )
 
 

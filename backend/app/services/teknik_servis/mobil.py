@@ -191,12 +191,13 @@ async def dugme_bilgisi(
     }
 
 
-def _grup(plan_gunu: date | None, bugun: date) -> str:
+def _grup(plan_gunu: date | None, bugun: date, son_gun: date | None = None) -> str:
+    """Çok günlük plan, süresi boyunca her gün "Bugün"dedir; son günü geçince gecikir."""
     if plan_gunu is None:
         return "PLANSIZ"
-    if plan_gunu < bugun:
+    if (son_gun or plan_gunu) < bugun:
         return "GECIKEN"
-    if plan_gunu == bugun:
+    if plan_gunu <= bugun:
         return "BUGUN"
     if plan_gunu == bugun + timedelta(days=1):
         return "YARIN"
@@ -254,14 +255,17 @@ async def benim_islerim(
     gruplar: dict[str, OrderedDict[Any, dict[str, Any]]] = {k: OrderedDict() for k, _ in GRUPLAR}
     for so, plan, adres, musteri in satirlar:
         plan_gunu = plan.plan_date if plan is not None else None
-        grup = _grup(plan_gunu, bugun)
+        son_gun = plan.son_gun if plan is not None else None
+        grup = _grup(plan_gunu, bugun, son_gun)
         lok = ana_veri.lokasyon_anahtari(so)
-        anahtar = (plan_gunu, lok) if lok is not None else (plan_gunu, ("IS", so.id))
+        yer = lok if lok is not None else ("IS", so.id)
+        anahtar = (plan_gunu, son_gun, yer)
         kart = gruplar[grup].get(anahtar)
         if kart is None:
             kart = {
-                "anahtar": "|".join(str(p) for p in (plan_gunu, *(lok or ("IS", so.id)))),
+                "anahtar": "|".join(str(p) for p in (plan_gunu, son_gun, *yer)),
                 "plan_tarihi": plan_gunu,
+                "plan_bitis": son_gun,
                 "musteri": musteri,
                 "lokasyon": (adres.site_name or adres.label)
                 if adres is not None
@@ -283,6 +287,7 @@ async def benim_islerim(
                 "konu": so.konu,
                 "plan_baslangic": plan.starts_at if plan is not None else None,
                 "plan_sure_dk": plan.duration_min if plan is not None else None,
+                "plan_sure_birimi": plan.duration_unit if plan is not None else None,
                 "bana_atanmis": so.id in atanan,
                 "sayac_acilabilir": so.status in DURUM_GRUPLARI["SAYAC_ACILABILIR"],
                 "kisi_saat_dk": ozet.kisi_saat_dk if ozet else None,
@@ -373,7 +378,9 @@ async def is_karti(db: AsyncSession, user: User, clock: Clock, so: ServiceOrder)
         "plan": (
             {
                 "plan_tarihi": plan.plan_date,
+                "bitis_tarihi": plan.son_gun,
                 "baslangic": plan.starts_at,
+                "sure_birimi": plan.duration_unit,
                 "sure_dk": plan.duration_min,
                 "plan_notu": plan.plan_note,
                 "saha_alani": plan.site_area,
@@ -473,7 +480,7 @@ async def bugunum(
         ServicePlan.service_order_id == ServiceOrder.id,
         ServicePlan.is_active.is_(True),
         ServicePlan.is_deleted.is_(False),
-        ServicePlan.plan_date == gun,
+        ServicePlan.kapsar(gun, gun),
     )
     durumu_degistirdi = exists().where(
         ServiceOrderEvent.service_order_id == ServiceOrder.id,

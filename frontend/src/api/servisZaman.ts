@@ -11,6 +11,7 @@
  * Bölüm uçları iş altındadır (`/isler/{is_id}/zaman/bolumler/{bolum_id}/…`)
  * ve her eylem `version` ister: çift basışta ikinci istek 409 alır.
  */
+import type { PlanZamani, SureBirimi } from "./servisPlanlama";
 import { api, type Sayfa } from "./client";
 import type { SlaBlogu } from "./servisOperasyon";
 
@@ -233,7 +234,9 @@ export interface MobilIs {
   oncelik: string;
   konu: string;
   plan_baslangic: string | null;
+  /** Günlük planda null (bkz. `plan_sure_birimi`). */
   plan_sure_dk: number | null;
+  plan_sure_birimi: SureBirimi | null;
   bana_atanmis: boolean;
   sayac_acilabilir: boolean;
   kisi_saat_dk: number | null;
@@ -248,6 +251,8 @@ export type SlaTerimleri = Record<string, string>;
 export interface Ziyaret {
   anahtar: string;
   plan_tarihi: string | null;
+  /** Çok günlük planın son günü; tek günde `plan_tarihi` ile aynı. */
+  plan_bitis: string | null;
   musteri: string | null;
   lokasyon: string | null;
   il: string | null;
@@ -294,14 +299,14 @@ export interface MobilKart extends Omit<BenimSayacim, "sunucu_zamani"> {
   cihaz_tipleri?: string[];
   equipment_id: number | null;
   bakim_formu: boolean;
-  plan: {
-    plan_tarihi: string;
-    baslangic: string | null;
-    sure_dk: number;
-    plan_notu: string | null;
-    saha_alani: string | null;
-    saha_notu: string | null;
-  } | null;
+  plan:
+    | (PlanZamani & {
+        baslangic: string | null;
+        plan_notu: string | null;
+        saha_alani: string | null;
+        saha_notu: string | null;
+      })
+    | null;
   bana_atanmis: boolean;
   sayac_acilabilir: boolean;
   sure_ozeti: SureOzeti;

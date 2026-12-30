@@ -152,7 +152,7 @@ async def test_excel_bos_tarihte_200_satir_takvime_esit_ve_rbac(ortam, servis_is
     sayfa = load_workbook(io.BytesIO(r.content)).active
     assert sayfa.max_row - 1 == len(takvim_satirlari) == 1
     basliklar = [h.value for h in sayfa[1]]
-    assert "Planlanan süre (dk)" in basliklar and "Telefon" in basliklar  # şef irtibat görür
+    assert "Planlanan süre" in basliklar and "Telefon" in basliklar  # şef irtibat görür
     r = await sef.get(f"{ON}/takvim.xlsx", params={"baslangic": "2026-01-01"})
     assert r.status_code == 200
     op = await ortam.ist("operasyon")  # servis_rapor.disaaktar yok

@@ -16,6 +16,9 @@ Kurallar:
   sorumludur, sahaya gitmez ve çakışmaya girmez (E02-10).
 - Aynı ziyaretin işleri birbiriyle çakışmaz (birlikte gidilir).
 - Saati belirsiz plan (`starts_at IS NULL`) çakışmaya girmez.
+- Günlük plan (`duration_unit='GUN'`) başka işlerle çakışma VERMEZ: bir ekip
+  aynı gün birden çok işe gider, her kayıtta gerekçe sorulması planlamayı
+  tıkardı. Yalnız kişinin müsaitlik bloğuna (izin/eğitim ...) bakılır.
 - Kapalı işlerin planı aday değildir (E02-23).
 - Müsaitlik bloğu (`service_unavailability`) da çakışmadır (`MUSAITLIK`).
 - 409 gövdesi `{detail, kod: 'PLAN_CAKISMA', cakismalar}`; `servis.planla`
@@ -47,7 +50,7 @@ from app.models import (
 from app.models.teknik_servis import DURUM_GRUPLARI
 from app.services.teknik_servis import kapsam
 from app.services.teknik_servis.kancalar import ServisHatasi
-from app.services.teknik_servis.yerel_zaman import yerel_an, yerel_gun
+from app.services.teknik_servis.yerel_zaman import yerel_an, yerel_gun, yerel_gun_araligi
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -79,8 +82,10 @@ class Cakisma:
         d = asdict(self)
         d["baslangic"] = self.baslangic.isoformat()
         d["bitis"] = self.bitis.isoformat()
-        d["saat_araligi"] = (
-            f"{yerel_an(self.baslangic):%d.%m.%Y %H:%M}–{yerel_an(self.bitis):%H:%M}"
+        bas, bit = yerel_an(self.baslangic), yerel_an(self.bitis)
+        # Gün aşan aralıkta bitiş tarihi de yazılır ("10:00–09:00" yanıltırdı).
+        d["saat_araligi"] = f"{bas:%d.%m.%Y %H:%M}–" + (
+            f"{bit:%H:%M}" if bas.date() == bit.date() else f"{bit:%d.%m.%Y %H:%M}"
         )
         return d
 
@@ -153,15 +158,20 @@ def ortusen_planlar(
 
 
 def dokunulan_gunler(
-    baslangic: datetime | None, bitis: datetime | None, plan_gunu: date
+    baslangic: datetime | None,
+    bitis: datetime | None,
+    plan_gunu: date,
+    son_gun: date | None = None,
 ) -> list[date]:
     """Advisory lock anahtar kümesi: aralığın değdiği bütün İstanbul günleri.
 
-    Saati belirsiz plan yalnız kendi gününü kilitler. Bitiş anı yarı açık:
-    tam gece yarısında biten plan ertesi günü kilitlemez.
+    Saati belirsiz plan yalnız kendi gününü, günlük plan `son_gun`'e kadar
+    her günü kilitler. Bitiş anı yarı açık: tam gece yarısında biten plan
+    ertesi günü kilitlemez.
     """
     if baslangic is None or bitis is None:
-        return [plan_gunu]
+        gun_sayisi = ((son_gun or plan_gunu) - plan_gunu).days + 1
+        return [plan_gunu + timedelta(days=i) for i in range(gun_sayisi)]
     ilk = yerel_gun(baslangic)
     son = yerel_gun(bitis - timedelta(microseconds=1))
     gunler = {plan_gunu}
@@ -199,17 +209,21 @@ async def cakismalari_bul(
     haric_plan_idler: Sequence[int] = (),
     haric_so_idler: Sequence[int] = (),
     visit_id: int | None = None,
+    gunluk: bool = False,
 ) -> list[Cakisma]:
     """Aralıkta sahadaki kişilerle / araçla çakışan aktif planlar + müsaitlik.
 
     - `haric_plan_idler`: yeniden planlanan işlerin kendi (eski) planları.
     - `haric_so_idler`: aynı istekte birlikte planlanan işler (aynı ziyaret).
     - `visit_id`: aynı ziyaretin diğer planları çakışma sayılmaz.
+    - `gunluk`: günlük plan; yalnız müsaitlik blokları aranır (başlık notu).
     Saat belirsizse (`baslangic is None`) boş liste döner.
     """
     if baslangic is None or bitis is None:
         return []
     kisiler = sorted(set(user_idler))
+    if gunluk:
+        return await _musaitlik_cakismalari(db, kisiler, baslangic, bitis)
     if not kisiler and arac_id is None:
         return []
 
@@ -281,25 +295,78 @@ async def cakismalari_bul(
         if arac_id is not None and plan.vehicle_id == arac_id:
             sonuc.append(Cakisma(tur="ARAC", arac_id=arac_id, **ortak))
 
-    if kisiler:
-        bloklar = (
-            await db.scalars(
-                select(ServiceUnavailability)
-                .where(
-                    ServiceUnavailability.user_id.in_(kisiler),
-                    ServiceUnavailability.is_deleted.is_(False),
-                    ServiceUnavailability.starts_at < bitis,
-                    ServiceUnavailability.ends_at > baslangic,
-                )
-                .order_by(ServiceUnavailability.starts_at, ServiceUnavailability.id)
-            )
-        ).all()
-        for b in bloklar:
-            # Bloğun türü/notu dönmez: izin nedeni kişisel veridir.
-            sonuc.append(
-                Cakisma(tur="MUSAITLIK", user_id=b.user_id, baslangic=b.starts_at, bitis=b.ends_at)
-            )
+    sonuc.extend(await _musaitlik_cakismalari(db, kisiler, baslangic, bitis))
     return sonuc
+
+
+async def _musaitlik_cakismalari(
+    db: AsyncSession, kisiler: Sequence[int], baslangic: datetime, bitis: datetime
+) -> list[Cakisma]:
+    if not kisiler:
+        return []
+    bloklar = (
+        await db.scalars(
+            select(ServiceUnavailability)
+            .where(
+                ServiceUnavailability.user_id.in_(kisiler),
+                ServiceUnavailability.is_deleted.is_(False),
+                ServiceUnavailability.starts_at < bitis,
+                ServiceUnavailability.ends_at > baslangic,
+            )
+            .order_by(ServiceUnavailability.starts_at, ServiceUnavailability.id)
+        )
+    ).all()
+    # Bloğun türü/notu dönmez: izin nedeni kişisel veridir.
+    return [
+        Cakisma(tur="MUSAITLIK", user_id=b.user_id, baslangic=b.starts_at, bitis=b.ends_at)
+        for b in bloklar
+    ]
+
+
+async def gunluk_planlar(
+    db: AsyncSession, user_id: int, baslangic: datetime, bitis: datetime, *, goren: User
+) -> list[Cakisma]:
+    """Kişinin aralığa değen GÜNLÜK planları (müsaitlik bloğu eklenirken uyarı)."""
+    ilk, son = yerel_gun(baslangic), yerel_gun(bitis - timedelta(microseconds=1))
+    satirlar = (
+        await db.execute(
+            select(ServicePlan, ServiceOrder)
+            .join(ServiceOrder, ServiceOrder.id == ServicePlan.service_order_id)
+            .join(ServicePlanMember, ServicePlanMember.plan_id == ServicePlan.id)
+            .where(
+                ServicePlanMember.user_id == user_id,
+                ServicePlanMember.sahaya_gidiyor.is_(True),
+                ServicePlan.is_active.is_(True),
+                ServicePlan.is_deleted.is_(False),
+                ServicePlan.duration_unit == "GUN",
+                ServicePlan.kapsar(ilk, son),
+                ServiceOrder.status.not_in(_KAPALI),
+            )
+            .order_by(ServicePlan.plan_date, ServicePlan.id)
+        )
+    ).all()
+    sonuc = []
+    for plan, so in satirlar:
+        maskeli = await _maskeli_mi(db, goren, so)
+        bas, bit = gun_araligi(plan.plan_date, plan.son_gun)
+        sonuc.append(
+            Cakisma(
+                tur="KISI",
+                user_id=user_id,
+                baslangic=bas,
+                bitis=bit,
+                plan_id=None if maskeli else plan.id,
+                so_no=None if maskeli else so.so_no,
+                birim=so.birim,
+                maskeli=maskeli,
+            )
+        )
+    return sonuc
+
+
+def gun_araligi(ilk: date, son: date) -> tuple[datetime, datetime]:
+    """Yerel `[ilk 00:00, son+1 00:00)` — günlük planın kapladığı süre."""
+    return yerel_gun_araligi(ilk)[0], yerel_gun_araligi(son)[1]
 
 
 async def aralik_bayraklari(db: AsyncSession, baslangic: datetime, bitis: datetime) -> set[int]:
@@ -317,14 +384,27 @@ async def aralik_bayraklari(db: AsyncSession, baslangic: datetime, bitis: dateti
                 ServicePlan.ends_at,
                 ServicePlan.visit_id,
                 ServicePlan.vehicle_id,
+                ServicePlan.plan_date,
+                ServicePlan.end_date,
+                ServicePlan.duration_unit,
             )
             .join(ServiceOrder, ServiceOrder.id == ServicePlan.service_order_id)
             .where(
                 ServicePlan.is_active.is_(True),
                 ServicePlan.is_deleted.is_(False),
-                ServicePlan.starts_at.is_not(None),
-                ServicePlan.starts_at < bitis,
-                ServicePlan.ends_at > baslangic,
+                or_(
+                    and_(
+                        ServicePlan.starts_at.is_not(None),
+                        ServicePlan.starts_at < bitis,
+                        ServicePlan.ends_at > baslangic,
+                    ),
+                    and_(
+                        ServicePlan.duration_unit == "GUN",
+                        ServicePlan.kapsar(
+                            yerel_gun(baslangic), yerel_gun(bitis - timedelta(microseconds=1))
+                        ),
+                    ),
+                ),
                 ServiceOrder.status.not_in(_KAPALI),
             )
         )
@@ -351,6 +431,7 @@ async def aralik_bayraklari(db: AsyncSession, baslangic: datetime, bitis: dateti
             arac_id=p.vehicle_id,
         )
         for p in planlar
+        if p.duration_unit != "GUN"
     ]
     kisiler = sorted({u for s in sahadakiler.values() for u in s})
     bloklar: list[tuple[int, datetime, datetime]] = []
@@ -374,7 +455,16 @@ async def aralik_bayraklari(db: AsyncSession, baslangic: datetime, bitis: dateti
                 )
             ).all()
         ]
-    return ortusen_planlar(adaylar, bloklar)
+    sonuc = ortusen_planlar(adaylar, bloklar)
+    # Günlük plan yalnız müsaitlik bloğuyla çakışır (kayıt anındaki 409 ile aynı kural).
+    for p in planlar:
+        if p.duration_unit != "GUN":
+            continue
+        bas, bit = gun_araligi(p.plan_date, p.end_date or p.plan_date)
+        ekip = sahadakiler.get(p.id, set())
+        if any(k in ekip and ortusur(bas, bit, b1, b2) for k, b1, b2 in bloklar):
+            sonuc.add(p.id)
+    return sonuc
 
 
 def gerekce_gecerli_mi(gerekce: str | None) -> bool:
@@ -390,7 +480,9 @@ __all__ = [
     "cakismalari_bul",
     "dokunulan_gunler",
     "gerekce_gecerli_mi",
+    "gun_araligi",
     "gun_kilitleri",
+    "gunluk_planlar",
     "ortusen_planlar",
     "ortusur",
 ]

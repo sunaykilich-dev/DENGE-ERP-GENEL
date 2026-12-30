@@ -158,7 +158,8 @@ TUR_KURALLARI: dict[str, TurKurali] = {
 # bakım formu; KAPATILDI yalnız kapat; PLANLANDI yalnız planla/sayaç geri alma.
 UC_HEDEFLERI: dict[str, frozenset[str]] = {
     "genel": frozenset({"PLANLAMADA", "YOLA_CIKILDI", "SAHADA", "ISLEMDE", "ATOLYEDE"}),
-    "planla": frozenset({"PLANLANDI"}),
+    # Ekipsiz plan işi "Tayin edildi" yapmaz (2026-12-30): PLANLAMADA.
+    "planla": frozenset({"PLANLANDI", "PLANLAMADA"}),
     "plan_geri_al": frozenset({"PLANLAMADA"}),
     # Tayin = iş verildi (2026-11-20): ekip gelince PLANLANDI, ekip boşalınca geri.
     "tayin": frozenset({"PLANLANDI", "PLANLAMADA"}),

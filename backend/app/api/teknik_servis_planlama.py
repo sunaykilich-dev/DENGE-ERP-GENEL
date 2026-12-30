@@ -23,7 +23,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.api.deps import TOPLAM_BASLIGI, ClockDep, DbDep, client_ip, require_permission
@@ -156,14 +156,31 @@ class EkipIn(BaseModel):
         ]
 
 
-class PlanIn(BaseModel):
+class ZamanIn(BaseModel):
+    """Planın zamanı — tek/toplu/yeniden plan ve önizleme aynı alanları taşır.
+
+    `sure_birimi`: GUN (tek gün ya da `bitis_tarihi`'ne kadar aralık; saat ve
+    `sure_dk` yok), SAAT ya da DK (tek gün; `sure_dk` her zaman dakikadır).
+    """
+
+    plan_tarihi: date
+    bitis_tarihi: date | None = None
+    baslangic_saati: time | None = None
+    sure_birimi: Literal["DK", "SAAT", "GUN"] = "DK"
+    sure_dk: int | None = Field(default=None, ge=15, le=1440)
+
+    @model_validator(mode="after")
+    def _sure_zorunlu(self):
+        if self.sure_birimi != "GUN" and self.sure_dk is None:
+            raise ValueError("Saat ya da dakika bazlı planda süre zorunlu")
+        return self
+
+
+class PlanIn(ZamanIn):
     model_config = ConfigDict(
         json_schema_extra={"examples": [{"plan_tarihi": "2026-01-15", "sure_dk": 60}]}
     )
 
-    plan_tarihi: date
-    baslangic_saati: time | None = None
-    sure_dk: int = Field(ge=15, le=1440)
     ekip: EkipIn | None = None
     arac_id: int | None = None
     saha_bolgesi: str | None = Field(default=None, max_length=200)
@@ -180,7 +197,9 @@ class PlanIn(BaseModel):
     def girdi(self) -> planlama.PlanGirdisi:
         return planlama.PlanGirdisi(
             plan_date=self.plan_tarihi,
+            end_date=self.bitis_tarihi,
             duration_min=self.sure_dk,
+            duration_unit=self.sure_birimi,
             start_time=self.baslangic_saati,
             ekip=self.ekip.satirlar() if self.ekip is not None else None,
             sahaya_giden_sefler=(
@@ -227,16 +246,13 @@ class GeriAlIn(BaseModel):
     not_: str | None = Field(default=None, alias="not", max_length=500)
 
 
-class KontrolIn(BaseModel):
+class KontrolIn(ZamanIn):
     model_config = ConfigDict(
         json_schema_extra={
             "examples": [{"plan_tarihi": "2026-01-15", "baslangic_saati": "09:00", "sure_dk": 60}]
         }
     )
 
-    plan_tarihi: date
-    baslangic_saati: time | None = None
-    sure_dk: int = Field(ge=15, le=1440)
     kisi_idler: list[int] = Field(default_factory=list, max_length=40)
     arac_id: int | None = None
     haric_is_idler: list[int] = Field(default_factory=list, max_length=150)
@@ -286,7 +302,9 @@ async def _plan_cikti(db, plan: ServicePlan) -> dict[str, Any]:
         "aktif": plan.is_active,
         "ziyaret_id": plan.visit_id,
         "plan_tarihi": plan.plan_date.isoformat(),
+        "bitis_tarihi": plan.son_gun.isoformat(),
         "baslangic_saati": plan.start_time.strftime("%H:%M") if plan.start_time else None,
+        "sure_birimi": plan.duration_unit,
         "sure_dk": plan.duration_min,
         "arac_id": plan.vehicle_id,
         "saha_bolgesi": plan.site_area,
@@ -509,7 +527,19 @@ async def kontrol(payload: KontrolIn, db: DbDep, user: Planlayici) -> Any:
         arac = await db.get(ServiceVehicle, payload.arac_id)
         if arac is None or arac.is_deleted or kapsam.birim_disinda_mi(user, arac.birim):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Servis aracı bulunamadı")
-    bas, bit = planlama.saat_araligi(payload.plan_tarihi, payload.baslangic_saati, payload.sure_dk)
+    try:
+        girdi = planlama.sure_dogrula(
+            planlama.PlanGirdisi(
+                plan_date=payload.plan_tarihi,
+                end_date=payload.bitis_tarihi,
+                duration_min=payload.sure_dk,
+                duration_unit=payload.sure_birimi,
+                start_time=payload.baslangic_saati,
+            )
+        )
+    except _HATALAR as exc:
+        return _hata_yaniti(exc)
+    bas, bit = planlama.cakisma_araligi(girdi)
     bulunan = await cakisma.cakismalari_bul(
         db,
         payload.kisi_idler,
@@ -519,6 +549,7 @@ async def kontrol(payload: KontrolIn, db: DbDep, user: Planlayici) -> Any:
         arac_id=payload.arac_id,
         haric_so_idler=payload.haric_is_idler,
         visit_id=payload.ziyaret_id,
+        gunluk=girdi.duration_unit == "GUN",
     )
     return {
         "saat_belirsiz": bas is None,

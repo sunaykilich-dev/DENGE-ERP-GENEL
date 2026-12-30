@@ -305,15 +305,17 @@ async def onay_al(
 
 
 async def _ziyaret_gunu(db: AsyncSession, so: ServiceOrder, clock: Clock) -> date:
-    """İşin ziyaret günü: aktif planın tarihi; plan yoksa bugün (Türkiye)."""
-    gun = await db.scalar(
-        select(ServicePlan.plan_date).where(
+    """İşin ziyaret günü: aktif planın tarihi (çok günlük planda aralığa
+    sıkıştırılmış bugün); plan yoksa bugün (Türkiye)."""
+    bugun = yerel_bugun(clock)
+    plan = await db.scalar(
+        select(ServicePlan).where(
             ServicePlan.service_order_id == so.id,
             ServicePlan.is_active.is_(True),
             ServicePlan.is_deleted.is_(False),
         )
     )
-    return gun or yerel_bugun(clock)
+    return bugun if plan is None else min(max(bugun, plan.plan_date), plan.son_gun)
 
 
 async def ziyaret_isleri(
