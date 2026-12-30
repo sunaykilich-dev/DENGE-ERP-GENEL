@@ -52,3 +52,11 @@ satırın hepsi reddedildi. Deneme kopyasındaki gerçek ERP kayıtları 27 Kas�
 
 Main: 2026-12-30, `0fe43bb`. Migration sırası: `fdx` → `fdy` (PDKS konum) → `fdz`
 (gün bazlı planlama) → `fdyg` (geçmiş servis).
+
+## Hepsi kapalı açılacak (2026-12-30)
+
+Kullanıcı: "bütün geçmiş kayıtları kapat bu formlardaki". Güvenlik dosyasının
+`_HEPSI_KAPALI` kopyasında "Kararınız" 1.310 satırda "Kapat" yapıldı; AÇIK (159)
+ve KONTROL EDİLECEK (311) işler son gidiş tarihiyle kapanır, kalan iş notları
+durur. Haberleşme dosyasındaki 162 iş zaten kapalıydı. Bu, yukarıdaki "açık
+bırakırız" kararının yerine geçer; kod değişmedi.
