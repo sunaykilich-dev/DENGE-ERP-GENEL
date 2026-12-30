@@ -17,7 +17,14 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import ClockDep, CurrentUser, DbDep, client_ip, require_permission
+from app.api.deps import (
+    ClockDep,
+    CurrentUser,
+    DbDep,
+    client_ip,
+    require_permission,
+    uygulama_oturumu_mu,
+)
 from app.models import User
 from app.services import mesai_bildirim
 from app.services import pdks as svc
@@ -72,6 +79,13 @@ async def bugun(db: DbDep, user: CurrentUser, clock: ClockDep) -> dict[str, Any]
 async def basis(
     govde: BasisIn, request: Request, db: DbDep, user: CurrentUser, clock: ClockDep
 ) -> dict[str, Any]:
+    # Uygulama oturumu ofis ağı kısıtından muaftır; QR'sız (konumsuz) kayıt
+    # kabul edilseydi elle gönderilen istekle evden giriş yazılabilirdi.
+    if uygulama_oturumu_mu(user) and govde.qr_metni is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"mesaj": "Mesai kaydı için kapıdaki QR'ı okutun.", "neden": "QR_GEREKLI"},
+        )
     konum = (
         KonumOkuma(govde.konum.enlem, govde.konum.boylam, govde.konum.dogruluk_m)
         if govde.konum is not None

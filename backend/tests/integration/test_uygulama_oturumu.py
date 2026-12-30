@@ -85,3 +85,19 @@ async def test_acik_uclar_uygulamada_gercekten_var() -> None:
     yollar = app.openapi()["paths"]
     for metot, yol in UYGULAMA_YOLLARI:
         assert metot.lower() in yollar.get(yol, {}), (metot, yol)
+
+
+async def test_uygulamadan_qrsiz_kayit_yazilamaz(client, kullanici_ac, db) -> None:
+    await kullanici_ac("ali", "SATIS")
+    async with _istemci() as ist:
+        assert (await _giris(ist, "ali")).status_code == 200
+        assert (await ist.post("/api/pdks/aydinlatma/okudum")).status_code == 200
+        konum = {"enlem": 39.92, "boylam": 32.85, "dogruluk_m": 10}
+        for govde in ({"yon": "GIRIS"}, {"yon": "GIRIS", "konum": konum}):
+            y = await ist.post("/api/pdks/basis", json=govde)
+            assert y.status_code == 422
+            assert y.json()["detail"]["neden"] == "QR_GEREKLI"
+        # Boş QR metni de kapı sayılmaz.
+        y = await ist.post("/api/pdks/basis", json={"yon": "GIRIS", "qr_metni": "", "konum": konum})
+        assert y.status_code == 400
+        assert (await ist.get("/api/pdks/bugun")).json()["kayitlar"] == []

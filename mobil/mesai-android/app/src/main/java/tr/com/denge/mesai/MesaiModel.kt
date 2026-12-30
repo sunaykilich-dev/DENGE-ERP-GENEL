@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 
 sealed interface Ekran {
     data object Giris : Ekran
@@ -308,7 +309,13 @@ class MesaiModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cikisYap() = calistir {
-        runCatching { ag { cikis() } }
+        // Sunucudaki 90 günlük oturum açık kalmasın: kapatılamazsa telefondaki de silinmez.
+        // (Oturum zaten düşmüşse 401 gelir, `calistir` giriş ekranına döndürür.)
+        try {
+            ag { cikis() }
+        } catch (e: IOException) {
+            throw ErpHatasi("Oturum kapatılamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.", 0, null)
+        }
         oturumuSil()
     }
 }
