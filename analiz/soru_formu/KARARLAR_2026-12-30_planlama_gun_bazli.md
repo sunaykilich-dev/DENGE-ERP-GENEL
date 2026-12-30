@@ -21,5 +21,5 @@ Kullanıcı isteği (2026-12-30): ekibe tayin edilmeyen saha işi planlanınca "
 - Saat ve dakika bazlı planlarda çakışma kontrolü eskisi gibidir.
 
 ## P5. Yayına alma notu
-- main 2026-12-30 öğlen ilerledi (PDKS kapı konumu, `fdy000000001`); bu dal ona eşitlendi, migration `fdz000000001` oldu. `gecmis-servis-kayitlari` dalındaki `fdyg00000001` hâlâ `fdx000000001` adımından türüyor; main'e girmeden `down_revision` güncel uca bağlanmalı. Ortak dosyalar: `is_emirleri.py`, `onay.py`, `panel.py`, `takvim.py`.
+- main 2026-12-30 öğlen ilerledi (PDKS kapı konumu, `fdy000000001`); bu dal ona eşitlendi, migration `fdz000000001` oldu. Geçmiş servis kayıtları da aynı gün main'e alındı; `fdyg00000001` adımı `fdz000000001` sonrasına bağlandı (güncel uç `fdyg00000001`). Ortak dosyalar: `is_emirleri.py`, `onay.py`, `panel.py`, `takvim.py`.
 - Kullanıcının onayıyla 2026-12-30'da main'e alındı (`2eec800`). Canlıya kurulum ayrıca yapılır.

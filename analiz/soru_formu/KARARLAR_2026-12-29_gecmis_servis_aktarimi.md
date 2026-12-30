@@ -48,3 +48,6 @@ oluşturup kapatacağız, güvenlikte olduğu gibi". Aynı profil kullanılır.
 Deneme (yerel, ayrı veritabanı kopyası): 166 form → 162 iş, hatalı satır yok;
 149 iş kapalı açıldı, 13 Aralık işi bekletildi, ikinci yüklemede 149 satır
 reddedildi.
+
+Main: 2026-12-30, `0fe43bb`. Migration sırası: `fdx` → `fdy` (PDKS konum) → `fdz`
+(gün bazlı planlama) → `fdyg` (geçmiş servis).
