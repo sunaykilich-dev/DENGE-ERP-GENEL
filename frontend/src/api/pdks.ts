@@ -73,6 +73,13 @@ export interface AyToplu {
   }[];
 }
 
+/** Tüm personelin haftası (pazartesi başlar); `gunler` bugüne kadardır. */
+export interface HaftaToplu {
+  ilk_gun: string;
+  mesai: MesaiSaati;
+  satirlar: (AyToplu["satirlar"][number] & { gunler: GunOzeti[] })[];
+}
+
 export const DURUM_RENGI: Record<GunDurumu, string> = {
   TAM: "green",
   GEC: "orange",
@@ -126,6 +133,7 @@ export const pdksApi = {
     return api.get<AyOzeti>(`/api/pdks/ay?${p}`);
   },
   gun: (gun: string) => api.get<GunToplu>(`/api/pdks/gun?gun=${gun}`),
+  hafta: (gun: string) => api.get<HaftaToplu>(`/api/pdks/hafta?gun=${gun}`),
   ayToplu: (yil: number, ay: number) => api.get<AyToplu>(`/api/pdks/ay-toplu?yil=${yil}&ay=${ay}`),
   kapilar: () => api.get<PdksKapisi[]>("/api/pdks/kapilar"),
   kapiKonumu: (id: number, v: { enlem: number; boylam: number; yaricap_m: number }) =>

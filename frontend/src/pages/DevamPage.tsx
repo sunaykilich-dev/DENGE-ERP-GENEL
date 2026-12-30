@@ -3,7 +3,7 @@
  *
  * - Kişi kendi ayını, yönetici doğrudan bağlılarını, İK (`pdks.yonet`)
  *   herkesi görür (K5).
- * - Günlük / Aylık görünüm; ekibi olan "Tüm personel"i de seçebilir.
+ * - Günlük / Haftalık / Aylık görünüm; ekibi olan "Tüm personel"i de seçebilir.
  * - Kapılar sekmesi (`pdks.yonet`): kapıdaki QR'ı bir kez okutup tanıtır;
  *   metin saklanmaz, özeti eşleştirilir.
  */
@@ -14,7 +14,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useState } from "react";
 
 import type { ApiError } from "../api/client";
-import { DURUM_RENGI, kapiQrAdresi, pdksApi, type AyToplu, type GunDurumu, type GunOzeti, type GunToplu, type PdksKapisi } from "../api/pdks";
+import { DURUM_RENGI, kapiQrAdresi, pdksApi, type AyToplu, type GunDurumu, type GunOzeti, type GunToplu, type HaftaToplu, type PdksKapisi } from "../api/pdks";
 import { useAuth } from "../auth/AuthContext";
 import KapiKonumPenceresi from "../components/KapiKonumPenceresi";
 import KameraOkuyucu from "../components/barkod/KameraOkuyucu";
@@ -166,6 +166,95 @@ function GunlukTablo({ gun, kisiId, onKisi }: { gun: Dayjs; kisiId: number; onKi
   );
 }
 
+/** Haftanın pazartesisi (dayjs dil ayarından bağımsız). */
+const haftaBasi = (t: Dayjs) => t.startOf("day").subtract((t.day() + 6) % 7, "day");
+
+const haftaAdi = (t: Dayjs) => {
+  const ilk = haftaBasi(t);
+  return `${ilk.format("D MMM")} – ${ilk.add(6, "day").format("D MMM YYYY")}`;
+};
+
+/** Haftalık çizelgenin bir hücresi: saatler ve yalnız dikkat isteyen durum. */
+function HaftaHucresi({ ozet, onAc }: { ozet?: GunOzeti; onAc: () => void }) {
+  if (!ozet) return null;
+  if (!ozet.kayit_sayisi) {
+    return ozet.durum === "HAFTA_SONU" ? (
+      <Text type="secondary">—</Text>
+    ) : (
+      <Tag color={DURUM_RENGI[ozet.durum]}>{ozet.durum_adi}</Tag>
+    );
+  }
+  return (
+    <Space orientation="vertical" size={2}>
+      <Typography.Link className="mono" onClick={onAc} style={{ whiteSpace: "nowrap" }}>
+        {ozet.ilk_giris ?? "—"} – {ozet.son_cikis ?? "—"}
+      </Typography.Link>
+      {ozet.durum !== "TAM" && (
+        <Tag color={DURUM_RENGI[ozet.durum]}>
+          {ozet.durum_adi}
+          {ozet.gec_dk > 0 && ` · ${ozet.gec_dk} dk${ozet.durum === "GEC" ? "" : " geç"}`}
+        </Tag>
+      )}
+      {ozet.sirket_disi_qr && <Tag color="gold">QR · şirket dışı</Tag>}
+    </Space>
+  );
+}
+
+/** Pazartesiden pazara, kişi başına bir satır. Saate tıklayınca o gün açılır. */
+function HaftalikTablo({ hafta, kisiId, onKisi, onGun }: {
+  hafta: Dayjs; kisiId: number; onKisi: KisiSec; onGun: (gun: Dayjs) => void;
+}) {
+  const ilk = haftaBasi(hafta);
+  const veri = useQuery({
+    queryKey: ["pdks-hafta", ilk.format("YYYY-MM-DD")],
+    queryFn: () => pdksApi.hafta(ilk.format("YYYY-MM-DD")),
+    refetchInterval: ilk.isSame(haftaBasi(dayjs()), "day") ? 60_000 : false,
+  });
+  type Satir = HaftaToplu["satirlar"][number];
+  return (
+    <>
+      <HataSatiri hata={veri.error} />
+      <MesaiBilgisi mesai={veri.data?.mesai} />
+      <Table<Satir>
+        size="small"
+        rowKey={(r) => r.kisi.id}
+        loading={veri.isLoading}
+        dataSource={(veri.data?.satirlar ?? []).filter((r) => kisiId === TUMU || r.kisi.id === kisiId)}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        columns={[
+          { ...kisiSutunu<Satir>(onKisi), fixed: "left" },
+          ...Array.from({ length: 7 }, (_, i) => {
+            const gun = ilk.add(i, "day");
+            const anahtar = gun.format("YYYY-MM-DD");
+            return {
+              title: gun.format("ddd D MMM"),
+              key: anahtar,
+              render: (_v: unknown, r: Satir) => (
+                <HaftaHucresi ozet={r.gunler.find((g) => g.gun === anahtar)} onAc={() => onGun(gun)} />
+              ),
+            };
+          }),
+          {
+            title: "Toplam gecikme",
+            dataIndex: "gec_dk",
+            align: "right",
+            sorter: (a, b) => a.gec_dk - b.gec_dk,
+            render: (v: number) => (v ? sure(v) : "—"),
+          },
+          {
+            title: "Toplam süre",
+            dataIndex: "calisilan_dk",
+            align: "right",
+            sorter: (a, b) => a.calisilan_dk - b.calisilan_dk,
+            render: (v: number) => (v ? sure(v) : "—"),
+          },
+        ]}
+      />
+    </>
+  );
+}
+
 /** Tüm personelin ayı: kişi başına bir satır. */
 function AylikToplu({ ay, onKisi }: { ay: Dayjs; onKisi: KisiSec }) {
   const veri = useQuery({
@@ -254,7 +343,10 @@ function AylikKisi({ ay, kisiId }: { ay: Dayjs; kisiId?: number }) {
   );
 }
 
-type Gorunum = "gunluk" | "aylik";
+type Gorunum = "gunluk" | "haftalik" | "aylik";
+
+const GORUNUM_BIRIMI = { gunluk: "day", haftalik: "week", aylik: "month" } as const;
+const GORUNUM_ADI = { gunluk: "gün", haftalik: "hafta", aylik: "ay" } as const;
 
 function DevamTablosu() {
   const { kullanici } = useAuth();
@@ -266,8 +358,9 @@ function DevamTablosu() {
   const ekipli = (kisiler.data?.length ?? 0) > 1;
   const gorunum = gorunumSecimi ?? (ekipli ? "gunluk" : "aylik");
   const kisiId = kisiSecimi ?? (ekipli ? TUMU : (kullanici?.id ?? TUMU));
-  const gunluk = gorunum === "gunluk";
-  const birim = gunluk ? "day" : "month";
+  const birim = GORUNUM_BIRIMI[gorunum];
+  const sonDonem =
+    gorunum === "haftalik" ? haftaBasi(tarih).isSame(haftaBasi(dayjs()), "day") : tarih.isSame(dayjs(), birim);
 
   const kisininAyi = (id: number) => {
     setKisi(id);
@@ -284,6 +377,7 @@ function DevamTablosu() {
           onChange={setGorunum}
           options={[
             { value: "gunluk", label: "Günlük" },
+            { value: "haftalik", label: "Haftalık" },
             { value: "aylik", label: "Aylık" },
           ]}
         />
@@ -301,25 +395,35 @@ function DevamTablosu() {
           />
         )}
         <Space.Compact>
-          <Button icon={<LeftOutlined />} aria-label={gunluk ? "Önceki gün" : "Önceki ay"} onClick={() => kaydir(-1)} />
+          <Button icon={<LeftOutlined />} aria-label={`Önceki ${GORUNUM_ADI[gorunum]}`} onClick={() => kaydir(-1)} />
           <DatePicker
-            picker={gunluk ? "date" : "month"}
-            format={gunluk ? "DD.MM.YYYY dddd" : "MMMM YYYY"}
+            picker={gorunum === "gunluk" ? "date" : gorunum === "haftalik" ? "week" : "month"}
+            format={gorunum === "gunluk" ? "DD.MM.YYYY dddd" : gorunum === "haftalik" ? haftaAdi : "MMMM YYYY"}
             allowClear={false}
             value={tarih}
-            onChange={(v) => v && setTarih(v)}
+            onChange={(v) => v && setTarih(v.isAfter(dayjs()) ? dayjs() : v)}
             disabledDate={(v) => v.isAfter(dayjs(), birim)}
           />
           <Button
             icon={<RightOutlined />}
-            aria-label={gunluk ? "Sonraki gün" : "Sonraki ay"}
-            disabled={tarih.isSame(dayjs(), birim)}
+            aria-label={`Sonraki ${GORUNUM_ADI[gorunum]}`}
+            disabled={sonDonem}
             onClick={() => kaydir(1)}
           />
         </Space.Compact>
       </Space>
-      {gunluk ? (
+      {gorunum === "gunluk" ? (
         <GunlukTablo gun={tarih} kisiId={kisiId} onKisi={kisininAyi} />
+      ) : gorunum === "haftalik" ? (
+        <HaftalikTablo
+          hafta={tarih}
+          kisiId={kisiId}
+          onKisi={kisininAyi}
+          onGun={(g) => {
+            setTarih(g);
+            setGorunum("gunluk");
+          }}
+        />
       ) : kisiId === TUMU ? (
         <AylikToplu ay={tarih} onKisi={kisininAyi} />
       ) : (

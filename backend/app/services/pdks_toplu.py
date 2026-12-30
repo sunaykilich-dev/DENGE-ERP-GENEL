@@ -1,4 +1,4 @@
-"""Devam takibi: birden çok kişinin günü ya da ayı (Tüm personel görünümü).
+"""Devam takibi: birden çok kişinin günü, haftası ya da ayı (Tüm personel görünümü).
 
 Kişi başına hesap `pdks.gun_ozeti`dir; burada yalnız kayıtlar tek sorguda okunur
 ve kaydı olmayan günün nedeni (izin, planlı eğitim, resmî tatil) işlenir.
@@ -105,6 +105,57 @@ async def gun(db: AsyncSession, aktor: User, gun_: date, an: datetime) -> dict[s
     }
 
 
+async def _araligin_ozetleri(
+    db: AsyncSession, aktor: User, ilk: date, son: date, m: pdks.Mesai, bugun: date
+) -> list[tuple[User, list[dict[str, Any]]]]:
+    """Kişi başına gün özetleri; işe girişten önceki günler yoktur."""
+    if ilk > son:
+        return []
+    kisiler = await gorunen_kisiler(db, aktor)
+    t = await mesai_bildirim.takvim(db, ilk, son, [k.id for k in kisiler])
+    kayitlar = await _kayitlar(db, kisiler, ilk, son)
+    sonuc = []
+    for k in kisiler:
+        g = max(ilk, k.ise_giris_tarihi) if k.ise_giris_tarihi else ilk
+        if g > son:
+            continue
+        ozetler = []
+        while g <= son:
+            ozet = pdks.gun_ozeti(g, kayitlar.get((k.id, g), []), m, bugun)
+            nedeni_isle(ozet, t, k.id, g)
+            ozetler.append(ozet)
+            g += timedelta(days=1)
+        sonuc.append((k, ozetler))
+    return sonuc
+
+
+def _toplam_satiri(k: User, ozetler: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "kisi": {"id": k.id, "ad": k.full_name},
+        "sayac": say(ozetler),
+        "gelinen_gun": sum(1 for o in ozetler if o["kayit_sayisi"]),
+        "gec_dk": sum(o["gec_dk"] for o in ozetler),
+        "calisilan_dk": sum(o["calisilan_dk"] or 0 for o in ozetler),
+    }
+
+
+async def hafta(db: AsyncSession, aktor: User, gun_: date, an: datetime) -> dict[str, Any]:
+    """`gun_`in haftası (pazartesi–pazar); kişi başına satır, bugüne kadarki günlerle."""
+    bugun = yerel_gun(an)
+    if gun_.year < 2020 or gun_ > bugun + timedelta(days=6):
+        raise pdks.PdksHatasi("Geçersiz gün.")
+    ilk = gun_ - timedelta(days=gun_.weekday())
+    if ilk > bugun:
+        raise pdks.PdksHatasi("Geçersiz gün.")
+    m = await pdks.mesai(db)
+    son = min(ilk + timedelta(days=6), bugun)
+    satirlar = [
+        {**_toplam_satiri(k, ozetler), "gunler": ozetler}
+        for k, ozetler in await _araligin_ozetleri(db, aktor, ilk, son, m, bugun)
+    ]
+    return {"ilk_gun": ilk.isoformat(), "mesai": _mesai(m), "satirlar": satirlar}
+
+
 async def ay(db: AsyncSession, aktor: User, yil: int, ay_no: int, an: datetime) -> dict[str, Any]:
     if not 1 <= ay_no <= 12 or not 2020 <= yil <= 2100:
         raise pdks.PdksHatasi("Geçersiz ay.")
@@ -112,28 +163,8 @@ async def ay(db: AsyncSession, aktor: User, yil: int, ay_no: int, an: datetime) 
     ilk = date(yil, ay_no, 1)
     son = min(date(yil, ay_no, calendar.monthrange(yil, ay_no)[1]), bugun)
     m = await pdks.mesai(db)
-    satirlar: list[dict[str, Any]] = []
-    if ilk <= son:
-        kisiler = await gorunen_kisiler(db, aktor)
-        t = await mesai_bildirim.takvim(db, ilk, son, [k.id for k in kisiler])
-        kayitlar = await _kayitlar(db, kisiler, ilk, son)
-        for k in kisiler:
-            g = max(ilk, k.ise_giris_tarihi) if k.ise_giris_tarihi else ilk
-            if g > son:
-                continue
-            ozetler = []
-            while g <= son:
-                ozet = pdks.gun_ozeti(g, kayitlar.get((k.id, g), []), m, bugun)
-                nedeni_isle(ozet, t, k.id, g)
-                ozetler.append(ozet)
-                g += timedelta(days=1)
-            satirlar.append(
-                {
-                    "kisi": {"id": k.id, "ad": k.full_name},
-                    "sayac": say(ozetler),
-                    "gelinen_gun": sum(1 for o in ozetler if o["kayit_sayisi"]),
-                    "gec_dk": sum(o["gec_dk"] for o in ozetler),
-                    "calisilan_dk": sum(o["calisilan_dk"] or 0 for o in ozetler),
-                }
-            )
+    satirlar = [
+        _toplam_satiri(k, ozetler)
+        for k, ozetler in await _araligin_ozetleri(db, aktor, ilk, son, m, bugun)
+    ]
     return {"mesai": _mesai(m), "satirlar": satirlar}

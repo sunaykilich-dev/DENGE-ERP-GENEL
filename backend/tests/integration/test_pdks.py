@@ -377,6 +377,37 @@ async def test_aylik_tum_personel_kisi_ayiyla_ayni(client, db, ortam):
     assert bos.status_code == 200 and bos.json()["satirlar"] == []
 
 
+async def test_haftalik_tum_personel(client, db, ortam):
+    """Hafta pazartesi başlar, bugüne kadar gelir; hücre günlük görünümle aynıdır."""
+    ortam["yabanci"].ise_giris_tarihi = date(2026, 12, 15)
+    await db.commit()
+    await _saat(client, _an(14, 9, 10))
+    await client.post("/api/pdks/aydinlatma/okudum")
+    await _bas(client, "GIRIS")
+    await _saat(client, _an(14, 18, 10))
+    await _bas(client, "CIKIS")
+    # Ekibi olmayan yalnız kendini görür.
+    kendi = (await client.get("/api/pdks/hafta")).json()["satirlar"]
+    assert [s["kisi"]["id"] for s in kendi] == [ortam["calisan"].id]
+    await client.post("/api/auth/logout")
+
+    await _saat(client, _an(16, 9, 0), "ik_uzmani")
+    hafta = (await client.get("/api/pdks/hafta?gun=2026-12-16")).json()
+    assert hafta["ilk_gun"] == "2026-12-14"
+    satir = {s["kisi"]["id"]: s for s in hafta["satirlar"]}
+    c = satir[ortam["calisan"].id]
+    assert [g["gun"] for g in c["gunler"]] == ["2026-12-14", "2026-12-15", "2026-12-16"]
+    assert (c["gelinen_gun"], c["calisilan_dk"]) == (1, 540)
+    gun = (await client.get("/api/pdks/gun?gun=2026-12-14")).json()["satirlar"]
+    gunluk = next(s for s in gun if s["kisi"]["id"] == ortam["calisan"].id)
+    assert c["gunler"][0] == {k: v for k, v in gunluk.items() if k not in ("kisi", "kayitlar")}
+    # İşe girişten önceki gün satırda yok
+    assert satir[ortam["yabanci"].id]["gunler"][0]["gun"] == "2026-12-15"
+    # Aynı haftanın ileriki günü geçerli, sonraki hafta değil
+    assert (await client.get("/api/pdks/hafta?gun=2026-12-20")).json() == hafta
+    assert (await client.get("/api/pdks/hafta?gun=2026-12-21")).status_code == 400
+
+
 async def test_resmi_tatil_kayit_yok_sayilmaz(client, ortam):
     await _saat(client, datetime(2026, 10, 30, 9, 0, tzinfo=UTC))
     ay = (await client.get("/api/pdks/ay?yil=2026&ay=10")).json()

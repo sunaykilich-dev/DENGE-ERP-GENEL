@@ -8,7 +8,7 @@
 - `GET/POST/DELETE /api/pdks/kapilar`: kapı QR'ı (`pdks.yonet`).
 - `PUT /api/pdks/kapilar/{id}/konum`: kapının yeri ve yarıçapı (`pdks.yonet`).
 - `POST /api/pdks/kapilar/yeni-qr`: ERP adresli kapı QR'ı üretir (telefon kamerası; `pdks.yonet`).
-- `GET /api/pdks/gun`, `GET /api/pdks/ay-toplu`: görülebilen bütün personel (Tüm personel).
+- `GET /api/pdks/gun`, `/hafta`, `/ay-toplu`: görülebilen bütün personel (Tüm personel).
 """
 
 from datetime import date
@@ -124,6 +124,17 @@ async def gun(
     """Günlük takip: görülebilen bütün personelin o günkü giriş-çıkışı."""
     try:
         return await toplu.gun(db, user, gun or yerel_gun(clock.now()), clock.now())
+    except svc.PdksHatasi as exc:
+        raise _hata(exc) from exc
+
+
+@router.get("/hafta")
+async def hafta(
+    db: DbDep, user: CurrentUser, clock: ClockDep, gun: date | None = None
+) -> dict[str, Any]:
+    """Haftalık takip: `gun`ün haftası, görülebilen bütün personel gün gün."""
+    try:
+        return await toplu.hafta(db, user, gun or yerel_gun(clock.now()), clock.now())
     except svc.PdksHatasi as exc:
         raise _hata(exc) from exc
 
