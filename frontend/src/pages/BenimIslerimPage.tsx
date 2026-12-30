@@ -41,6 +41,7 @@ import {
 import { ManuelKayitPenceresi } from "../components/SayacDugmeleri";
 import SlaEtiketi from "../components/SlaEtiketi";
 import Statistic from "../components/Statistic";
+import { planGunleri } from "../api/servisPlanlama";
 import {
   FAALIYET_ADLARI,
   KAYNAK_ADLARI,
@@ -93,6 +94,14 @@ function IsSatiri({ is }: { is: MobilIs }) {
   );
 }
 
+/** Tek günde bugünkü biçim; çok günlük planda "15.01 – 17.01.2026". */
+function planGunMetni(z: Ziyaret): string {
+  const son = z.plan_bitis ?? z.plan_tarihi;
+  return son === z.plan_tarihi
+    ? gunu(z.plan_tarihi)
+    : planGunleri({ plan_tarihi: z.plan_tarihi!, bitis_tarihi: son! });
+}
+
 function ZiyaretKarti({ z, isler }: { z: Ziyaret; isler: MobilIs[] }) {
   const baslik = [z.musteri, z.lokasyon].filter(Boolean).join(" · ") || "Lokasyon belirtilmemiş";
   return (
@@ -101,7 +110,7 @@ function ZiyaretKarti({ z, isler }: { z: Ziyaret; isler: MobilIs[] }) {
         {baslik}
         <div className="fm-kart-alt">
           {[z.ilce, z.il].filter(Boolean).join(" / ")}
-          {z.plan_tarihi ? ` · ${gunu(z.plan_tarihi)}` : ""}
+          {z.plan_tarihi ? ` · ${planGunMetni(z)}` : ""}
           {isler.length > 1 ? ` · ${isler.length} iş` : ""}
         </div>
       </div>
@@ -182,8 +191,8 @@ function IslerTablosu({ satirlar }: { satirlar: TabloSatiri[] }) {
       width: 100,
       align: "center",
       render: (_, { is, z }) => {
-        const t = is.plan_baslangic ?? z.plan_tarihi;
-        return t ? gunu(t) : "—";
+        if (is.plan_baslangic) return gunu(is.plan_baslangic);
+        return z.plan_tarihi ? planGunMetni(z) : "—";
       },
     },
     {

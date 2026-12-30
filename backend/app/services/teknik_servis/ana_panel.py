@@ -45,6 +45,7 @@ sekmesiyle aynı kapı); sayı herkese döner.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -1023,21 +1024,19 @@ async def grafikler(
             ServiceOrder.status != "IPTAL"
         )
     )
-    plan_sayilari = dict(
-        (
-            await db.execute(
-                select(ServicePlan.plan_date, func.count(distinct(ServicePlan.service_order_id)))
-                .where(
-                    ServicePlan.is_active.is_(True),
-                    ServicePlan.is_deleted.is_(False),
-                    ServicePlan.plan_date >= gunler[0],
-                    ServicePlan.plan_date <= gunler[-1],
-                    ServicePlan.service_order_id.in_(plan_taban),
-                )
-                .group_by(ServicePlan.plan_date)
+    # Çok günlük plan kapsadığı her günde sayılır (gün = planlama takvimindeki liste).
+    plan_sayilari: Counter[date] = Counter()
+    for ilk, son in (
+        await db.execute(
+            select(ServicePlan.plan_date, ServicePlan.son_gun).where(
+                ServicePlan.is_active.is_(True),
+                ServicePlan.is_deleted.is_(False),
+                ServicePlan.kapsar(gunler[0], gunler[-1]),
+                ServicePlan.service_order_id.in_(plan_taban),
             )
-        ).all()
-    )
+        )
+    ).all():
+        plan_sayilari.update(g for g in gunler if ilk <= g <= son)
     haftalik_plan = [
         {
             "tarih": g,
@@ -1064,7 +1063,7 @@ async def grafikler(
         .where(
             ServicePlan.is_active.is_(True),
             ServicePlan.is_deleted.is_(False),
-            ServicePlan.plan_date >= bugun,
+            ServicePlan.son_gun >= bugun,
             ServicePlan.service_order_id.in_(
                 _kimlikler(
                     _sorgu(

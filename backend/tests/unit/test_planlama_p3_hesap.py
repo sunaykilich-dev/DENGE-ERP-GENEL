@@ -22,6 +22,13 @@ def test_uyum_sinifi_istanbul_gunu() -> None:
     assert takvim.uyum_sinifi(gun, None) == "EKSIK"
 
 
+def test_uyum_sinifi_cok_gunluk_planda_araligin_ici() -> None:
+    ilk, son = date(2026, 1, 15), date(2026, 1, 17)
+    for gun, beklenen in ((14, "KAYDI"), (15, "UYUMLU"), (17, "UYUMLU"), (18, "KAYDI")):
+        kayit = datetime(2026, 1, gun, 9, tzinfo=UTC)
+        assert takvim.uyum_sinifi(ilk, kayit, son) == beklenen
+
+
 def test_uyum_orani_eksik_paydada_yok() -> None:
     assert takvim.uyum_orani(2, 1) == 66.7
     assert takvim.uyum_orani(0, 0) is None

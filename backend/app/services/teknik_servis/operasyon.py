@@ -384,12 +384,17 @@ async def is_yuku(
         )
 
     planlar: dict[tuple[int, Any], int] = {}
-    for kisi_id, gun, adet in (
+    # Çok günlük plan hem bugünü hem yarını kapsayabilir: gün gün sayılır.
+    for kisi_id, bugun_adet, yarin_adet in (
         await db.execute(
             select(
                 ServicePlanMember.user_id,
-                ServicePlan.plan_date,
-                func.count(func.distinct(ServicePlan.service_order_id)),
+                *(
+                    func.count(func.distinct(ServicePlan.service_order_id)).filter(
+                        ServicePlan.kapsar(g, g)
+                    )
+                    for g in (bugun, yarin)
+                ),
             )
             .join(ServicePlan, ServicePlan.id == ServicePlanMember.plan_id)
             .join(ServiceOrder, ServiceOrder.id == ServicePlan.service_order_id)
@@ -397,14 +402,15 @@ async def is_yuku(
                 ServicePlanMember.user_id.in_(kimlikler),
                 ServicePlan.is_active.is_(True),
                 ServicePlan.is_deleted.is_(False),
-                ServicePlan.plan_date.in_([bugun, yarin]),
+                ServicePlan.kapsar(bugun, yarin),
                 ServiceOrder.is_deleted.is_(False),
                 ServiceOrder.status != "IPTAL",
             )
-            .group_by(ServicePlanMember.user_id, ServicePlan.plan_date)
+            .group_by(ServicePlanMember.user_id)
         )
     ).all():
-        planlar[(kisi_id, gun)] = int(adet)
+        planlar[(kisi_id, bugun)] = int(bugun_adet)
+        planlar[(kisi_id, yarin)] = int(yarin_adet)
 
     atanmis = dict(
         (

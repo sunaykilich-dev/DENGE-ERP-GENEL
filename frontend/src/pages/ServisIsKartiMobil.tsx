@@ -35,6 +35,7 @@ import { teknikServisApi } from "../api/teknikServis";
 import MobilSonucCekmecesi from "../components/MobilSonucCekmecesi";
 import SayacDugmeleri, { ManuelKayitPenceresi } from "../components/SayacDugmeleri";
 import SlaEtiketi from "../components/SlaEtiketi";
+import { planGunleri, planSuresi } from "../api/servisPlanlama";
 import { SURE_DURUMU_ADLARI, servisZaman, sureMetni } from "../api/servisZaman";
 import { ONCELIK_ETIKETLERI, SERVIS_TUR_ETIKETLERI, servisDurumEtiketi } from "../fiori/etiketler";
 import { FioriBolum, NesneBasligi } from "../fiori/ListeOgeleri";
@@ -211,9 +212,8 @@ export default function ServisIsKartiMobil() {
             )}
             {k.plan && (
               <Descriptions.Item label="Plan">
-                {dayjs(k.plan.plan_tarihi).format("DD.MM.YYYY")}
-                {k.plan.baslangic ? ` ${dayjs(k.plan.baslangic).format("HH:mm")}` : ""} ·{" "}
-                {sureMetni(k.plan.sure_dk)}
+                {planGunleri(k.plan)}
+                {k.plan.baslangic ? ` ${dayjs(k.plan.baslangic).format("HH:mm")}` : ""} · {planSuresi(k.plan)}
               </Descriptions.Item>
             )}
             {k.plan?.plan_notu && (

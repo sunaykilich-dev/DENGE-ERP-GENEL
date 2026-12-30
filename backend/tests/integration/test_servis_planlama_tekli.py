@@ -44,7 +44,8 @@ async def test_rbac_plan_izni_yoksa_403_varsa_200(ortam, servis_isi_ac, db) -> N
     sef = await ortam.ist("sef_g")
     r = await sef.put(YOL.format(so.id), json=plan_govdesi())
     assert r.status_code == 200, r.text
-    assert r.json()["durum"] == "PLANLANDI"
+    # Ekipsiz plan işi tayinli yapmaz (2026-12-30).
+    assert r.json()["durum"] == "PLANLAMADA"
     assert r.json()["plan"]["degisim"] == "ILK_PLAN"
     assert await aktif_plan_sayisi(db, so.id) == 1
 

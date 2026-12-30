@@ -60,6 +60,9 @@ function pazartesi(d: Dayjs): Dayjs {
 
 // --- Kaynak görünümü -----------------------------------------------------------------
 
+/** Planlanan dakikayı saatle yazar: 90 → "1,5 saat". */
+const saatMetni = (dk: number) => `${(dk / 60).toLocaleString("tr-TR", { maximumFractionDigits: 2 })} saat`;
+
 interface BlokFormu {
   kisi_id: number;
   aralik: [Dayjs, Dayjs];
@@ -121,10 +124,12 @@ export function KaynakSekmesi({ birim }: { birim?: string }) {
 
   const hucre = (satir: KaynakSatiri, h: KaynakHucresi) => (
     <Space direction="vertical" size={2} style={{ fontSize: 12 }}>
-      {h.plan_dk > 0 && (
+      {h.is_sayisi > 0 && (
         <Tooltip title={`${h.ziyaret_sayisi} ziyaret, ${h.is_sayisi} iş (planlanan süre, gerçek süre değil)`}>
           <Tag color={h.cakisma ? "red" : "blue"} style={{ marginInlineEnd: 0 }}>
-            plan {h.plan_dk} dk
+            {[h.gunluk_sayisi ? `${h.gunluk_sayisi} günlük` : "", h.plan_dk ? saatMetni(h.plan_dk) : ""]
+              .filter(Boolean)
+              .join(" + ")}
           </Tag>
         </Tooltip>
       )}
@@ -169,7 +174,7 @@ export function KaynakSekmesi({ birim }: { birim?: string }) {
         <span>
           {ad}
           <div style={{ fontSize: 11, color: "#888" }}>
-            {s.toplam_plan_dk ? `plan ${s.toplam_plan_dk} dk` : "plan yok"}
+            {s.planli_gun ? `${s.planli_gun} gün planlı` : "plan yok"}
           </div>
         </span>
       ),
@@ -207,7 +212,7 @@ export function KaynakSekmesi({ birim }: { birim?: string }) {
           </Button>
         )}
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          Hücrede planlanan dakika ("plan") gösterilir; gerçek çalışma süresi Zaman Takibi'ndedir.
+          Hücrede planlanan günlük iş sayısı ve saatli işlerin süresi gösterilir; gerçek çalışma süresi Zaman Takibi'ndedir.
         </Typography.Text>
       </Space>
       {veri.isError ? (

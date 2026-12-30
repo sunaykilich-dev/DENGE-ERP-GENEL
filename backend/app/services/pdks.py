@@ -9,9 +9,12 @@ Kararlar: `.yerel_notlar/PDKS_KARARLAR_2026-12-16.md` (K1–K8).
 - ERP'nin ürettiği kapı QR'ı (19 Ara): içinde `<erp>/pdks/okut?k=<kod>` adresi
   var; telefonun kendi kamerası okuyunca ERP açılır. ERP içinden okutulursa da
   adresteki kod alınır (`qr_cozumle`), ikisi aynı kapıya düşer.
-- Her kayda ağ etiketi düşer: `ofis_ag_listesi` doluysa OFIS/DIS, boşsa
-  BILINMIYOR. Ofis ağı dışı QR engellenmez, raporda işaretlenir.
-- Konum yalnız basış anında, alınamazsa engellemez (K7).
+- Şirket içi/dışı KONUMDAN belirlenir (kullanıcı kararı 30 Ara): QR basışında
+  telefonun kapıya uzaklığı ölçülür. Dışarıdaki kayıt engellenmez, işaretlenir.
+  Ağ etiketi (`ag_etiketi`) yazılmaya devam eder ama hiçbir yerde kullanılmaz:
+  şirkette mobil veri kullanan kişi ağa göre dışarıda görünüyordu.
+- QR'da konum ZORUNLU: alınamazsa ya da çok kabaysa kayıt yapılmaz. Düğmede
+  (saha) konum alınamazsa engellemez (K7).
 - İlk basıştan önce aydınlatma metni bir kez okunur (sürümü kayıtlı).
 - Gün özeti saklanmaz, hesaplanır: ilk GİRİŞ + son ÇIKIŞ, tolerans sonrası GEÇ.
 """
@@ -32,6 +35,7 @@ from app.models import User
 from app.models.pdks import PdksAydinlatmaOkumasi, PdksKapisi, PdksKaydi
 from app.services import audit, erisim_yeri
 from app.services import settings as ayar_svc
+from app.services.arac_takip import mesafe_km
 from app.services.teknik_servis.yerel_zaman import (
     YEREL,
     yerel_an,
@@ -42,15 +46,22 @@ from app.services.teknik_servis.zaman import KonumOkuma
 
 IZIN = "pdks.yonet"
 MUKERRER_SANIYE = 120
-AYDINLATMA_SURUMU = "2026-12-28"
+# Bundan kaba okuma ("yaklaşık konum" izni km'lerce sapar) yer kanıtı sayılmaz.
+EN_KABA_DOGRULUK_M = 500
+# Bina içi GPS sapması için kişiye tanınan en çok pay.
+EN_COK_SAPMA_PAYI_M = 100
+VARSAYILAN_YARICAP_M = 150
+AYDINLATMA_SURUMU = "2026-12-30"
 AYDINLATMA_METNI = (
     "Denge şirketleri olarak, iş sözleşmenizin yürütülmesi ve çalışma süresine ilişkin "
     "yasal yükümlülüklerimiz kapsamında işe giriş ve çıkış saatlerinizi kaydediyoruz. "
-    "Mesai düğmesine bastığınız ya da kapı QR'ını okuttuğunuz anda, telefonunuz izin "
-    "verirse o anki konumunuz ve bağlandığınız ağ bilgisi de kaydedilir; sürekli konum "
-    "takibi yapılmaz ve biyometrik veri işlenmez. Geç kalma halinde şirketin verdiği iş "
-    "cebinize WhatsApp mesajı gönderilebilir (mesaj WhatsApp'ın sahibi Meta üzerinden "
-    "iletilir) ve kayıtlarınız savunma sürecinde kullanılabilir. "
+    "Kapı QR'ını okuttuğunuz anda konumunuz bir kez alınır ve şirkette olup olmadığınızı "
+    "belirlemek için kapıya uzaklığınız hesaplanır; konum olmadan QR ile kayıt yapılamaz. "
+    "Mesai düğmesinde konum, telefonunuz izin verirse alınır. Bağlandığınız ağ bilgisi de "
+    "kaydedilir; sürekli konum takibi yapılmaz ve biyometrik veri işlenmez. "
+    "Geç kalma halinde şirketin verdiği iş cebinize WhatsApp mesajı "
+    "gönderilebilir (mesaj WhatsApp'ın sahibi Meta üzerinden iletilir) "
+    "ve kayıtlarınız savunma sürecinde kullanılabilir. "
     "Giriş-çıkış kayıtları 5 yıl, konum bilgisi 1 yıl saklanır. "
     "Kayıtlarınızı kendiniz, yöneticiniz ekibi için ve İnsan Kaynakları görür. "
     "Haklarınız için İnsan Kaynakları'na başvurabilirsiniz. "
@@ -159,6 +170,48 @@ async def kapi_olustur(
     return kapi
 
 
+async def kapi_konumu(
+    db: AsyncSession,
+    aktor: User,
+    kapi_id: int,
+    *,
+    konum: KonumOkuma,
+    yaricap_m: int,
+    ip: str | None = None,
+) -> PdksKapisi:
+    kapi = await db.get(PdksKapisi, kapi_id)
+    if kapi is None or not kapi.aktif:
+        raise PdksHatasi("Kapı bulunamadı.", 404)
+    if not konum.alindi:
+        raise PdksHatasi("Geçerli bir konum girin.")
+    if not 50 <= yaricap_m <= 2000:
+        raise PdksHatasi("Yarıçap 50 ile 2000 metre arasında olmalı.")
+    eski = kapi_yeri(kapi)
+    kapi.enlem = Decimal(str(round(konum.enlem, 6)))  # type: ignore[arg-type]
+    kapi.boylam = Decimal(str(round(konum.boylam, 6)))  # type: ignore[arg-type]
+    kapi.yaricap_m, kapi.updated_by = yaricap_m, aktor.id
+    await db.flush()
+    await audit.log(
+        db,
+        "pdks_kapi",
+        "konum",
+        entity_id=kapi.id,
+        old_value=eski,
+        new_value=kapi_yeri(kapi),
+        user_id=aktor.id,
+        ip=ip,
+    )
+    return kapi
+
+
+def kapi_yeri(kapi: PdksKapisi) -> dict[str, Any]:
+    return {
+        "enlem": None if kapi.enlem is None else float(kapi.enlem),
+        "boylam": None if kapi.boylam is None else float(kapi.boylam),
+        "yaricap_m": kapi.yaricap_m,
+    }
+
+
 async def kapi_kaldir(db: AsyncSession, aktor: User, kapi_id: int, ip: str | None = None) -> None:
     kapi = await db.get(PdksKapisi, kapi_id)
     if kapi is None or not kapi.aktif:
@@ -224,6 +277,20 @@ async def _gun_kayitlari(db: AsyncSession, user_id: int, gun: date) -> list[Pdks
     )
 
 
+def yer_belirle(kapi: PdksKapisi, konum: KonumOkuma) -> tuple[str, int | None]:
+    """Şirket içi mi: (etiket, kapıya uzaklık m). GPS sapması kişinin lehine sayılır."""
+    if kapi.enlem is None or kapi.boylam is None:
+        return "BILINMIYOR", None
+    uzaklik = 1000 * mesafe_km(
+        float(kapi.enlem),
+        float(kapi.boylam),
+        konum.enlem,  # type: ignore[arg-type]
+        konum.boylam,  # type: ignore[arg-type]
+    )
+    pay = min(max(konum.dogruluk_m or 0, 0), EN_COK_SAPMA_PAYI_M)
+    return ("SIRKET" if uzaklik <= kapi.yaricap_m + pay else "DIS"), round(uzaklik)
+
+
 def sonraki_yon(kayitlar: list[PdksKaydi]) -> str:
     """Bugünkü son kayıt GİRİŞ ise sıradaki ÇIKIŞ, değilse GİRİŞ."""
     yonlu = [k for k in kayitlar if k.yon in ("GIRIS", "CIKIS")]
@@ -257,6 +324,21 @@ async def basis(
         )
         if kapi is None:
             raise PdksHatasi("Bu kapı kodu tanınmıyor. Kapıdaki PDKS QR'ını okutun.", 400)
+        if konum is None or not konum.alindi:
+            raise PdksHatasi(
+                "Konum alınamadı, kayıt yapılmadı. Telefonunuzun konumunu açıp izin verin "
+                "ve yeniden deneyin.",
+                422,
+                neden="KONUM_GEREKLI",
+            )
+        # Doğruluk bilinmiyorsa (ya da NaN) kaba sayılır.
+        if konum.dogruluk_m is None or not 0 <= konum.dogruluk_m <= EN_KABA_DOGRULUK_M:
+            raise PdksHatasi(
+                "Konumunuz yeterince kesin değil, kayıt yapılmadı. Konum izninde "
+                "“Kesin konum”u açın, pencereye ya da kapıya yaklaşıp yeniden deneyin.",
+                422,
+                neden="KONUM_KABA",
+            )
 
     son = await db.scalar(
         select(PdksKaydi)
@@ -291,6 +373,8 @@ async def basis(
         kayit.dogruluk_m = round(d) if d is not None and 0 <= d <= 1_000_000 else None
     elif konum is not None:
         kayit.konum_durumu = "ALINAMADI"
+    if kapi is not None and konum is not None:
+        kayit.yer_etiketi, kayit.uzaklik_m = yer_belirle(kapi, konum)
     db.add(kayit)
     await db.flush()
     await audit.log(
@@ -298,7 +382,7 @@ async def basis(
         "pdks_kayit",
         "basis",
         entity_id=kayit.id,
-        new_value={"yon": yon, "kaynak": kayit.kaynak, "ag": kayit.ag_etiketi},
+        new_value={"yon": yon, "kaynak": kayit.kaynak, "yer": kayit.yer_etiketi},
         user_id=user.id,
         ip=ip,
         is_personal_data=True,
@@ -346,7 +430,8 @@ def kayit_satiri(k: PdksKaydi, kapi_adlari: dict[int, str], *, koordinat: bool) 
         "kaynak": k.kaynak,
         "kaynak_adi": KAYNAK_ADLARI[k.kaynak],
         "kapi": kapi_adlari.get(k.kapi_id) if k.kapi_id else None,
-        "ag_etiketi": k.ag_etiketi,
+        "yer_etiketi": k.yer_etiketi,
+        "uzaklik_m": k.uzaklik_m,
         "konum_durumu": k.konum_durumu,
     }
     if koordinat and k.enlem is not None:
@@ -392,7 +477,7 @@ def gun_ozeti(gun: date, kayitlar: list[PdksKaydi], m: Mesai, bugun: date) -> di
         "son_cikis": yerel_an(son_cikis).strftime("%H:%M") if son_cikis else None,
         "gec_dk": gec_dk,
         "calisilan_dk": calisilan_dk,
-        "ofis_disi_qr": any(k.kaynak == "QR" and k.ag_etiketi == "DIS" for k in kayitlar),
+        "sirket_disi_qr": any(k.yer_etiketi == "DIS" for k in kayitlar),
         "kayit_sayisi": len(kayitlar),
     }
 

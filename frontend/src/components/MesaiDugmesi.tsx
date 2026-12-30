@@ -106,7 +106,7 @@ export default function MesaiDugmesi() {
               {icerde ? "Mesaiyi bitirdim" : "Mesaiye başladım"}
             </Button>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              Ofisteyseniz kapıdaki QR'ı okutun; sahadaysanız düğmeye basın. Konum yalnız bu anda alınır.
+              Ofisteyseniz kapıdaki QR'ı okutun (konumunuz açık olmalı); sahadaysanız düğmeye basın. Konum yalnız bu anda alınır.
             </Text>
           </Space>
 
@@ -131,7 +131,7 @@ export default function MesaiDugmesi() {
                       </Text>
                       {k.yon_adi}
                       <Text type="secondary">{k.kapi ?? k.kaynak_adi}</Text>
-                      {k.ag_etiketi === "DIS" && k.kaynak === "QR" && <Tag color="gold">Ofis ağı dışı</Tag>}
+                      {k.yer_etiketi === "DIS" && <Tag color="gold">Şirket dışı</Tag>}
                     </Space>
                   </List.Item>
                 )}

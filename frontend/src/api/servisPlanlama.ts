@@ -11,6 +11,8 @@
  *   KARARLAR 2026-11-04 §6.9): aynı istek `gecmis_tarih_gerekcesi` (≥10
  *   karakter) ile yinelenince kabul edilir.
  */
+import dayjs from "dayjs";
+
 import { api, ApiError, type Sayfa } from "./client";
 
 const ON = "/api/teknik-servis/planlama";
@@ -24,6 +26,44 @@ export const PLAN_NEDENLERI: Record<string, string> = {
   ONCEKI_IS_UZADI: "Önceki iş uzadı",
   DIGER: "Diğer",
 };
+
+/** Planlama birimi (2026-12-30): gün (tek gün ya da tarih aralığı), saat, dakika. */
+export type SureBirimi = "GUN" | "SAAT" | "DK";
+
+export interface PlanZamani {
+  plan_tarihi: string;
+  /** Son gün (dahil); tek günlük planda `plan_tarihi` ile aynı. */
+  bitis_tarihi: string;
+  sure_birimi: SureBirimi;
+  /** Dakika; günlük planda null. */
+  sure_dk: number | null;
+}
+
+export function planGunSayisi(p: Pick<PlanZamani, "plan_tarihi" | "bitis_tarihi">): number {
+  return dayjs(p.bitis_tarihi).diff(dayjs(p.plan_tarihi), "day") + 1;
+}
+
+/** Planlanan süre, planlandığı birimle: "3 gün", "1,5 saat", "45 dk". */
+export function planSuresi(p: PlanZamani): string {
+  if (p.sure_birimi === "GUN") return `${planGunSayisi(p)} gün`;
+  if (p.sure_birimi === "SAAT") {
+    return `${((p.sure_dk ?? 0) / 60).toLocaleString("tr-TR", { maximumFractionDigits: 2 })} saat`;
+  }
+  return `${p.sure_dk} dk`;
+}
+
+/** "15.01.2026" ya da çok günlük planda "15.01 – 17.01.2026". */
+export function planGunleri(p: Pick<PlanZamani, "plan_tarihi" | "bitis_tarihi">): string {
+  const ilk = dayjs(p.plan_tarihi);
+  const son = dayjs(p.bitis_tarihi);
+  if (ilk.isSame(son, "day")) return ilk.format("DD.MM.YYYY");
+  return `${ilk.format(ilk.year() === son.year() ? "DD.MM" : "DD.MM.YYYY")} – ${son.format("DD.MM.YYYY")}`;
+}
+
+/** Planın saati: günlük planda saat yoktur, eksik sayılmaz. */
+export function planSaati(p: { sure_birimi: SureBirimi; baslangic_saati: string | null }): string {
+  return p.sure_birimi === "GUN" ? "Günlük" : (p.baslangic_saati ?? "Saat belirsiz");
+}
 
 export const DEGISIM_ETIKETLERI: Record<string, string> = {
   ILK_PLAN: "İlk plan",
@@ -92,11 +132,9 @@ export interface PlansizIs {
   bitis: string;
 }
 
-export interface TakvimSatiri extends IsOzeti {
+export interface TakvimSatiri extends IsOzeti, PlanZamani {
   plan_id: number;
-  plan_tarihi: string;
   baslangic_saati: string | null;
-  sure_dk: number;
   starts_at: string | null;
   ends_at: string | null;
   ziyaret_id: number | null;
@@ -129,14 +167,12 @@ export interface PlanKpi {
   deger: number;
 }
 
-export interface Plan {
+export interface Plan extends PlanZamani {
   id: number;
   is_id: number;
   aktif: boolean;
   ziyaret_id: number | null;
-  plan_tarihi: string;
   baslangic_saati: string | null;
-  sure_dk: number;
   arac_id: number | null;
   saha_bolgesi: string | null;
   saha_notu: string | null;
@@ -171,8 +207,12 @@ export interface EkipGirdisi {
 
 export interface PlanGirdisi {
   plan_tarihi: string;
+  /** Yalnız günlük planda; yoksa tek gün. */
+  bitis_tarihi?: string | null;
   baslangic_saati: string | null;
-  sure_dk: number;
+  sure_birimi: SureBirimi;
+  /** Her zaman dakika (SAAT yalnız gösterim); günlük planda null. */
+  sure_dk: number | null;
   ekip?: EkipGirdisi | null;
   arac_id?: number | null;
   saha_bolgesi?: string | null;
@@ -341,8 +381,10 @@ export interface MusaitlikBlogu {
 
 export interface KaynakHucresi {
   gun: string;
-  /** Planlanan dakika — gerçek süre DEĞİL. */
+  /** Saatli planların dakikası — gerçek süre DEĞİL; günlük plan buraya girmez. */
   plan_dk: number;
+  /** O günü kapsayan günlük plan (ziyaret) sayısı. */
+  gunluk_sayisi: number;
   ziyaret_sayisi: number;
   is_sayisi: number;
   cakisma: boolean;
@@ -355,6 +397,8 @@ export interface KaynakSatiri {
   ad: string;
   saha_rolu: string | null;
   toplam_plan_dk: number;
+  /** Haftada en az bir planı olan gün sayısı. */
+  planli_gun: number;
   hucreler: KaynakHucresi[];
 }
 

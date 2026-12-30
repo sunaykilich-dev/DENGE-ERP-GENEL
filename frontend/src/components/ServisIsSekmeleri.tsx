@@ -15,7 +15,7 @@ import { Alert, Button, Descriptions, Empty, List, Space, Tag, Typography } from
 import dayjs from "dayjs";
 import { useState } from "react";
 
-import { DEGISIM_ETIKETLERI, PLAN_NEDENLERI, planlamaApi } from "../api/servisPlanlama";
+import { DEGISIM_ETIKETLERI, PLAN_NEDENLERI, planGunleri, planlamaApi, planSuresi } from "../api/servisPlanlama";
 import {
   FAALIYET_ADLARI,
   KAYNAK_ADLARI,
@@ -142,8 +142,8 @@ export function PlanGecmisiSekmesi({ isId }: { isId: number }) {
           <Space orientation="vertical" size={0}>
             <Space wrap size={4}>
               <Typography.Text strong>
-                {dayjs(p.plan_tarihi).format("DD.MM.YYYY")}
-                {p.baslangic_saati ? ` ${p.baslangic_saati.slice(0, 5)}` : ""} · {p.sure_dk} dk
+                {planGunleri(p)}
+                {p.baslangic_saati ? ` ${p.baslangic_saati.slice(0, 5)}` : ""} · {planSuresi(p)}
               </Typography.Text>
               <Tag>{DEGISIM_ETIKETLERI[p.degisim] ?? p.degisim}</Tag>
               {p.aktif ? <Tag color="green">Aktif</Tag> : <Tag>Geçmiş</Tag>}

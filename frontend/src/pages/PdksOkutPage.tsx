@@ -58,6 +58,7 @@ export default function PdksOkutPage() {
         subTitle={
           <>
             {sonuc.kapi && <div>{sonuc.kapi}</div>}
+            {sonuc.yer_etiketi === "DIS" && <div>Konumunuz şirket dışında göründü; kayıt böyle işaretlendi.</div>}
             <div>{giris ? "İyi çalışmalar." : "İyi akşamlar."}</div>
           </>
         }
@@ -95,7 +96,7 @@ export default function PdksOkutPage() {
           </Button>
           {hata && <Alert type="error" showIcon title={hata} />}
           <Typography.Text type="secondary">
-            Konumunuz yalnız bu dokunuşta bir kez alınır; alınamazsa kayıt yine yapılır.
+            Şirkette olduğunuz konumunuzdan anlaşılır; telefonunuzun konumu açık olmalı. Konum yalnız bu dokunuşta bir kez alınır.
           </Typography.Text>
         </Space>
       </Card>

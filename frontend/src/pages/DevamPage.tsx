@@ -7,7 +7,7 @@
  * - Kapılar sekmesi (`pdks.yonet`): kapıdaki QR'ı bir kez okutup tanıtır;
  *   metin saklanmaz, özeti eşleştirilir.
  */
-import { DeleteOutlined, LeftOutlined, PrinterOutlined, QrcodeOutlined, RightOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EnvironmentOutlined, LeftOutlined, PrinterOutlined, QrcodeOutlined, RightOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Card, Collapse, DatePicker, Form, Input, Modal, Popconfirm, QRCode, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
@@ -16,11 +16,14 @@ import { useState } from "react";
 import type { ApiError } from "../api/client";
 import { DURUM_RENGI, kapiQrAdresi, pdksApi, type AyToplu, type GunDurumu, type GunOzeti, type GunToplu, type PdksKapisi } from "../api/pdks";
 import { useAuth } from "../auth/AuthContext";
+import KapiKonumPenceresi from "../components/KapiKonumPenceresi";
 import KameraOkuyucu from "../components/barkod/KameraOkuyucu";
 
 const { Text } = Typography;
 
 const sure = (dk: number | null) => (dk == null ? "—" : `${Math.floor(dk / 60)} sa ${dk % 60} dk`);
+
+const mesafe = (m: number) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace(".", ",")} km`);
 
 const SAYAC_SIRASI: GunDurumu[] = ["TAM", "GEC", "CIKIS_YOK", "GIRIS_YOK", "KAYIT_YOK", "IZINLI", "TATIL", "MESAI_DISI"];
 const SAYAC_ADI: Record<GunDurumu, string> = {
@@ -59,9 +62,9 @@ const durumSutunu = {
     <Space size={4} wrap>
       <Tag color={DURUM_RENGI[v]}>{r.durum_adi}</Tag>
       {r.gec_dk > 0 && <Text type="warning">{r.gec_dk} dk</Text>}
-      {r.ofis_disi_qr && (
-        <Tooltip title="Kapı QR'ı ofis ağı dışından okutulmuş">
-          <Tag color="gold">QR · ağ dışı</Tag>
+      {r.sirket_disi_qr && (
+        <Tooltip title="Kapı QR'ı okutulurken telefonun konumu şirket dışındaymış">
+          <Tag color="gold">QR · şirket dışı</Tag>
         </Tooltip>
       )}
     </Space>
@@ -84,7 +87,9 @@ const kayitAcilimi = {
           <Text className="mono">{k.saat}</Text>
           {k.yon_adi}
           <Text type="secondary">{k.kapi ?? k.kaynak_adi}</Text>
-          {k.ag_etiketi === "DIS" && <Tag color="gold">Ofis ağı dışı</Tag>}
+          {k.yer_etiketi === "SIRKET" && <Tag color="green">Şirkette</Tag>}
+          {k.yer_etiketi === "DIS" && <Tag color="gold">Şirket dışı{k.uzaklik_m != null && ` · ${mesafe(k.uzaklik_m)}`}</Tag>}
+          {k.yer_etiketi === "BILINMIYOR" && <Tag>Kapının konumu girilmemiş</Tag>}
           {k.konum_durumu === "ALINAMADI" && <Tag>Konum alınamadı</Tag>}
           {k.enlem != null && (
             <a href={`https://www.google.com/maps?q=${k.enlem},${k.boylam}`} target="_blank" rel="noreferrer">
@@ -397,6 +402,7 @@ function Kapilar() {
   const [yeniForm] = Form.useForm<{ ad: string }>();
   const [kamera, setKamera] = useState(false);
   const [gosterilen, setGosterilen] = useState<PdksKapisi | null>(null);
+  const [konumlanan, setKonumlanan] = useState<PdksKapisi | null>(null);
   const liste = useQuery({ queryKey: ["pdks-kapilar"], queryFn: pdksApi.kapilar });
   const olustur = useMutation({
     mutationFn: (ad: string) => pdksApi.kapiOlustur(ad),
@@ -404,7 +410,10 @@ function Kapilar() {
       message.success(`${k.ad} için QR oluşturuldu`);
       yeniForm.resetFields();
       void qc.invalidateQueries({ queryKey: ["pdks-kapilar"] });
-      setGosterilen({ id: k.id, ad: k.ad, qr_kodu: k.qr_kodu, tanitildi: new Date().toISOString() });
+      setGosterilen({
+        id: k.id, ad: k.ad, qr_kodu: k.qr_kodu, tanitildi: new Date().toISOString(),
+        enlem: null, boylam: null, yaricap_m: 150,
+      });
     },
     onError: (e: ApiError) => void message.error(e.message),
   });
@@ -428,8 +437,8 @@ function Kapilar() {
       <Card size="small" title="Yeni kapı QR'ı (telefon kamerasıyla okutulur)">
         <Typography.Paragraph type="secondary">
           ERP bu kapı için bir QR üretir; yazdırıp kapıya asın. Personel telefonunun kamerasıyla okuttuğunda ERP açılır,
-          günün ilk okutması mesai başlangıcı, sonraki mesai bitişi olur. Ofis ağı dışından okutulan kayıtlar işaretlenir
-          (Ayarlar › Erişim yeri).
+          günün ilk okutması mesai başlangıcı, sonraki mesai bitişi olur. Kapının konumunu girin: telefonu
+          bu konumdan uzakta olanın kaydı "şirket dışı" işaretlenir.
         </Typography.Paragraph>
         <Form form={yeniForm} layout="inline" onFinish={(v) => olustur.mutate(v.ad)}>
           <Form.Item name="ad" rules={[{ required: true, min: 2, message: "Kapı adı" }]}>
@@ -440,6 +449,13 @@ function Kapilar() {
           </Button>
         </Form>
       </Card>
+      {liste.data?.some((k) => k.enlem == null) && (
+        <Alert
+          type="warning"
+          showIcon
+          title="Konumu girilmemiş kapı var. O kapıda okutanın şirkette olup olmadığı anlaşılamaz."
+        />
+      )}
       <Table
         size="small"
         rowKey="id"
@@ -454,6 +470,15 @@ function Kapilar() {
             key: "tur",
             render: (_: unknown, r: PdksKapisi) =>
               r.qr_kodu ? <Tag color="blue">ERP QR'ı · kamerayla</Tag> : <Tag>Mevcut QR · yalnız ERP içinden</Tag>,
+          },
+          {
+            title: "Konum",
+            key: "konum",
+            render: (_: unknown, r: PdksKapisi) => (
+              <Button size="small" danger={r.enlem == null} icon={<EnvironmentOutlined />} onClick={() => setKonumlanan(r)}>
+                {r.enlem == null ? "Konum girin" : `${r.yaricap_m} m içinde`}
+              </Button>
+            ),
           },
           { title: "Eklendi", dataIndex: "tanitildi", render: (v: string) => dayjs(v).format("DD.MM.YYYY") },
           {
@@ -509,6 +534,7 @@ function Kapilar() {
           form.setFieldValue("qr", m);
         }}
       />
+      {konumlanan && <KapiKonumPenceresi key={konumlanan.id} kapi={konumlanan} onKapat={() => setKonumlanan(null)} />}
       <KapiQrPenceresi kapi={gosterilen} onKapat={() => setGosterilen(null)} />
     </Space>
   );

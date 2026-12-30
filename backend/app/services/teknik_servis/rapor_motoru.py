@@ -310,8 +310,7 @@ def detay_kosulu(f: RaporFiltresi):
             select(ServicePlan.service_order_id).where(
                 ServicePlan.is_active.is_(True),
                 ServicePlan.is_deleted.is_(False),
-                ServicePlan.plan_date >= f.baslangic,
-                ServicePlan.plan_date <= f.bitis,
+                ServicePlan.kapsar(f.baslangic, f.bitis),
             )
         )
     return (ServiceOrder.created_at >= bas) & (ServiceOrder.created_at < bit)

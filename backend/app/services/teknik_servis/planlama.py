@@ -6,6 +6,15 @@ değişimi ve yeniden planlama yeni bir `service_plans` satırı açar; eskisi
 satır `cancel_reason/cancel_note` taşır. Tek aktif plan şemada zorlanır
 (`uq_svcplan_aktif`).
 
+**Plan tayin değildir (2026-12-30 sahip isteği):** PLANLANDI ekranda "TAYİN
+EDİLDİ" demektir; iş bu duruma yalnız EKİBİ VARSA geçer. Ekipsiz plan işi
+PLANLAMADA ("Planlanıyor") yapar; ekip sonradan verilince `atama` PLANLANDI'ya
+taşır.
+
+**Süre birimi (2026-12-30):** plan gün (tek gün ya da tarih aralığı), saat ya
+da dakika bazlıdır (`PlanGirdisi.duration_unit`). Günlük plan saatsizdir ve
+aralıktaki her günü kapsar.
+
 **Durum geri çekilmez (E02-02, KRİTİK):** MUSTERI_TALEBI/PLANLAMADA/
 TEKRAR_ACILDI → PLANLANDI (`kaynak='planla'`); saha, atölye ya da bekleme
 durumundaki işte yalnız plan güncellenir, durum korunur; kapalı işte 409 ve
@@ -34,7 +43,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -50,7 +59,13 @@ from app.models import (
     ServiceVehicle,
     ServiceVisit,
 )
-from app.models.servis_planlama import PLAN_NEDENLERI, PLAN_SURE_ALT_DK, PLAN_SURE_UST_DK
+from app.models.servis_planlama import (
+    PLAN_GUN_UST,
+    PLAN_NEDENLERI,
+    PLAN_SURE_ALT_DK,
+    PLAN_SURE_BIRIMLERI,
+    PLAN_SURE_UST_DK,
+)
 from app.models.teknik_servis import DURUM_GRUPLARI
 from app.services import audit, kvkk
 from app.services import settings as ayar_svc
@@ -121,8 +136,12 @@ class PlanGirdisi:
     """
 
     plan_date: date
-    duration_min: int
+    # Günlük planda (`duration_unit='GUN'`) None; diğerlerinde zorunlu.
+    duration_min: int | None = None
     start_time: time | None = None
+    duration_unit: str = "DK"
+    # Son gün (dahil); yalnız günlük planda. Tek günde None'a indirgenir.
+    end_date: date | None = None
     ekip: list[AtamaSatiri] | None = None
     sahaya_giden_sefler: list[int] | None = None
     vehicle_id: int | None = None
@@ -143,20 +162,67 @@ class PlanGirdisi:
 
 
 def saat_araligi(
-    gun: date, baslangic: time | None, sure_dk: int
+    gun: date, baslangic: time | None, sure_dk: int | None
 ) -> tuple[datetime | None, datetime | None]:
     """Yerel (İstanbul) gün + saat → UTC `[starts_at, ends_at)`; saat yoksa (None, None)."""
-    if baslangic is None:
+    if baslangic is None or sure_dk is None:
         return None, None
     bas = datetime.combine(gun, baslangic, tzinfo=YEREL)
     return bas, bas + timedelta(minutes=sure_dk)
 
 
-def _sure_dogrula(sure: int) -> None:
-    if not PLAN_SURE_ALT_DK <= sure <= PLAN_SURE_UST_DK:
+def sure_dogrula(girdi: PlanGirdisi) -> PlanGirdisi:
+    """Süre birimi kuralları (400); tek günlük aralık `end_date=None` olur.
+
+    GUN: saat ve dakika taşımaz, en çok `PLAN_GUN_UST` gün. SAAT/DK: tek gün,
+    süre zorunlu.
+    """
+    if girdi.duration_unit not in PLAN_SURE_BIRIMLERI:
+        raise PlanlamaGirdiHatasi(f"Geçersiz süre birimi: {girdi.duration_unit}")
+    son = girdi.end_date or girdi.plan_date
+    if son < girdi.plan_date:
+        raise PlanlamaGirdiHatasi("Plan bitiş tarihi başlangıçtan önce olamaz")
+    if girdi.duration_unit == "GUN":
+        if girdi.start_time is not None:
+            raise PlanlamaGirdiHatasi("Günlük planda saat girilmez; saatli plan için Saat seçin")
+        if (son - girdi.plan_date).days + 1 > PLAN_GUN_UST:
+            raise PlanlamaGirdiHatasi(f"Bir plan en çok {PLAN_GUN_UST} gün olabilir")
+        return replace(girdi, duration_min=None, end_date=son if son != girdi.plan_date else None)
+    if son != girdi.plan_date:
+        raise PlanlamaGirdiHatasi("Tarih aralığı yalnız gün bazlı planda seçilir")
+    if girdi.duration_min is None or not PLAN_SURE_ALT_DK <= girdi.duration_min <= PLAN_SURE_UST_DK:
         raise PlanlamaGirdiHatasi(
             f"Plan süresi {PLAN_SURE_ALT_DK}–{PLAN_SURE_UST_DK} dk arasında olmalı"
         )
+    return replace(girdi, end_date=None)
+
+
+def zaman_anahtari(p: PlanGirdisi | ServicePlan) -> tuple[date, date, time | None]:
+    """Planın ne zaman olduğu; değişmesi ERTELEME/YENIDEN_PLAN'dır (neden ister)."""
+    return p.plan_date, p.end_date or p.plan_date, p.start_time
+
+
+def _kilit_gunleri(girdi: PlanGirdisi) -> list[date]:
+    bas, bit = saat_araligi(girdi.plan_date, girdi.start_time, girdi.duration_min)
+    return cakisma.dokunulan_gunler(bas, bit, girdi.plan_date, girdi.end_date)
+
+
+def cakisma_araligi(girdi: PlanGirdisi) -> tuple[datetime | None, datetime | None]:
+    """Çakışma aranacak aralık: günlük planda bütün günler, diğerlerinde saat aralığı."""
+    if girdi.duration_unit == "GUN":
+        return cakisma.gun_araligi(girdi.plan_date, girdi.end_date or girdi.plan_date)
+    return saat_araligi(girdi.plan_date, girdi.start_time, girdi.duration_min)
+
+
+def zaman_metni(plan: ServicePlan) -> str:
+    """Olay/geçmiş metni: "15.01.2026 10:00", "15.01.2026–17.01.2026 (3 gün)"."""
+    if plan.duration_unit == "GUN":
+        gun = (plan.son_gun - plan.plan_date).days + 1
+        if gun == 1:
+            return f"{plan.plan_date:%d.%m.%Y} (günlük)"
+        return f"{plan.plan_date:%d.%m.%Y}–{plan.son_gun:%d.%m.%Y} ({gun} gün)"
+    saat = plan.start_time.strftime("%H:%M") if plan.start_time else "saat belirsiz"
+    return f"{plan.plan_date:%d.%m.%Y} {saat}"
 
 
 def _neden_dogrula(neden: str | None, not_: str | None) -> None:
@@ -172,14 +238,25 @@ GECMIS_TARIH_GEREKCE_ALT = 10
 
 
 def _gecmis_tarih_dogrula(
-    girdi: PlanGirdisi, clock: Clock, is_nolari: Sequence[str] = ()
+    girdi: PlanGirdisi,
+    clock: Clock,
+    is_nolari: Sequence[str] = (),
+    *,
+    suren_gunler: frozenset[date] | set[date] = frozenset(),
 ) -> str | None:
     """Plan tarihi bugünden (yerel) önceyse gerekçe ister (rol testi B6).
 
     Gerekçe yoksa ya da kısaysa `GecmisTarihHatasi` (409); geçerliyse kırpılmış
     gerekçeyi döner (denetim izine yazılır). Bugün ve sonrası için None.
+
+    `suren_gunler`: işlerin mevcut plan başlangıçları. Süren çok günlük
+    planın yalnız bitişi değişiyorsa (başlangıç aynı, bitiş bugün/sonra)
+    geçmişe plan yazılmıyordur; gerekçe sorulmaz.
     """
-    if girdi.plan_date >= yerel_bugun(clock):
+    bugun = yerel_bugun(clock)
+    if girdi.plan_date >= bugun:
+        return None
+    if suren_gunler == {girdi.plan_date} and (girdi.end_date or girdi.plan_date) >= bugun:
         return None
     gerekce = _metin(girdi.gecmis_tarih_gerekcesi)
     if gerekce is None or len(gerekce) < GECMIS_TARIH_GEREKCE_ALT:
@@ -314,26 +391,26 @@ async def _cakisma_kontrol(
     db: AsyncSession,
     *,
     sahadakiler: Sequence[int],
-    baslangic: datetime | None,
-    bitis: datetime | None,
-    arac_id: int | None,
+    girdi: PlanGirdisi,
     user: User,
-    gerekce: str | None,
     haric_plan_idler: Sequence[int] = (),
     haric_so_idler: Sequence[int] = (),
     visit_id: int | None = None,
 ) -> list[cakisma.Cakisma]:
     """Çakışma varsa ve gerekçe yoksa PlanCakismasi (409). Gerekçe yetersizse 400."""
+    gerekce = girdi.conflict_override_note
+    baslangic, bitis = cakisma_araligi(girdi)
     bulunan = await cakisma.cakismalari_bul(
         db,
         sahadakiler,
         baslangic,
         bitis,
         goren=user,
-        arac_id=arac_id,
+        arac_id=girdi.vehicle_id,
         haric_plan_idler=haric_plan_idler,
         haric_so_idler=haric_so_idler,
         visit_id=visit_id,
+        gunluk=girdi.duration_unit == "GUN",
     )
     if not bulunan:
         return []
@@ -352,11 +429,19 @@ async def _cakisma_kontrol(
     return bulunan
 
 
-async def _durum_planla(db: AsyncSession, so: ServiceOrder, *, user: User, clock: Clock) -> None:
-    if so.status in PLANLANDIYA_GECER:
-        await is_emirleri.durum_degistir(
-            db, so, "PLANLANDI", kaynak="planla", user=user, clock=clock
-        )
+async def _durum_planla(
+    db: AsyncSession, so: ServiceOrder, ekip: Sequence[Any], *, user: User, clock: Clock
+) -> None:
+    """Ekibi olan iş PLANLANDI ("Tayin edildi"), ekipsiz iş PLANLAMADA olur.
+
+    Ekipsiz PLANLANDI iş (2026-12-30 öncesi kayıt) yeniden planlanınca da
+    düzelir. Sahadaki/beklemedeki işin durumu değişmez.
+    """
+    if so.status not in PLANLANDIYA_GECER | {"PLANLANDI"}:
+        return
+    hedef = "PLANLANDI" if ekip else "PLANLAMADA"
+    if so.status != hedef:
+        await is_emirleri.durum_degistir(db, so, hedef, kaynak="planla", user=user, clock=clock)
 
 
 def _plan_ozeti(plan: ServicePlan) -> dict[str, Any]:
@@ -364,7 +449,9 @@ def _plan_ozeti(plan: ServicePlan) -> dict[str, Any]:
         "plan_id": plan.id,
         "ziyaret_id": plan.visit_id,
         "plan_tarihi": plan.plan_date.isoformat(),
+        "bitis_tarihi": plan.son_gun.isoformat(),
         "baslangic_saati": plan.start_time.strftime("%H:%M") if plan.start_time else None,
+        "sure_birimi": plan.duration_unit,
         "sure_dk": plan.duration_min,
         "arac_id": plan.vehicle_id,
         "degisim": plan.change_type,
@@ -395,12 +482,12 @@ async def _plan_olayi(
     if cakismalar:
         veri["cakisma_gecildi"] = True
         veri["cakisma_sayisi"] = len(cakismalar)
-    saat = plan.start_time.strftime("%H:%M") if plan.start_time else "saat belirsiz"
+    ne_zaman = zaman_metni(plan)
     ozet = {
-        "ILK_PLAN": f"Planlandı: {plan.plan_date:%d.%m.%Y} {saat}",
-        "ERTELEME": f"Ertelendi: {plan.plan_date:%d.%m.%Y} {saat}",
-        "YENIDEN_PLAN": f"Yeniden planlandı: {plan.plan_date:%d.%m.%Y} {saat}",
-        "EKIP_DEGISIMI": f"Plan güncellendi (ekip/araç): {plan.plan_date:%d.%m.%Y} {saat}",
+        "ILK_PLAN": f"Planlandı: {ne_zaman}",
+        "ERTELEME": f"Ertelendi: {ne_zaman}",
+        "YENIDEN_PLAN": f"Yeniden planlandı: {ne_zaman}",
+        "EKIP_DEGISIMI": f"Plan güncellendi (ekip/araç): {ne_zaman}",
     }[plan.change_type]
     if cakismalar:
         ozet += " — çakışma gerekçeyle geçildi"
@@ -508,8 +595,10 @@ def _yeni_plan(
         visit_id=visit_id,
         is_active=True,
         plan_date=girdi.plan_date,
+        end_date=girdi.end_date,
         start_time=girdi.start_time,
         duration_min=girdi.duration_min,
+        duration_unit=girdi.duration_unit,
         starts_at=bas,
         ends_at=bit,
         vehicle_id=girdi.vehicle_id,
@@ -554,7 +643,7 @@ async def planla(
     so = await _isi_kilitle(db, so.id)
     if so.status in KAPALI:
         raise PlanlamaHatasi(f"Kapalı işe ({so.status}) plan yapılamaz", [so.so_no])
-    _sure_dogrula(girdi.duration_min)
+    girdi = sure_dogrula(girdi)
     _neden_dogrula(girdi.change_reason, girdi.change_note)
 
     onceki = await aktif_plan(db, so.id)
@@ -567,7 +656,7 @@ async def planla(
     # ekip/araç/süre/not güncellemesi (EKIP_DEGISIMI, nedensiz).
     if onceki is None:
         degisim = "ILK_PLAN"
-    elif (onceki.plan_date, onceki.start_time) != (girdi.plan_date, girdi.start_time):
+    elif zaman_anahtari(onceki) != zaman_anahtari(girdi):
         degisim = "ERTELEME"
         if not girdi.change_reason:
             raise PlanlamaHatasi("Plan tarihi/saati değişiyor: erteleme nedeni zorunlu")
@@ -575,7 +664,11 @@ async def planla(
         degisim = "EKIP_DEGISIMI"
     # Tarih değişmeyen ekip/araç güncellemesi geçmiş planı yeniden sormaz.
     gecmis_gerekce = (
-        _gecmis_tarih_dogrula(girdi, clock, [so.so_no]) if degisim != "EKIP_DEGISIMI" else None
+        _gecmis_tarih_dogrula(
+            girdi, clock, [so.so_no], suren_gunler={onceki.plan_date} if onceki else frozenset()
+        )
+        if degisim != "EKIP_DEGISIMI"
+        else None
     )
 
     await _arac_dogrula(db, girdi.vehicle_id, so.birim)
@@ -596,16 +689,12 @@ async def planla(
     if girdi.ekip is not None:
         _sahada_kimse_yok(sahadakiler, [so.so_no])
 
-    bas, bit = saat_araligi(girdi.plan_date, girdi.start_time, girdi.duration_min)
-    await cakisma.gun_kilitleri(db, cakisma.dokunulan_gunler(bas, bit, girdi.plan_date))
+    await cakisma.gun_kilitleri(db, _kilit_gunleri(girdi))
     gecilen = await _cakisma_kontrol(
         db,
         sahadakiler=sahadakiler,
-        baslangic=bas,
-        bitis=bit,
-        arac_id=girdi.vehicle_id,
+        girdi=girdi,
         user=user,
-        gerekce=girdi.conflict_override_note,
         haric_so_idler=[so.id],
         visit_id=onceki.visit_id if onceki and degisim == "EKIP_DEGISIMI" else None,
     )
@@ -644,7 +733,7 @@ async def planla(
     db.add(plan)
     await db.flush()
     await _uyeleri_yaz(db, plan, ekip, sahaya_giden)
-    await _durum_planla(db, so, user=user, clock=clock)
+    await _durum_planla(db, so, ekip, user=user, clock=clock)
     await _plan_olayi(
         db, so, plan, onceki, ekip, user=user, clock=clock, islem="PLANLA", cakismalar=gecilen
     )
@@ -744,7 +833,7 @@ async def toplu_planla(
     409 + iş no listesi ve hiçbir satır yazılmaz.
     """
     isler = await _isleri_kilitle(db, is_idler, user)
-    _sure_dogrula(girdi.duration_min)
+    girdi = sure_dogrula(girdi)
     _kural(isler, lambda so: so.status in KAPALI, "Kapalı/iptal işler planlanamaz")
     planlilar = set(
         await db.scalars(
@@ -780,16 +869,12 @@ async def toplu_planla(
     sahadakiler = _sahadakiler(girdi.ekip, sahaya_giden)
     _sahada_kimse_yok(sahadakiler, [])
 
-    bas, bit = saat_araligi(girdi.plan_date, girdi.start_time, girdi.duration_min)
-    await cakisma.gun_kilitleri(db, cakisma.dokunulan_gunler(bas, bit, girdi.plan_date))
+    await cakisma.gun_kilitleri(db, _kilit_gunleri(girdi))
     gecilen = await _cakisma_kontrol(
         db,
         sahadakiler=sahadakiler,
-        baslangic=bas,
-        bitis=bit,
-        arac_id=girdi.vehicle_id,
+        girdi=girdi,
         user=user,
-        gerekce=girdi.conflict_override_note,
         haric_so_idler=[so.id for so in isler],
     )
 
@@ -809,7 +894,7 @@ async def toplu_planla(
         db.add(plan)
         await db.flush()
         await _uyeleri_yaz(db, plan, girdi.ekip, sahaya_giden)
-        await _durum_planla(db, so, user=user, clock=clock)
+        await _durum_planla(db, so, girdi.ekip, user=user, clock=clock)
         await _plan_olayi(
             db,
             so,
@@ -830,6 +915,7 @@ async def toplu_planla(
             "ziyaret_no": ziyaret.visit_no,
             "is_idler": [so.id for so in isler],
             "plan_tarihi": girdi.plan_date.isoformat(),
+            "bitis_tarihi": (girdi.end_date or girdi.plan_date).isoformat(),
             "cakisma_gecildi": bool(gecilen),
             "gecmis_tarih_gerekcesi": gecmis_gerekce,
         },
@@ -855,7 +941,7 @@ async def yeniden_planla(
       halde seçilenler yeni ziyarete ayrılır (tek işse ziyaretsiz kalır).
     """
     isler = await _isleri_kilitle(db, is_idler, user)
-    _sure_dogrula(girdi.duration_min)
+    girdi = sure_dogrula(girdi)
     _neden_dogrula(girdi.change_reason, girdi.change_note)
     _kural(isler, lambda so: so.status in KAPALI, "Kapalı/iptal işler yeniden planlanamaz")
     eski: dict[int, ServicePlan] = {}
@@ -866,17 +952,18 @@ async def yeniden_planla(
     _kural(isler, lambda so: so.id not in eski, "Aktif planı olmayan işler (önce planlayın)")
     _tek_deger(isler, lambda so: so.birim, "Seçilen işler farklı birimlerde")
 
-    degisenler = {
-        so.id
-        for so in isler
-        if (eski[so.id].plan_date, eski[so.id].start_time) != (girdi.plan_date, girdi.start_time)
-    }
+    degisenler = {so.id for so in isler if zaman_anahtari(eski[so.id]) != zaman_anahtari(girdi)}
     if degisenler and not girdi.change_reason:
         sorunlu = [so.so_no for so in isler if so.id in degisenler]
         raise PlanlamaHatasi("Tarih/saat değişiyor: yeniden planlama nedeni zorunlu", sorunlu)
     gecmis_gerekce = (
-        _gecmis_tarih_dogrula(girdi, clock, [so.so_no for so in isler if so.id in degisenler])
-        if any(eski[i].plan_date != girdi.plan_date for i in degisenler)
+        _gecmis_tarih_dogrula(
+            girdi,
+            clock,
+            [so.so_no for so in isler if so.id in degisenler],
+            suren_gunler={eski[i].plan_date for i in degisenler},
+        )
+        if any(zaman_anahtari(eski[i])[:2] != zaman_anahtari(girdi)[:2] for i in degisenler)
         else None
     )
 
@@ -943,17 +1030,12 @@ async def yeniden_planla(
         )
     sahadakiler = sorted({u for so in isler for u in _sahadakiler(ekipler[so.id], sahaya[so.id])})
 
-    bas, bit = saat_araligi(girdi.plan_date, girdi.start_time, girdi.duration_min)
-    gunler = set(cakisma.dokunulan_gunler(bas, bit, girdi.plan_date))
-    await cakisma.gun_kilitleri(db, gunler)
+    await cakisma.gun_kilitleri(db, _kilit_gunleri(girdi))
     gecilen = await _cakisma_kontrol(
         db,
         sahadakiler=sahadakiler,
-        baslangic=bas,
-        bitis=bit,
-        arac_id=girdi.vehicle_id,
+        girdi=girdi,
         user=user,
-        gerekce=girdi.conflict_override_note,
         haric_so_idler=sorted(secilen),
         visit_id=korunan_ziyaret,
     )
@@ -1007,6 +1089,7 @@ async def yeniden_planla(
         new_value={
             "is_idler": sorted(secilen),
             "plan_tarihi": girdi.plan_date.isoformat(),
+            "bitis_tarihi": (girdi.end_date or girdi.plan_date).isoformat(),
             "ziyaret_id": hedef_ziyaret,
             "cakisma_gecildi": bool(gecilen),
             "gecmis_tarih_gerekcesi": gecmis_gerekce,
@@ -1053,8 +1136,10 @@ async def ekip_degisti(
         visit_id=onceki.visit_id,
         is_active=True,
         plan_date=onceki.plan_date,
+        end_date=onceki.end_date,
         start_time=onceki.start_time,
         duration_min=onceki.duration_min,
+        duration_unit=onceki.duration_unit,
         starts_at=onceki.starts_at,
         ends_at=onceki.ends_at,
         vehicle_id=onceki.vehicle_id,
@@ -1338,6 +1423,7 @@ async def musaitlik_ekle(
         for c in await cakisma.cakismalari_bul(db, [kisi_id], baslangic, bitis, goren=user)
         if c.tur != "MUSAITLIK"
     ]
+    planlar += await cakisma.gunluk_planlar(db, kisi_id, baslangic, bitis, goren=user)
     return blok, planlar
 
 

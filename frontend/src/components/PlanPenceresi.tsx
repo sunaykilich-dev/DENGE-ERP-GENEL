@@ -19,6 +19,10 @@
  * - **Sahada kimse yok:** ekip gönderilen planda en az bir teknisyen ya da
  *   sahaya giden şef gerekir (tekli ve toplu aynı kural, §6.9); pencere
  *   göndermeden önce aynı kuralı alan hatası olarak gösterir.
+ * - **Planlama birimi (2026-12-30):** Gün (varsayılan; başlangıç–bitiş tarihi,
+ *   saat yok), Saat ya da Dakika (tek gün, başlangıç saati ve süre).
+ * - **Plan tayin değildir:** ekip seçilmeden kaydedilen iş "Planlanıyor" kalır;
+ *   ekip verilince "Tayin edildi" olur.
  * - **Sorumlu:** ekipteki teknisyen ya da şef olabilir (§6.6); seçilmezse
  *   sunucu ilk teknisyeni, teknisyen yoksa sahaya giden ilk şefi seçer.
  */
@@ -37,6 +41,7 @@ import {
   List,
   Modal,
   Row,
+  Segmented,
   Select,
   Tag,
   TimePicker,
@@ -54,6 +59,7 @@ import {
   PLAN_NEDENLERI,
   type Plan,
   type PlanGirdisi,
+  type SureBirimi,
   planCakismasi,
   planlamaApi,
   sorunluIsler,
@@ -84,9 +90,13 @@ export interface PlanPenceresiProps {
 }
 
 interface PlanFormu {
+  sure_birimi: SureBirimi;
   plan_tarihi: Dayjs;
+  /** Yalnız günlük planda. */
+  bitis_tarihi?: Dayjs | null;
   baslangic_saati?: Dayjs | null;
-  sure_dk: number;
+  /** Seçili birimde (saat ya da dakika); günlük planda kullanılmaz. */
+  sure?: number;
   sef_idler?: number[];
   sef_sahada?: boolean;
   teknisyen_idler?: number[];
@@ -98,6 +108,19 @@ interface PlanFormu {
   degisim_nedeni?: string;
   degisim_notu?: string;
 }
+
+/** Bir planın azami günü (sunucu `PLAN_GUN_UST`). */
+const GUN_UST = 60;
+const BIRIM_SECENEKLERI: { value: SureBirimi; label: string }[] = [
+  { value: "GUN", label: "Gün" },
+  { value: "SAAT", label: "Saat" },
+  { value: "DK", label: "Dakika" },
+];
+/** Süre alanının birime göre sınırları (15 dk – 24 saat). */
+const SURE_SINIRI = {
+  SAAT: { min: 0.5, max: 24, step: 0.5, etiket: "Planlanan süre (saat)" },
+  DK: { min: 15, max: 1440, step: 15, etiket: "Planlanan süre (dk)" },
+};
 
 const EKIP_ALANLARI = ["sef_idler", "sef_sahada", "teknisyen_idler", "sorumlu_id"] as const;
 const nedenSecenekleri = Object.entries(PLAN_NEDENLERI).map(([value, label]) => ({ value, label }));
@@ -167,14 +190,19 @@ export default function PlanPenceresi({
     setGecmisGerekce("");
     form.resetFields();
     const sefler = mevcut?.ekip.filter((u) => u.rol === "SEF") ?? [];
+    const ilkGun = dayjs(mevcut?.plan_tarihi ?? varsayilanGun ?? undefined);
+    // Yeni plan gün bazlıdır; saat önerisiyle gelen (bölge önerisi) saatli açılır.
+    const birimi: SureBirimi = mevcut?.sure_birimi ?? (varsayilan?.baslangic_saati ? "SAAT" : "GUN");
     form.setFieldsValue({
-      plan_tarihi: dayjs(mevcut?.plan_tarihi ?? varsayilanGun ?? undefined),
+      sure_birimi: birimi,
+      plan_tarihi: ilkGun,
+      bitis_tarihi: mevcut ? dayjs(mevcut.bitis_tarihi) : ilkGun,
       baslangic_saati: mevcut
         ? mevcut.baslangic_saati
           ? dayjs(mevcut.baslangic_saati, "HH:mm")
           : null
         : dayjs(varsayilan?.baslangic_saati ?? "09:00", "HH:mm"),
-      sure_dk: mevcut?.sure_dk ?? 60,
+      sure: birimi === "DK" ? (mevcut?.sure_dk ?? 60) : mevcut?.sure_dk ? mevcut.sure_dk / 60 : 1,
       sef_idler: sefler.map((u) => u.user_id),
       sef_sahada: sefler.some((u) => u.sahaya_gidiyor),
       teknisyen_idler: mevcut
@@ -205,9 +233,13 @@ export default function PlanPenceresi({
       return planlamaApi.yenidenPlan(isIdler, g);
     },
     onSuccess: (sonuc) => {
-      message.success(
-        mod === "toplu" ? `${isIdler.length} iş tek ziyarette planlandı` : "Plan kaydedildi",
-      );
+      if (sonuc && "plan" in sonuc && !sonuc.plan.ekip.length) {
+        message.warning("Plan kaydedildi. Ekip seçilmedi: iş henüz tayin edilmedi.");
+      } else {
+        message.success(
+          mod === "toplu" ? `${isIdler.length} iş tek ziyarette planlandı` : "Plan kaydedildi",
+        );
+      }
       const uyarilar = sonuc?.uyarilar ?? [];
       if (uyarilar.length) {
         // TS-198: yetkinlik eksikliği planı engellemez, yalnız uyarır.
@@ -262,13 +294,19 @@ export default function PlanPenceresi({
   });
 
   const girdiUret = (v: PlanFormu): PlanGirdisi => {
-    const ekipDegisti = mod !== "tekli" || EKIP_ALANLARI.some((a) => form.isFieldTouched(a));
     const sefler = v.sef_idler ?? [];
     const teknisyenler = v.teknisyen_idler ?? [];
+    // Ekip alanına dokunulup boş bırakıldıysa plan ekipsizdir (tayin sonra yapılır).
+    const ekipsiz = !sefler.length && !teknisyenler.length && !mevcut?.ekip.length;
+    const ekipDegisti =
+      mod !== "tekli" || (!ekipsiz && EKIP_ALANLARI.some((a) => form.isFieldTouched(a)));
+    const gunluk = v.sure_birimi === "GUN";
     return {
       plan_tarihi: v.plan_tarihi.format("YYYY-MM-DD"),
-      baslangic_saati: v.baslangic_saati ? v.baslangic_saati.format("HH:mm") : null,
-      sure_dk: v.sure_dk,
+      bitis_tarihi: gunluk ? (v.bitis_tarihi ?? v.plan_tarihi).format("YYYY-MM-DD") : null,
+      baslangic_saati: !gunluk && v.baslangic_saati ? v.baslangic_saati.format("HH:mm") : null,
+      sure_birimi: v.sure_birimi,
+      sure_dk: gunluk ? null : Math.round(v.sure! * (v.sure_birimi === "SAAT" ? 60 : 1)),
       ekip:
         mod === "yeniden" && !EKIP_ALANLARI.some((a) => form.isFieldTouched(a))
           ? null
@@ -322,6 +360,24 @@ export default function PlanPenceresi({
   // Sorumlu: ekipteki teknisyen ya da şef (§6.6).
   const sorumluAdaylari = [...secilenTeknisyenler, ...secilenSefler.filter((id) => !secilenTeknisyenler.includes(id))];
   const secilenTarih: Dayjs | undefined = Form.useWatch("plan_tarihi", form);
+  const secilenBitis: Dayjs | null | undefined = Form.useWatch("bitis_tarihi", form);
+  const sureBirimi: SureBirimi = Form.useWatch("sure_birimi", form) ?? "GUN";
+  const gunSayisi =
+    secilenTarih && secilenBitis ? secilenBitis.startOf("day").diff(secilenTarih.startOf("day"), "day") + 1 : 1;
+
+  /** Başlangıç değişince aralığın uzunluğu korunur (3 günlük iş 3 gün kalır). */
+  const baslangicDegisti = (yeni: Dayjs | null) => {
+    if (yeni) form.setFieldValue("bitis_tarihi", yeni.add(Math.max(gunSayisi, 1) - 1, "day"));
+  };
+  /** Birim değişince girilmiş süre yeni birime çevrilir (90 dk → 1,5 saat). */
+  const birimDegisti = (yeni: SureBirimi) => {
+    const sure = form.getFieldValue("sure") as number | undefined;
+    if (sure && yeni !== "GUN" && sureBirimi !== "GUN" && yeni !== sureBirimi) {
+      form.setFieldValue("sure", yeni === "DK" ? Math.round(sure * 60) : Math.max(sure / 60, SURE_SINIRI.SAAT.min));
+    } else if (yeni !== "GUN" && sureBirimi === "GUN") {
+      form.setFieldValue("sure", yeni === "DK" ? 60 : 1);
+    }
+  };
   const gecmisTarih = !!secilenTarih && secilenTarih.isBefore(dayjs(), "day");
   const nedenGerekli = mod === "yeniden" || (mod === "tekli" && !!mevcut);
   const lokasyonOnerisi = (oneri.data?.alanlar ?? []).filter((a) => a.alan in ALAN_ADLARI);
@@ -389,31 +445,98 @@ export default function PlanPenceresi({
           />
         )}
         <Form form={form} layout="vertical" requiredMark="optional">
+          <Form.Item name="sure_birimi" label="Planlama birimi" required>
+            <Segmented options={BIRIM_SECENEKLERI} onChange={(v) => birimDegisti(v as SureBirimi)} />
+          </Form.Item>
           <Row gutter={12}>
             <Col xs={24} sm={8}>
               <Form.Item
                 name="plan_tarihi"
-                label="Plan tarihi"
-                rules={[{ required: true }]}
+                label={sureBirimi === "GUN" ? "Başlangıç tarihi" : "Plan tarihi"}
+                rules={[{ required: true, message: "Tarih seçin" }]}
                 extra={gecmisTarih ? "Geçmiş tarih: kayıtta kısa gerekçe sorulur." : undefined}
               >
-                <DatePicker format="DD.MM.YYYY" style={{ width: "100%" }} />
+                <DatePicker format="DD.MM.YYYY" style={{ width: "100%" }} onChange={baslangicDegisti} />
               </Form.Item>
             </Col>
-            <Col xs={12} sm={8}>
-              <Form.Item name="baslangic_saati" label="Saat (boş = belirsiz)">
-                <TimePicker format="HH:mm" minuteStep={5} style={{ width: "100%" }} />
-              </Form.Item>
-            </Col>
-            <Col xs={12} sm={8}>
-              <Form.Item
-                name="sure_dk"
-                label="Planlanan süre (dk)"
-                rules={[{ required: true, type: "number", min: 15, max: 1440 }]}
-              >
-                <InputNumber min={15} max={1440} step={15} style={{ width: "100%" }} />
-              </Form.Item>
-            </Col>
+            {sureBirimi === "GUN" ? (
+              <>
+                <Col xs={14} sm={8}>
+                  <Form.Item
+                    name="bitis_tarihi"
+                    label="Bitiş tarihi"
+                    dependencies={["plan_tarihi"]}
+                    rules={[
+                      { required: true, message: "Tarih seçin" },
+                      ({ getFieldValue }) => ({
+                        validator: (_, v: Dayjs | null) => {
+                          const ilk = getFieldValue("plan_tarihi") as Dayjs | null;
+                          if (!v || !ilk) return Promise.resolve();
+                          const gun = v.startOf("day").diff(ilk.startOf("day"), "day") + 1;
+                          if (gun < 1) return Promise.reject(new Error("Bitiş, başlangıçtan önce olamaz"));
+                          return gun > GUN_UST
+                            ? Promise.reject(new Error(`En çok ${GUN_UST} gün`))
+                            : Promise.resolve();
+                        },
+                      }),
+                    ]}
+                  >
+                    <DatePicker
+                      format="DD.MM.YYYY"
+                      style={{ width: "100%" }}
+                      disabledDate={(d) => !!secilenTarih && d.isBefore(secilenTarih, "day")}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col xs={10} sm={8}>
+                  {/* Bitiş tarihiyle aynı bilgi; hangisi kolaysa ondan girilir. */}
+                  <Form.Item label="Gün sayısı" required>
+                    <InputNumber
+                      aria-label="Gün sayısı"
+                      min={1}
+                      max={GUN_UST}
+                      precision={0}
+                      value={gunSayisi}
+                      disabled={!secilenTarih}
+                      onChange={(g) => {
+                        if (g && secilenTarih) form.setFieldValue("bitis_tarihi", secilenTarih.add(g - 1, "day"));
+                      }}
+                      style={{ width: "100%" }}
+                    />
+                  </Form.Item>
+                </Col>
+              </>
+            ) : (
+              <>
+                <Col xs={12} sm={8}>
+                  <Form.Item name="baslangic_saati" label="Saat (boş = belirsiz)">
+                    <TimePicker format="HH:mm" minuteStep={5} style={{ width: "100%" }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={12} sm={8}>
+                  <Form.Item
+                    name="sure"
+                    label={SURE_SINIRI[sureBirimi].etiket}
+                    rules={[
+                      {
+                        required: true,
+                        type: "number",
+                        min: SURE_SINIRI[sureBirimi].min,
+                        max: SURE_SINIRI[sureBirimi].max,
+                      },
+                    ]}
+                  >
+                    <InputNumber
+                      min={SURE_SINIRI[sureBirimi].min}
+                      max={SURE_SINIRI[sureBirimi].max}
+                      step={SURE_SINIRI[sureBirimi].step}
+                      decimalSeparator=","
+                      style={{ width: "100%" }}
+                    />
+                  </Form.Item>
+                </Col>
+              </>
+            )}
           </Row>
           <Row gutter={12}>
             <Col xs={24} sm={12}>
@@ -538,7 +661,7 @@ export default function PlanPenceresi({
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="Seçilen kişi veya araç bu saatte başka bir işte (ya da müsait değil)."
+          message="Seçilen kişi veya araç bu zamanda başka bir işte (ya da müsait değil)."
         />
         <List
           size="small"

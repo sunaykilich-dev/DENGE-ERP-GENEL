@@ -77,7 +77,10 @@ KPI_TANIMLARI: dict[str, tuple[str, str]] = {
         "Çakışmalı plan",
         "Haftada sahadaki kişi/araç ya da müsaitlik bloğu yüzünden çakışan planlar",
     ),
-    "saat_belirsiz": ("Saati belirsiz", "Haftada başlangıç saati girilmemiş planlar"),
+    "saat_belirsiz": (
+        "Saati belirsiz",
+        "Haftada saatli planlanıp başlangıç saati girilmemiş işler (günlük plan sayılmaz)",
+    ),
     "bugun_tamamlanan": (
         "Bugün planlı, tamamlanan",
         "Seçili günde planı olan ve tamamlanmış/kapatılmış işler",
@@ -205,8 +208,7 @@ async def _plan_satirlari(
         ).all()
     )
 
-    gunler = [p.plan_date for p in planlar]
-    bas, bit = _gunler_utc(min(gunler), max(gunler))
+    bas, bit = _gunler_utc(min(p.plan_date for p in planlar), max(p.son_gun for p in planlar))
     # Gece yarısını aşan planlar komşu günle de çakışabilir: pencere bir gün geniş.
     bayraklar = await cakisma.aralik_bayraklari(
         db, bas - timedelta(days=1), bit + timedelta(days=1)
@@ -221,7 +223,9 @@ async def _plan_satirlari(
                 "plan_id": plan.id,
                 **d,
                 "plan_tarihi": plan.plan_date.isoformat(),
+                "bitis_tarihi": plan.son_gun.isoformat(),
                 "baslangic_saati": plan.start_time.strftime("%H:%M") if plan.start_time else None,
+                "sure_birimi": plan.duration_unit,
                 "sure_dk": plan.duration_min,
                 "starts_at": plan.starts_at.isoformat() if plan.starts_at else None,
                 "ends_at": plan.ends_at.isoformat() if plan.ends_at else None,
@@ -345,7 +349,7 @@ def takvim_sorgusu(
     aralik_dogrula(baslangic, bitis)
     return (
         plan_sorgusu(user, birim=birim, tur=tur)
-        .where(ServicePlan.plan_date >= baslangic, ServicePlan.plan_date <= bitis)
+        .where(ServicePlan.kapsar(baslangic, bitis))
         .order_by(
             ServicePlan.plan_date,
             ServicePlan.start_time.is_(None),
@@ -366,7 +370,8 @@ async def takvim(
     birim: str | None = None,
     tur: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Aralıktaki aktif plan satırları. Kapalı işlerin planı SÜZÜLMEZ, `kapali`
+    """Aralığa DEĞEN aktif plan satırları (çok günlük plan bir satırdır; ekran
+    onu kapsadığı her günde çizer). Kapalı işlerin planı SÜZÜLMEZ, `kapali`
     bayrağıyla döner (takvimde soluk, salt okunur — E02-23)."""
     satirlar = (
         await db.execute(takvim_sorgusu(user, baslangic, bitis, birim=birim, tur=tur))
@@ -554,6 +559,11 @@ async def havuz(
 # --- KPI (sayı = liste) --------------------------------------------------------------
 
 
+def _saat_belirsiz():
+    """Saati unutulmuş plan. Günlük planda saat zaten yoktur, eksik sayılmaz."""
+    return and_(ServicePlan.start_time.is_(None), ServicePlan.duration_unit != "GUN")
+
+
 async def kpi_sorgusu(
     db: AsyncSession,
     user: User,
@@ -571,15 +581,15 @@ async def kpi_sorgusu(
     pzt, paz = _hafta(gun)
     stmt = plan_sorgusu(user, birim=birim, tur=tur)
     acik = ServiceOrder.status.not_in(KAPALI)
-    hafta = and_(ServicePlan.plan_date >= pzt, ServicePlan.plan_date <= paz)
+    hafta = ServicePlan.kapsar(pzt, paz)
     if kod == "bugun_planli":
-        stmt = stmt.where(ServicePlan.plan_date == gun, acik)
+        stmt = stmt.where(ServicePlan.kapsar(gun, gun), acik)
     elif kod == "hafta_planli":
         stmt = stmt.where(hafta, acik)
     elif kod == "saat_belirsiz":
-        stmt = stmt.where(hafta, acik, ServicePlan.start_time.is_(None))
+        stmt = stmt.where(hafta, acik, _saat_belirsiz())
     elif kod == "bugun_tamamlanan":
-        stmt = stmt.where(ServicePlan.plan_date == gun, ServiceOrder.status.in_(COZULDU))
+        stmt = stmt.where(ServicePlan.kapsar(gun, gun), ServiceOrder.status.in_(COZULDU))
     elif kod == "cakismali":
         bas, bit = _gunler_utc(pzt, paz)
         idler = await cakisma.aralik_bayraklari(db, bas, bit)
@@ -634,8 +644,9 @@ EXCEL_BASLIKLARI = [
     "İl",
     "İlçe",
     "Plan Tarihi",
+    "Plan Bitişi",
     "Saat",
-    "Planlanan süre (dk)",
+    "Planlanan süre",
     "Ziyaret No",
     "Şef",
     "Teknisyenler",
@@ -644,6 +655,16 @@ EXCEL_BASLIKLARI = [
     "Çakışma",
     "Erteleme Sayısı",
 ]
+
+
+def sure_metni(s: dict[str, Any]) -> str:
+    """Planlanan süre, seçilen birimle: "3 gün", "2 saat", "1,5 saat", "45 dk"."""
+    if s["sure_birimi"] == "GUN":
+        ilk, son = date.fromisoformat(s["plan_tarihi"]), date.fromisoformat(s["bitis_tarihi"])
+        return f"{(son - ilk).days + 1} gün"
+    if s["sure_birimi"] == "SAAT":
+        return f"{round(s['sure_dk'] / 60, 2):g} saat".replace(".", ",")
+    return f"{s['sure_dk']} dk"
 
 
 def excel_satirlari(satirlar: list[dict[str, Any]], *, irtibatli: bool) -> tuple[list, list]:
@@ -668,8 +689,9 @@ def excel_satirlari(satirlar: list[dict[str, Any]], *, irtibatli: bool) -> tuple
             s["il"],
             s["ilce"],
             date.fromisoformat(s["plan_tarihi"]),
-            s["baslangic_saati"] or "Belirsiz",
-            s["sure_dk"],
+            date.fromisoformat(s["bitis_tarihi"]),
+            "Günlük" if s["sure_birimi"] == "GUN" else s["baslangic_saati"] or "Belirsiz",
+            sure_metni(s),
             s["ziyaret_no"],
             sefler,
             teknisyenler,
@@ -686,8 +708,10 @@ def excel_satirlari(satirlar: list[dict[str, Any]], *, irtibatli: bool) -> tuple
 
 # --- Kaynak (ekip) görünümü (TS-190, E02-21, E02-20, E08-D03) --------------------------
 #
-# Personel × gün tablosu: hücrede **planlanan** dakika ("plan 240 dk"), gerçek
-# süre DEĞİL. Yalnız sahaya giden üyelikler sayılır (şef sorumlu ise sahaya
+# Personel × gün tablosu: hücrede **planlanan** iş/ziyaret sayısı ve saatli
+# planların dakikası, gerçek süre DEĞİL. Günlük planın dakikası yoktur;
+# kapladığı her günde `gunluk_sayisi`'na yazılır (uydurma süre toplanmaz).
+# Yalnız sahaya giden üyelikler sayılır (şef sorumlu ise sahaya
 # gitmez, E02-10). İptal edilen işin planı sayılmaz. Müsaitlik blokları ve
 # katılımcısı girilmiş eğitim oturumları SALT OKUNUR blok olarak gelir
 # (eğitim oturumu çakışma motoruna girmez; yalnız görünür). Planlayıcı
@@ -727,8 +751,7 @@ async def kaynak_gorunumu(
         .where(
             ServicePlan.is_active.is_(True),
             ServicePlan.is_deleted.is_(False),
-            ServicePlan.plan_date >= pzt,
-            ServicePlan.plan_date <= paz,
+            ServicePlan.kapsar(pzt, paz),
             ServicePlanMember.sahaya_gidiyor.is_(True),
         )
     )
@@ -753,6 +776,7 @@ async def kaynak_gorunumu(
                 ServicePlanMember.user_id,
                 ServicePlan.id,
                 ServicePlan.plan_date,
+                ServicePlan.son_gun,
                 ServicePlan.duration_min,
                 ServicePlan.visit_id,
                 ServicePlan.service_order_id,
@@ -762,8 +786,7 @@ async def kaynak_gorunumu(
             .where(
                 ServicePlan.is_active.is_(True),
                 ServicePlan.is_deleted.is_(False),
-                ServicePlan.plan_date >= pzt,
-                ServicePlan.plan_date <= paz,
+                ServicePlan.kapsar(pzt, paz),
                 ServicePlanMember.sahaya_gidiyor.is_(True),
                 ServicePlanMember.user_id.in_(kimlikler),
                 ServiceOrder.is_deleted.is_(False),
@@ -776,22 +799,34 @@ async def kaynak_gorunumu(
     )
 
     def bos() -> dict[str, Any]:
-        return {"plan_dk": 0, "ziyaretler": set(), "isler": set(), "cakisma": False}
+        return {
+            "plan_dk": 0,
+            "gunluk": set(),
+            "ziyaretler": set(),
+            "isler": set(),
+            "cakisma": False,
+        }
 
     # Ziyaretin süresi kişi başına BİR KEZ sayılır (rol testi B2): ziyaretteki
     # her işin planı ziyaretin süresini taşır; toplanınca 5 cihazlık 300 dk'lık
     # ziyaret 1500 dk görünüyordu. Ziyaretsiz plan kendi süresiyle sayılır.
     hucre: dict[tuple[int, date], dict[str, Any]] = {}
     sureler: dict[tuple[int, date], dict[str, int]] = {}
-    for uid, plan_id, gun, sure, visit_id, so_id in planlar:
-        h = hucre.setdefault((uid, gun), bos())
+    for uid, plan_id, ilk_gun, son_gun, sure, visit_id, so_id in planlar:
         anahtar = f"Z{visit_id}" if visit_id else f"P{plan_id}"
-        kume = sureler.setdefault((uid, gun), {})
-        kume[anahtar] = max(kume.get(anahtar, 0), int(sure))
-        h["plan_dk"] = sum(kume.values())
-        h["ziyaretler"].add(anahtar)
-        h["isler"].add(so_id)
-        h["cakisma"] = h["cakisma"] or plan_id in bayraklar
+        for gun in gunler:
+            if not ilk_gun <= gun <= son_gun:
+                continue
+            h = hucre.setdefault((uid, gun), bos())
+            if sure is None:
+                h["gunluk"].add(anahtar)
+            else:
+                kume = sureler.setdefault((uid, gun), {})
+                kume[anahtar] = max(kume.get(anahtar, 0), int(sure))
+                h["plan_dk"] = sum(kume.values())
+            h["ziyaretler"].add(anahtar)
+            h["isler"].add(so_id)
+            h["cakisma"] = h["cakisma"] or plan_id in bayraklar
 
     musaitlik: dict[tuple[int, date], list[dict[str, Any]]] = {}
     for blok in (
@@ -845,13 +880,16 @@ async def kaynak_gorunumu(
     for k in kisiler:
         hucreler = []
         toplam = 0
+        planli_gun = 0
         for gun in gunler:
             h = hucre.get((k.id, gun)) or bos()
             toplam += h["plan_dk"]
+            planli_gun += bool(h["isler"])
             hucreler.append(
                 {
                     "gun": gun.isoformat(),
                     "plan_dk": h["plan_dk"],
+                    "gunluk_sayisi": len(h["gunluk"]),
                     "ziyaret_sayisi": len(h["ziyaretler"]),
                     "is_sayisi": len(h["isler"]),
                     "cakisma": h["cakisma"],
@@ -865,6 +903,7 @@ async def kaynak_gorunumu(
                 "ad": k.full_name,
                 "saha_rolu": k.saha_rolu,
                 "toplam_plan_dk": toplam,
+                "planli_gun": planli_gun,
                 "hucreler": hucreler,
             }
         )
@@ -879,7 +918,9 @@ async def kaynak_gorunumu(
 #
 # Birim: ZİYARET (aynı ziyaretin işleri tek birim; ziyaretsiz plan tek başına).
 # Uyum = ziyaretin işlerine girilen İLK geçerli YOL/SAHA bölümünün İstanbul
-# günü plan günüyle AYNI mı (KD-24: ISCILIK yok, saha emeği SAHA). Süre kaydı
+# günü plan günüyle AYNI mı (KD-24: ISCILIK yok, saha emeği SAHA); çok günlük
+# planda aralığın İÇİNDE mi. Süren aralıkta henüz kayıt yoksa ziyaret
+# değerlendirilmez (daha günü bitmedi, "eksik" değildir). Süre kaydı
 # yoksa "süre kaydı eksik" — ayrı satır, ORAN PAYDASINA GİRMEZ. Yalnız plan
 # günü bugün ya da geçmiş olan ziyaretler değerlendirilir (gelecek plan
 # "eksik" sayılmaz). Planlanan süre hiçbir kolonda "gerçek süre" adıyla yoktur;
@@ -899,12 +940,12 @@ BEKLEYEN_ARALIKLARI = (
 )
 
 
-def uyum_sinifi(plan_gunu: date, ilk_kayit: datetime | None) -> str:
-    """Saf kural (unit testli): aynı İstanbul günü → UYUMLU, farklı → KAYDI,
-    kayıt yok → EKSIK."""
+def uyum_sinifi(plan_gunu: date, ilk_kayit: datetime | None, son_gun: date | None = None) -> str:
+    """Saf kural (unit testli): ilk kayıt plan gün(ler)inde → UYUMLU, değilse
+    → KAYDI, kayıt yok → EKSIK."""
     if ilk_kayit is None:
         return "EKSIK"
-    return "UYUMLU" if yerel_gun(ilk_kayit) == plan_gunu else "KAYDI"
+    return "UYUMLU" if plan_gunu <= yerel_gun(ilk_kayit) <= (son_gun or plan_gunu) else "KAYDI"
 
 
 def uyum_orani(uyumlu: int, kaydi: int) -> float | None:
@@ -918,6 +959,7 @@ class _UyumGrubu:
     anahtar: str
     etiket: str
     plan_tarihi: date
+    son_gun: date
     birim: str
     tur: str  # SERVIS | BAKIM
     il: str | None
@@ -1023,6 +1065,7 @@ async def _uyum_gruplari(
                 anahtar=anahtar,
                 etiket=ziyaret_no.get(plan.visit_id) or so.so_no,
                 plan_tarihi=plan.plan_date,
+                son_gun=plan.son_gun,
                 birim=so.birim,
                 tur="SERVIS",
                 il=iller.get(so.address_id),
@@ -1030,6 +1073,7 @@ async def _uyum_gruplari(
                 address_id=so.address_id,
             )
             gruplar[anahtar] = g
+        g.son_gun = max(g.son_gun, plan.son_gun)
         g.so_idler.append(so.id)
         g.so_nolari.append(so.so_no)
         turler.setdefault(anahtar, set()).add(so.tur)
@@ -1040,8 +1084,9 @@ async def _uyum_gruplari(
             g.ilk_kayit = kayit
     for anahtar, g in gruplar.items():
         g.tur = "BAKIM" if turler[anahtar] == {"PB"} else "SERVIS"
-        g.sinif = uyum_sinifi(g.plan_tarihi, g.ilk_kayit)
-    return list(gruplar.values())
+        g.sinif = uyum_sinifi(g.plan_tarihi, g.ilk_kayit, g.son_gun)
+    bugun = yerel_bugun(clock)
+    return [g for g in gruplar.values() if g.ilk_kayit is not None or g.son_gun <= bugun]
 
 
 def _kirilim(gruplar: list[_UyumGrubu], anahtar_fn) -> list[dict[str, Any]]:
@@ -1308,8 +1353,7 @@ async def bolge_onerisi(
         await db.execute(
             plan_sorgusu(user)
             .where(
-                ServicePlan.plan_date >= tarih - timedelta(days=gun),
-                ServicePlan.plan_date <= tarih + timedelta(days=gun),
+                ServicePlan.kapsar(tarih - timedelta(days=gun), tarih + timedelta(days=gun)),
                 ServiceOrder.status.not_in(KAPALI),
                 ServiceOrder.id != so.id,
             )
@@ -1396,7 +1440,7 @@ async def planlama_uyarilari(db: AsyncSession, user: User, clock: Clock) -> list
     acik = ServiceOrder.status.not_in(KAPALI)
     uyarilar: list[Uyari] = []
 
-    yarin_adet = await _say(db, plan_sorgusu(user).where(ServicePlan.plan_date == yarin, acik))
+    yarin_adet = await _say(db, plan_sorgusu(user).where(ServicePlan.kapsar(yarin, yarin), acik))
     uyarilar.append(
         Uyari(
             kod="servis.yarin_plan",
@@ -1425,7 +1469,7 @@ async def planlama_uyarilari(db: AsyncSession, user: User, clock: Clock) -> list
         )
     )
 
-    hafta = and_(ServicePlan.plan_date >= bugun, ServicePlan.plan_date <= yedi)
+    hafta = ServicePlan.kapsar(bugun, yedi)
     bas, bit = _gunler_utc(bugun, yedi)
     idler = await cakisma.aralik_bayraklari(db, bas, bit)
     cakisan = 0
@@ -1448,9 +1492,7 @@ async def planlama_uyarilari(db: AsyncSession, user: User, clock: Clock) -> list
             onem="uyari",
         )
     )
-    belirsiz = await _say(
-        db, plan_sorgusu(user).where(hafta, acik, ServicePlan.start_time.is_(None))
-    )
+    belirsiz = await _say(db, plan_sorgusu(user).where(hafta, acik, _saat_belirsiz()))
     uyarilar.append(
         Uyari(
             kod="servis.saat_belirsiz",
