@@ -1,0 +1,30 @@
+# Kararlar 2026-12-29: Kâğıt servis formlarından geçmiş servis kayıtları
+
+Kullanıcı isteği: Güvenlik Sistemleri'nin kâğıt servis formları (2023–2026)
+ERP'de geçmiş iş olarak açılsın; önce 1 Aralık 2026'dan önceki 1.200 iş,
+Kasım işleri ERP'dekilerle karşılaştırılarak. Aralık'taki 110 iş sonraya kaldı.
+
+Uygulama: `gecmis_servis` içe aktarma profili (İçe Aktarma › Geçmiş Servis
+Kayıtları), migration `fdx000000001`. Dal: `gecmis-servis-kayitlari`.
+
+| Konu | Karar | Gerekçe |
+|---|---|---|
+| Dosya | Çok sayfalı aktarım listesi olduğu gibi yüklenir. "Kararınız" sütunu aynı dosyada doldurulur. | Ara dosya hazırlamak gerekmez, elle kopyalama hatası olmaz. |
+| Numara | Dosyadaki servis no (`2025-0001`) iş numarası olur. | Kullanıcı: yıl içi sıralı servis numarası. |
+| Mükerrer | Kaynak anahtarı ilk gidişin form fotoğrafından üretilir. Aynı form ikinci kez iş açmaz. | Eski form bulunup eklenince numaralar kayabilir. |
+| Sonradan eklenen form | İlk aktarımdan sonra bulunan forma yılın son numarasından sonra numara verilir. ERP'deki numara değişmez. | Açılmış işin numarası basılı belgede olabilir. |
+| ERP ile karşılaştırma | Aynı seri ±30 gün ya da aynı müşteri ±10 gün içindeyse satır "benzer iş" olarak işaretlenir ve seçilmedikçe açılmaz. 1 Aralık 2026 ve sonrası her durumda işaretlenir. | Kullanıcı: "mevcut kayıtlarla ve tarihlerle karşılaştır". |
+| Durum | KAPALI → KAPATILDI (formdaki tarih). AÇIK ve KONTROL EDİLECEK → PLANLAMADA. "Kararınız = Kapat" son gidiş tarihiyle kapatır. | Kullanıcı: "açık bırakırız kaydederiz". |
+| Aynı arıza | Bir iş, birden çok gidiş. Yapılan işlerin tamamı sonuçta ve gidişlerde yazar. | Kullanıcı: "eksiksiz yazman gerekiyor". |
+| İş emrini veren, plaka | Ekranda ve basılı formda görünür. Bakım formunda yapılan işlem de basılır. | Kullanıcı: "iş emrine çıksın". |
+| Teknisyen | Kapalı işe tayin edilir; açık işe edilmez, adı gidişte yazar. | Yıllar öncesinin açık işi teknisyenin güncel listesine düşmesin. |
+| Seri no | Kesin okunamayan seri notla yazılır, kütükteki cihaza bağlanmaz. Seri olmayan değer ("—", "seri yok") cihaz listesinde metin kalır. | Yanlış cihaza geçmiş yazılmasın. |
+| Müşteri | Hesap yalnız kesin eşleşirse bağlanır, yoksa formdaki ad yazılır. | Uydurma eşleşme olmaz. |
+| Günlük işler | Panel kutuları, uyarılar ve planlama havuzu geçmiş kayıtları saymaz. Listede "Geçmiş kayıt" yazar, süzgeci vardır. Ulaşım/km ve SLA uygulanmaz. | Yüzlerce eski iş günlük takibi bozmasın. |
+| Parça | Yalnız metin; stok hareketi, fatura ve bildirim oluşmaz. | Geçmiş işlem bugünkü stoku değiştirmemeli. |
+| Yetki | `sistem.goc` (yönetici). | `servis.yaz` teknisyenlerde de var; toplu geçmiş yükleme onların işi değil. |
+| KVKK | Saklama süresi dolunca gidişlerdeki imzalayan ve ek irtibat da silinir. | İrtibat alanlarıyla aynı kural. |
+
+Deneme (2026-12-29, yerel deneme ERP'si, önce yedek alındı): 1.310 satır
+hatasız okundu; örnek 10 iş açıldı, aynı dosyanın ikinci yüklenişinde 10 satır
+da reddedildi.
