@@ -723,7 +723,11 @@ export default function ServisIsFormu({
     const { serisiz_cihazlar: _s, seriler: _r, cihaz_bilgileri: _c, atamalar: _a, ...temel } = govdeKur(v);
     const adaylar = bakimAdaylari.data ?? [];
     const secilen = v.bakim_tayin ?? [];
-    const ilkTeknisyen = secilen.find((id) => adaylar.find((k) => k.id === id)?.saha_rolu !== "SEF");
+    const rolu = (id: number) => adaylar.find((k) => k.id === id)?.saha_rolu;
+    // Sorumlu: önce teknisyen; yoksa kiralama personeli.
+    const ilkTeknisyen =
+      secilen.find((id) => !["SEF", "KIRALAMA"].includes(rolu(id) ?? "")) ??
+      secilen.find((id) => rolu(id) !== "SEF");
     try {
       const r = await teknikServisApi.topluBakim({
         ...temel,

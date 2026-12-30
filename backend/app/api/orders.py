@@ -219,7 +219,7 @@ async def _getir(db: DbDep, siparis_id: int, user: User) -> Order:
 async def _kalemleri_yaz(db: DbDep, siparis: Order, kalemler: list[KalemIn]) -> None:
     for sira, k in enumerate(kalemler):
         try:
-            veri = await kalem_alanlari(db, **k.model_dump())
+            veri = await kalem_alanlari(db, **k.model_dump(), para_birimi=siparis.currency)
         except ValueError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
         db.add(OrderLine(order_id=siparis.id, sort_order=sira, **veri))

@@ -456,7 +456,7 @@ class ServiceOrder(
             name="ck_so_pb_bag",
         ),
         CheckConstraint("reopen_count >= 0", name="ck_so_yeniden_acilma"),
-        # Geçmiş servis kaydı yalnız içe aktarmadan gelir (fdx000000001).
+        # Geçmiş servis kaydı yalnız içe aktarmadan gelir (fdyg00000001).
         CheckConstraint(
             "gecmis_bilgi IS NULL OR (jsonb_typeof(gecmis_bilgi) = 'object' "
             "AND source_system IS NOT NULL)",
@@ -534,7 +534,7 @@ class ServiceOrder(
     form_no: Mapped[str | None] = mapped_column(String(10))
     # Güvenlik Teknik Servis Formu alanları (`guvenlik_formlari`; fcz000000001).
     teknik_servis_formu: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    # 2026-12-29 (fdx000000001): kâğıt formdan aktarılan eski iş. NULL = ERP'de
+    # 2026-12-29 (fdyg00000001): kâğıt formdan aktarılan eski iş. NULL = ERP'de
     # açılmış iş. Gidişler, parçalar ve formdaki notlar; anahtarlar
     # `services/imports/gecmis_servis.py`'de. Panel sayaçları, uyarılar ve
     # planlama havuzu bu işleri saymaz (`gecmis_kayit_mi`).

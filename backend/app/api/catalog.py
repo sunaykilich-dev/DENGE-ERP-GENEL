@@ -11,8 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import DbDep, client_ip, require_permission
-from app.models import Product, ProductBundleItem, User
-from app.schemas.catalog import PaketKalemi, UrunIn, UrunOut, UrunPatch
+from app.models import Product, ProductBundleItem, UrunAlisFiyati, User
+from app.schemas.catalog import PaketKalemi, UrunAlisFiyatiIn, UrunIn, UrunOut, UrunPatch
 from app.services import audit, sirketler
 from app.services import sirket_kapsami as kapsam
 from app.services.normalize import tr_normkey
@@ -22,6 +22,8 @@ router = APIRouter(prefix="/api/urunler", tags=["katalog"])
 
 Okuyucu = Annotated[User, Depends(require_permission("urun.gor"))]
 Yazici = Annotated[User, Depends(require_permission("urun.yaz"))]
+MaliyetGoren = Annotated[User, Depends(require_permission("urun.gor", "maliyet.gor"))]
+MaliyetYazan = Annotated[User, Depends(require_permission("urun.yaz", "maliyet.gor"))]
 
 
 def _cikti(urun: Product, eskiler: list[str] | None = None) -> UrunOut:
@@ -71,7 +73,9 @@ async def listele(
     model: str | None = None,
     pasifler: bool = False,
     yedek_parca: bool | None = None,
-    limit: int = Query(default=200, ge=1, le=500),
+    # Seçim listeleri kataloğun tamamını ister (tek şirkette 5.000 kart);
+    # 500 sınırı kalan ürünleri sessizce seçilemez yapıyordu.
+    limit: int = Query(default=200, ge=1, le=20_000),
 ) -> list[UrunOut]:
     stmt = (
         select(Product)
@@ -276,3 +280,49 @@ async def guncelle(
     await db.commit()
     await db.refresh(urun, ["bundle_items"])
     return _cikti(urun, await eski_kodlar(db, urun.id))
+
+
+# --- Alış ve bayi fiyatı (yalnız `maliyet.gor`) -------------------------------
+
+
+async def _gorunur_urun(db: DbDep, user: User, urun_id: int) -> Product:
+    urun = await db.get(Product, urun_id)
+    if urun is None or urun.is_deleted or not kapsam.urun_gorunur_mu(user, urun.sirket):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ürün bulunamadı")
+    return urun
+
+
+@router.get("/{urun_id}/alis-fiyati", response_model=UrunAlisFiyatiIn)
+async def alis_fiyati_getir(urun_id: int, db: DbDep, user: MaliyetGoren) -> UrunAlisFiyatiIn:
+    urun = await _gorunur_urun(db, user, urun_id)
+    kayit = await db.get(UrunAlisFiyati, urun.id)
+    if kayit is None:
+        return UrunAlisFiyatiIn(currency=urun.currency)
+    return UrunAlisFiyatiIn.model_validate(kayit)
+
+
+@router.put("/{urun_id}/alis-fiyati", response_model=UrunAlisFiyatiIn)
+async def alis_fiyati_yaz(
+    urun_id: int, payload: UrunAlisFiyatiIn, request: Request, db: DbDep, user: MaliyetYazan
+) -> UrunAlisFiyatiIn:
+    urun = await _gorunur_urun(db, user, urun_id)
+    _sirket_yazilabilir_mi(user, urun.sirket)
+    kayit = await db.get(UrunAlisFiyati, urun.id)
+    if kayit is None:
+        kayit = UrunAlisFiyati(product_id=urun.id, created_by=user.id)
+        db.add(kayit)
+    for alan, deger in payload.model_dump().items():
+        setattr(kayit, alan, deger)
+    kayit.updated_by = user.id
+    # Tutar denetim kaydına yazılmaz: kaydı `maliyet.gor` olmayan da okuyabilir.
+    await audit.log(
+        db,
+        "products",
+        "alis_fiyati_guncelle",
+        entity_id=urun.id,
+        new_value={"code": urun.code},
+        user_id=user.id,
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return payload

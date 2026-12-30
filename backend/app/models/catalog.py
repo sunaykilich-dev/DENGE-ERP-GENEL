@@ -236,6 +236,33 @@ class UrunEskiKodu(Base, PkMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class UrunAlisFiyati(Base, TimestampMixin, ActorMixin):
+    """Ürünün tedarikçi listesindeki alış ve bayi fiyatı (fdx000000001).
+
+    `products`'ta DEĞİL, 1:1 ayrı tabloda: ürün kartını herkes okur, bu iki
+    fiyatı yalnız `maliyet.gor`. Bayi fiyatı da kapalı; çoğu parçada alışın
+    sabit katı olduğu için alış ondan geri hesaplanabilir. Son kullanıcı
+    fiyatı ürün kartının `list_price` alanıdır. Vida gibi kalemler kuruşun
+    altında olduğu için dört hane.
+    """
+
+    __tablename__ = "urun_alis_fiyatlari"
+    __table_args__ = (
+        CheckConstraint("alis_fiyati IS NULL OR alis_fiyati >= 0", name="ck_urun_alis_fiyati"),
+        CheckConstraint("bayi_fiyati IS NULL OR bayi_fiyati >= 0", name="ck_urun_bayi_fiyati"),
+        CheckConstraint("currency IN ('TRY', 'USD', 'EUR')", name="ck_urun_alis_para_birimi"),
+    )
+
+    product_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("products.id", name="fk_urun_alis_fiyati_urun", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    alis_fiyati: Mapped[float | None] = mapped_column(Numeric(14, 4))
+    bayi_fiyati: Mapped[float | None] = mapped_column(Numeric(14, 4))
+    currency: Mapped[str] = mapped_column(String(3), server_default=text("'TRY'"))
+
+
 @event.listens_for(Product, "before_insert")
 @event.listens_for(Product, "before_update")
 def _urun_anahtari(_mapper, _connection, target: Product) -> None:

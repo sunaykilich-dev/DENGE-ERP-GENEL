@@ -179,7 +179,7 @@ export default function SatinAlmaPage() {
 
   const urunler = useQuery({
     queryKey: ["urunler-satinalma"],
-    queryFn: () => api.get<Urun[]>("/api/urunler?limit=500"),
+    queryFn: () => api.get<Urun[]>("/api/urunler?limit=20000"),
   });
 
   // Serisiz mal kabulün hedef deposu (TS-196): mobilite depoları + (yetkiliyse) servis depoları.

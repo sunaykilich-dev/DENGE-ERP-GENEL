@@ -88,6 +88,7 @@ export interface PersonelKpi {
 export interface AtanabilirKisi {
   id: number;
   ad: string;
+  /** SEF | TEKNISYEN | STAJYER | KIRALAMA (Güvenlik işine tayin edilebilen kiralama personeli). */
   saha_rolu: string;
   birimler: string[];
   birincil_birim: string | null;

@@ -14,10 +14,11 @@ Kilitlenenler:
 - Görünürlük: kişi kendini, yönetici bağlısını, İK herkesi; başkası 404.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
+from app.models import IzinTalebi
 from app.services import settings as ayar_svc
 from tests.integration.test_personel import _giris
 
@@ -218,3 +219,79 @@ async def test_gorunurluk(client, ortam):
     await _giris(client, "ik_uzmani")
     assert (await client.get(f"/api/pdks/ay?kisi_id={kisi}")).status_code == 200
     assert len((await client.get("/api/pdks/kisiler")).json()) >= 4
+
+
+# ---------------------------------------------------------------- tüm personel
+
+
+async def test_gunluk_tum_personel(client, db, ortam):
+    """Günlük takip: herkes tek listede; gelmeyen de satır alır, izinli ayrı görünür."""
+    db.add(
+        IzinTalebi(
+            personel_id=ortam["yabanci"].id,
+            tur="YILLIK",
+            baslangic=date(2026, 12, 14),
+            bitis=date(2026, 12, 15),
+            gun_sayisi=2,
+            vekil_id=ortam["mudur"].id,
+            izin_ili="İstanbul",
+            iletisim_tel="0500",
+            durum="ONAYLANDI",
+        )
+    )
+    await db.commit()
+    client.clock.set(_an(14, 9, 10))
+    await _hazir(client, "calisan")
+    await _bas(client, "GIRIS")
+    # Ekibi olmayan yalnız kendini görür.
+    kendi = (await client.get("/api/pdks/gun")).json()["satirlar"]
+    assert [s["kisi"]["id"] for s in kendi] == [ortam["calisan"].id]
+    await client.post("/api/auth/logout")
+
+    await _giris(client, "mudur")
+    ekip = (await client.get("/api/pdks/gun?gun=2026-12-14")).json()["satirlar"]
+    assert {s["kisi"]["id"] for s in ekip} == {ortam["mudur"].id, ortam["calisan"].id}
+    await client.post("/api/auth/logout")
+
+    await _giris(client, "ik_uzmani")
+    gun = (await client.get("/api/pdks/gun?gun=2026-12-14")).json()
+    satir = {s["kisi"]["id"]: s for s in gun["satirlar"]}
+    assert satir[ortam["calisan"].id]["durum"] == "GEC"
+    assert satir[ortam["calisan"].id]["ilk_giris"] == "09:10"
+    assert len(satir[ortam["calisan"].id]["kayitlar"]) == 1
+    assert satir[ortam["mudur"].id]["durum"] == "KAYIT_YOK"
+    assert satir[ortam["yabanci"].id]["durum"] == "IZINLI"
+    assert sum(gun["sayac"].values()) == len(gun["satirlar"])
+    assert (await client.get("/api/pdks/gun?gun=2026-12-15")).status_code == 400  # gelecek
+
+
+async def test_aylik_tum_personel_kisi_ayiyla_ayni(client, db, ortam):
+    """Toplu ay satırı, kişinin kendi ay sayfasındaki sayılarla aynıdır."""
+    ortam["yabanci"].ise_giris_tarihi = date(2026, 12, 11)
+    await db.commit()
+    await _saat(client, _an(14, 9, 10))
+    await client.post("/api/pdks/aydinlatma/okudum")
+    await _bas(client, "GIRIS")
+    await _saat(client, _an(14, 18, 10))
+    await _bas(client, "CIKIS")
+    await client.post("/api/auth/logout")
+    await _saat(client, _an(15, 9, 0), "ik_uzmani")
+    toplu = (await client.get("/api/pdks/ay-toplu?yil=2026&ay=12")).json()
+    satir = {s["kisi"]["id"]: s for s in toplu["satirlar"]}
+    c = satir[ortam["calisan"].id]
+    assert (c["gelinen_gun"], c["gec_dk"], c["calisilan_dk"]) == (1, c["gec_dk"], 540)
+    assert c["gec_dk"] > 0 and c["sayac"]["GEC"] == 1
+    for ad in ("calisan", "yabanci"):
+        kisi = ortam[ad].id
+        tek = (await client.get(f"/api/pdks/ay?yil=2026&ay=12&kisi_id={kisi}")).json()
+        assert tek["sayac"] == satir[kisi]["sayac"]
+    assert sum(satir[ortam["yabanci"].id]["sayac"].values()) == 5  # işe girişten sonrası
+    bos = await client.get("/api/pdks/ay-toplu?yil=2027&ay=1")
+    assert bos.status_code == 200 and bos.json()["satirlar"] == []
+
+
+async def test_resmi_tatil_kayit_yok_sayilmaz(client, ortam):
+    await _saat(client, datetime(2026, 10, 30, 9, 0, tzinfo=UTC))
+    ay = (await client.get("/api/pdks/ay?yil=2026&ay=10")).json()
+    gunler = {g["gun"]: g["durum"] for g in ay["gunler"]}
+    assert gunler["2026-10-29"] == "TATIL" and gunler["2026-10-28"] == "KAYIT_YOK"

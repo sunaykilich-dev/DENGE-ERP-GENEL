@@ -3,17 +3,18 @@
  *
  * - Kişi kendi ayını, yönetici doğrudan bağlılarını, İK (`pdks.yonet`)
  *   herkesi görür (K5).
+ * - Günlük / Aylık görünüm; ekibi olan "Tüm personel"i de seçebilir.
  * - Kapılar sekmesi (`pdks.yonet`): kapıdaki QR'ı bir kez okutup tanıtır;
  *   metin saklanmaz, özeti eşleştirilir.
  */
-import { DeleteOutlined, PrinterOutlined, QrcodeOutlined } from "@ant-design/icons";
+import { DeleteOutlined, LeftOutlined, PrinterOutlined, QrcodeOutlined, RightOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Card, Collapse, DatePicker, Form, Input, Modal, Popconfirm, QRCode, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Card, Collapse, DatePicker, Form, Input, Modal, Popconfirm, QRCode, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useState } from "react";
 
 import type { ApiError } from "../api/client";
-import { DURUM_RENGI, kapiQrAdresi, pdksApi, type GunDurumu, type GunOzeti, type PdksKapisi } from "../api/pdks";
+import { DURUM_RENGI, kapiQrAdresi, pdksApi, type AyToplu, type GunDurumu, type GunOzeti, type GunToplu, type PdksKapisi } from "../api/pdks";
 import { useAuth } from "../auth/AuthContext";
 import KameraOkuyucu from "../components/barkod/KameraOkuyucu";
 
@@ -21,7 +22,7 @@ const { Text } = Typography;
 
 const sure = (dk: number | null) => (dk == null ? "—" : `${Math.floor(dk / 60)} sa ${dk % 60} dk`);
 
-const SAYAC_SIRASI: GunDurumu[] = ["TAM", "GEC", "CIKIS_YOK", "GIRIS_YOK", "KAYIT_YOK", "MESAI_DISI"];
+const SAYAC_SIRASI: GunDurumu[] = ["TAM", "GEC", "CIKIS_YOK", "GIRIS_YOK", "KAYIT_YOK", "IZINLI", "TATIL", "MESAI_DISI"];
 const SAYAC_ADI: Record<GunDurumu, string> = {
   TAM: "Zamanında",
   GEC: "Geç",
@@ -30,104 +31,295 @@ const SAYAC_ADI: Record<GunDurumu, string> = {
   KAYIT_YOK: "Kayıt yok",
   HAFTA_SONU: "Hafta sonu",
   MESAI_DISI: "Mesai dışı",
+  IZINLI: "İzinli / eğitimde",
+  TATIL: "Resmî tatil",
 };
 
-function DevamTablosu() {
-  const { kullanici } = useAuth();
-  const [ay, setAy] = useState<Dayjs>(dayjs());
-  const [kisiId, setKisiId] = useState<number | undefined>(undefined);
-  const kisiler = useQuery({ queryKey: ["pdks-kisiler"], queryFn: pdksApi.kisiler });
+/** Kişi seçicide "Tüm personel" (gerçek kullanıcı kimliği 0 olamaz). */
+const TUMU = 0;
+
+function Sayaclar({ sayac }: { sayac: Partial<Record<GunDurumu, number>> }) {
+  return (
+    <Space wrap style={{ marginBottom: 12 }}>
+      {SAYAC_SIRASI.filter((s) => sayac[s]).map((s) => (
+        <Tag key={s} color={DURUM_RENGI[s]}>
+          {SAYAC_ADI[s]}: {sayac[s]}
+        </Tag>
+      ))}
+    </Space>
+  );
+}
+
+const saatHucresi = (v: string | null) => <span className="mono">{v ?? "—"}</span>;
+
+const durumSutunu = {
+  title: "Durum",
+  dataIndex: "durum",
+  render: (v: GunDurumu, r: GunOzeti) => (
+    <Space size={4} wrap>
+      <Tag color={DURUM_RENGI[v]}>{r.durum_adi}</Tag>
+      {r.gec_dk > 0 && <Text type="warning">{r.gec_dk} dk</Text>}
+      {r.ofis_disi_qr && (
+        <Tooltip title="Kapı QR'ı ofis ağı dışından okutulmuş">
+          <Tag color="gold">QR · ağ dışı</Tag>
+        </Tooltip>
+      )}
+    </Space>
+  ),
+};
+
+const saatSutunlari = [
+  { title: "Giriş", dataIndex: "ilk_giris", render: saatHucresi },
+  { title: "Çıkış", dataIndex: "son_cikis", render: saatHucresi },
+  { title: "Süre", dataIndex: "calisilan_dk", responsive: ["sm" as const], render: sure },
+];
+
+/** Satır açılınca günün tek tek okutmaları. */
+const kayitAcilimi = {
+  rowExpandable: (r: GunOzeti) => (r.kayitlar?.length ?? 0) > 0,
+  expandedRowRender: (r: GunOzeti) => (
+    <Space orientation="vertical" size={2}>
+      {r.kayitlar?.map((k) => (
+        <Space key={k.id} size={6} wrap>
+          <Text className="mono">{k.saat}</Text>
+          {k.yon_adi}
+          <Text type="secondary">{k.kapi ?? k.kaynak_adi}</Text>
+          {k.ag_etiketi === "DIS" && <Tag color="gold">Ofis ağı dışı</Tag>}
+          {k.konum_durumu === "ALINAMADI" && <Tag>Konum alınamadı</Tag>}
+          {k.enlem != null && (
+            <a href={`https://www.google.com/maps?q=${k.enlem},${k.boylam}`} target="_blank" rel="noreferrer">
+              Konum
+            </a>
+          )}
+        </Space>
+      ))}
+    </Space>
+  ),
+};
+
+type KisiSec = (id: number) => void;
+
+function kisiSutunu<T extends { kisi: { id: number; ad: string } }>(onKisi: KisiSec) {
+  return {
+    title: "Personel",
+    key: "kisi",
+    sorter: (a: T, b: T) => a.kisi.ad.localeCompare(b.kisi.ad, "tr"),
+    render: (_: unknown, r: T) => (
+      <Tooltip title="Kişinin ayını aç">
+        <Typography.Link onClick={() => onKisi(r.kisi.id)}>{r.kisi.ad}</Typography.Link>
+      </Tooltip>
+    ),
+  };
+}
+
+function MesaiBilgisi({ mesai }: { mesai?: GunToplu["mesai"] }) {
+  return mesai ? (
+    <Text type="secondary" style={{ display: "block", marginBottom: 8 }}>
+      Mesai {mesai.baslangic}–{mesai.bitis}, {mesai.tolerans_dk} dk tolerans
+    </Text>
+  ) : null;
+}
+
+function HataSatiri({ hata }: { hata: Error | null }) {
+  return hata ? <Alert type="error" showIcon message={hata.message} style={{ marginBottom: 12 }} /> : null;
+}
+
+/** Bir gün, tüm personel ya da tek kişi. Bugün açıkken kendini yeniler. */
+function GunlukTablo({ gun, kisiId, onKisi }: { gun: Dayjs; kisiId: number; onKisi: KisiSec }) {
+  const veri = useQuery({
+    queryKey: ["pdks-gun", gun.format("YYYY-MM-DD")],
+    queryFn: () => pdksApi.gun(gun.format("YYYY-MM-DD")),
+    refetchInterval: gun.isSame(dayjs(), "day") ? 60_000 : false,
+  });
+  type Satir = GunToplu["satirlar"][number];
+  const satirlar = (veri.data?.satirlar ?? []).filter((r) => kisiId === TUMU || r.kisi.id === kisiId);
+  return (
+    <>
+      <HataSatiri hata={veri.error} />
+      <MesaiBilgisi mesai={veri.data?.mesai} />
+      {veri.data && kisiId === TUMU && <Sayaclar sayac={veri.data.sayac} />}
+      <Table<Satir>
+        size="small"
+        rowKey={(r) => r.kisi.id}
+        loading={veri.isLoading}
+        dataSource={satirlar}
+        pagination={false}
+        expandable={kayitAcilimi}
+        columns={[
+          kisiSutunu<Satir>(onKisi),
+          {
+            ...durumSutunu,
+            ...(kisiId === TUMU && {
+              filters: (Object.keys(veri.data?.sayac ?? {}) as GunDurumu[]).map((s) => ({ text: SAYAC_ADI[s], value: s })),
+              onFilter: (v: unknown, r: Satir) => r.durum === v,
+            }),
+          },
+          ...saatSutunlari,
+        ]}
+      />
+    </>
+  );
+}
+
+/** Tüm personelin ayı: kişi başına bir satır. */
+function AylikToplu({ ay, onKisi }: { ay: Dayjs; onKisi: KisiSec }) {
+  const veri = useQuery({
+    queryKey: ["pdks-ay-toplu", ay.year(), ay.month() + 1],
+    queryFn: () => pdksApi.ayToplu(ay.year(), ay.month() + 1),
+  });
+  type Satir = AyToplu["satirlar"][number];
+  const sayacSutunu = (s: GunDurumu) => ({
+    title: SAYAC_ADI[s],
+    key: s,
+    align: "right" as const,
+    sorter: (a: Satir, b: Satir) => (a.sayac[s] ?? 0) - (b.sayac[s] ?? 0),
+    render: (_: unknown, r: Satir) => r.sayac[s] ?? "—",
+  });
+  return (
+    <>
+      <HataSatiri hata={veri.error} />
+      <MesaiBilgisi mesai={veri.data?.mesai} />
+      <Table<Satir>
+        size="small"
+        rowKey={(r) => r.kisi.id}
+        loading={veri.isLoading}
+        dataSource={veri.data?.satirlar ?? []}
+        pagination={false}
+        scroll={{ x: "max-content" }}
+        columns={[
+          kisiSutunu<Satir>(onKisi),
+          {
+            title: "Geldiği gün",
+            dataIndex: "gelinen_gun",
+            align: "right",
+            sorter: (a, b) => a.gelinen_gun - b.gelinen_gun,
+          },
+          sayacSutunu("TAM"),
+          sayacSutunu("GEC"),
+          {
+            title: "Toplam gecikme",
+            dataIndex: "gec_dk",
+            align: "right",
+            sorter: (a, b) => a.gec_dk - b.gec_dk,
+            render: (v: number) => (v ? sure(v) : "—"),
+          },
+          sayacSutunu("GIRIS_YOK"),
+          sayacSutunu("CIKIS_YOK"),
+          sayacSutunu("KAYIT_YOK"),
+          sayacSutunu("IZINLI"),
+          {
+            title: "Toplam süre",
+            dataIndex: "calisilan_dk",
+            align: "right",
+            sorter: (a, b) => a.calisilan_dk - b.calisilan_dk,
+            render: (v: number) => (v ? sure(v) : "—"),
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+/** Tek kişinin ayı, gün gün. */
+function AylikKisi({ ay, kisiId }: { ay: Dayjs; kisiId?: number }) {
   const veri = useQuery({
     queryKey: ["pdks-ay", ay.year(), ay.month() + 1, kisiId],
     queryFn: () => pdksApi.ay(ay.year(), ay.month() + 1, kisiId),
   });
   const d = veri.data;
-
   return (
     <>
-      <Space wrap style={{ marginBottom: 12 }}>
-        {(kisiler.data?.length ?? 0) > 1 && (
-          <Select
-            showSearch
-            optionFilterProp="label"
-            style={{ width: 260 }}
-            value={kisiId ?? kullanici?.id}
-            onChange={(v) => setKisiId(v === kullanici?.id ? undefined : v)}
-            options={(kisiler.data ?? []).map((k) => ({ value: k.id, label: k.ad }))}
-          />
-        )}
-        <DatePicker
-          picker="month"
-          format="MMMM YYYY"
-          allowClear={false}
-          value={ay}
-          onChange={(v) => v && setAy(v)}
-          disabledDate={(v) => v.isAfter(dayjs(), "month")}
-        />
-        {d && (
-          <Text type="secondary">
-            Mesai {d.mesai.baslangic}–{d.mesai.bitis}, {d.mesai.tolerans_dk} dk tolerans
-          </Text>
-        )}
-      </Space>
-      {d && (
-        <Space wrap style={{ marginBottom: 12 }}>
-          {SAYAC_SIRASI.filter((s) => d.sayac[s]).map((s) => (
-            <Tag key={s} color={DURUM_RENGI[s]}>
-              {SAYAC_ADI[s]}: {d.sayac[s]}
-            </Tag>
-          ))}
-        </Space>
-      )}
+      <HataSatiri hata={veri.error} />
+      <MesaiBilgisi mesai={veri.data?.mesai} />
+      {d && <Sayaclar sayac={d.sayac} />}
       <Table<GunOzeti>
         size="small"
         rowKey="gun"
         loading={veri.isLoading}
         dataSource={d?.gunler ?? []}
         pagination={false}
-        expandable={{
-          rowExpandable: (r) => (r.kayitlar?.length ?? 0) > 0,
-          expandedRowRender: (r) => (
-            <Space orientation="vertical" size={2}>
-              {r.kayitlar?.map((k) => (
-                <Space key={k.id} size={6} wrap>
-                  <Text className="mono">{k.saat}</Text>
-                  {k.yon_adi}
-                  <Text type="secondary">{k.kapi ?? k.kaynak_adi}</Text>
-                  {k.ag_etiketi === "DIS" && <Tag color="gold">Ofis ağı dışı</Tag>}
-                  {k.konum_durumu === "ALINAMADI" && <Tag>Konum alınamadı</Tag>}
-                  {k.enlem != null && (
-                    <a href={`https://www.google.com/maps?q=${k.enlem},${k.boylam}`} target="_blank" rel="noreferrer">
-                      Konum
-                    </a>
-                  )}
-                </Space>
-              ))}
-            </Space>
-          ),
-        }}
+        expandable={kayitAcilimi}
         columns={[
           { title: "Gün", dataIndex: "gun", render: (v: string) => dayjs(v).format("DD.MM ddd") },
-          {
-            title: "Durum",
-            dataIndex: "durum",
-            render: (v: GunDurumu, r) => (
-              <Space size={4}>
-                <Tag color={DURUM_RENGI[v]}>{r.durum_adi}</Tag>
-                {r.gec_dk > 0 && <Text type="warning">{r.gec_dk} dk</Text>}
-                {r.ofis_disi_qr && (
-                  <Tooltip title="Kapı QR'ı ofis ağı dışından okutulmuş">
-                    <Tag color="gold">QR · ağ dışı</Tag>
-                  </Tooltip>
-                )}
-              </Space>
-            ),
-          },
-          { title: "Giriş", dataIndex: "ilk_giris", render: (v: string | null) => <span className="mono">{v ?? "—"}</span> },
-          { title: "Çıkış", dataIndex: "son_cikis", render: (v: string | null) => <span className="mono">{v ?? "—"}</span> },
-          { title: "Süre", dataIndex: "calisilan_dk", responsive: ["sm"], render: sure },
+          durumSutunu,
+          ...saatSutunlari,
         ]}
       />
+    </>
+  );
+}
+
+type Gorunum = "gunluk" | "aylik";
+
+function DevamTablosu() {
+  const { kullanici } = useAuth();
+  const [tarih, setTarih] = useState<Dayjs>(dayjs());
+  const [gorunumSecimi, setGorunum] = useState<Gorunum>();
+  const [kisiSecimi, setKisi] = useState<number>();
+  const kisiler = useQuery({ queryKey: ["pdks-kisiler"], queryFn: pdksApi.kisiler });
+  // Ekibi olan (yönetici, İK) sayfayı bugünkü tüm personelle açar; tek kişi kendi ayıyla.
+  const ekipli = (kisiler.data?.length ?? 0) > 1;
+  const gorunum = gorunumSecimi ?? (ekipli ? "gunluk" : "aylik");
+  const kisiId = kisiSecimi ?? (ekipli ? TUMU : (kullanici?.id ?? TUMU));
+  const gunluk = gorunum === "gunluk";
+  const birim = gunluk ? "day" : "month";
+
+  const kisininAyi = (id: number) => {
+    setKisi(id);
+    setGorunum("aylik");
+  };
+  const kaydir = (n: number) => setTarih((t) => (t.add(n, birim).isAfter(dayjs()) ? dayjs() : t.add(n, birim)));
+
+  if (kisiler.isLoading) return <Spin />;
+  return (
+    <>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Segmented<Gorunum>
+          value={gorunum}
+          onChange={setGorunum}
+          options={[
+            { value: "gunluk", label: "Günlük" },
+            { value: "aylik", label: "Aylık" },
+          ]}
+        />
+        {ekipli && (
+          <Select
+            showSearch
+            optionFilterProp="label"
+            style={{ width: 260 }}
+            value={kisiId}
+            onChange={setKisi}
+            options={[
+              { value: TUMU, label: `Tüm personel (${kisiler.data?.length})` },
+              ...(kisiler.data ?? []).map((k) => ({ value: k.id, label: k.ad })),
+            ]}
+          />
+        )}
+        <Space.Compact>
+          <Button icon={<LeftOutlined />} aria-label={gunluk ? "Önceki gün" : "Önceki ay"} onClick={() => kaydir(-1)} />
+          <DatePicker
+            picker={gunluk ? "date" : "month"}
+            format={gunluk ? "DD.MM.YYYY dddd" : "MMMM YYYY"}
+            allowClear={false}
+            value={tarih}
+            onChange={(v) => v && setTarih(v)}
+            disabledDate={(v) => v.isAfter(dayjs(), birim)}
+          />
+          <Button
+            icon={<RightOutlined />}
+            aria-label={gunluk ? "Sonraki gün" : "Sonraki ay"}
+            disabled={tarih.isSame(dayjs(), birim)}
+            onClick={() => kaydir(1)}
+          />
+        </Space.Compact>
+      </Space>
+      {gunluk ? (
+        <GunlukTablo gun={tarih} kisiId={kisiId} onKisi={kisininAyi} />
+      ) : kisiId === TUMU ? (
+        <AylikToplu ay={tarih} onKisi={kisininAyi} />
+      ) : (
+        <AylikKisi ay={tarih} kisiId={kisiId === kullanici?.id ? undefined : kisiId} />
+      )}
     </>
   );
 }

@@ -96,6 +96,8 @@ class Profil:
     sutunlar: tuple[Sutun, ...] = ()
     # Var olan kaydı güncelleme seçeneği sunulsun mu (çakışma çözümü).
     guncelleme_destekli: bool = True
+    # Yalnız `maliyet.gor` sahibinin yükleyip görebileceği dosya alanları.
+    maliyet_alanlari: tuple[str, ...] = ()
 
     def dosya_oku(self, dosya_adi: str, icerik: bytes) -> Okuma:
         """Dosyayı satırlara çevirir. Birden çok sayfayı birleştiren profil bunu ezer."""

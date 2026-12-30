@@ -21,6 +21,9 @@ Kurallar (KARARLAR 2026-11-27; 2026-11-23 sürümünün yerine):
 - Talep tarihi boşsa planlanan tarih kullanılır (Yetkili sütununa tarih
   yazılmışsa o da talep tarihi sayılır). Tamamlanma anı planlanan tarihtir.
 - Araç plaka biçimindeyse işin plakasına, değilse açıklamaya yazılır.
+- Açıklamaya aktarım dökümü yazılmaz (2026-12-30): kendi alanı olan bilgi
+  (tayin, plaka, iletişim, tarih, durum) orada tekrarlanmaz;
+  yalnız not ve başka alanda yeri olmayan bilgi kalır (`aciklama_kur`).
 - Tür sütunu boşsa talep detayından çıkarılır: kurulum/devreye alma →
   KURULUM, keşif → KESIF, bakım → PLANSIZ_BAKIM, diğerleri ARIZA.
 - Aynı satır ikinci kez yüklenirse yeni iş açılmaz (sıra no + müşteri + detay
@@ -63,6 +66,8 @@ DURUM_ESLEME = {
 YASAK_TURLER = {"PB", "ATOLYE"}
 KONU_SINIRI = ServiceOrder.__table__.c.konu.type.length
 MUSTERI_SINIRI = ServiceOrder.__table__.c.customer_name_raw.type.length
+ILETISIM_AD_SINIRI = ServiceOrder.__table__.c.iletisim_ad.type.length
+ILETISIM_TEL_SINIRI = ServiceOrder.__table__.c.iletisim_telefon.type.length
 PLAKA_SINIRI = ServiceOrder.__table__.c.arac_plaka.type.length
 MUSTERI_YOK = "(Müşteri yazılmamış)"
 DETAY_YOK = "(Talep detayı yazılmamış)"
@@ -98,6 +103,27 @@ def _gun(deger: str | None) -> date | None:
 
 def _an(gun: date | None) -> datetime | None:
     return datetime.combine(gun, time(9, 0), tzinfo=UTC) if gun else None
+
+
+def aciklama_kur(v: dict[str, Any], *, tamam: bool) -> list[str]:
+    """Açıklama satırları: Excel'deki not + işin başka alanında yeri olmayanlar.
+
+    Tamamlanan işin notu sonuca yazılır; burada tekrarlanmaz."""
+    satirlar: list[str] = []
+    if v.get("notlar") and not tamam:
+        satirlar.append(v["notlar"])
+    if v.get("eslesmeyen"):
+        satirlar.append(f"Tayin edilemeyen personel: {v['eslesmeyen']}")
+    if v.get("arac") and re.sub(r"\s", "", v["arac"].upper()) != (v.get("plaka") or "").replace(
+        " ", ""
+    ):
+        satirlar.append(f"Araç: {v['arac']}")
+    # Tamamlanan işte planlanan gün = tamamlanma günü (kendi alanında).
+    if not tamam and v.get("plan_gunu") and v["plan_gunu"] != v.get("talep_gunu"):
+        satirlar.append(f"Planlanan tarih: {date.fromisoformat(v['plan_gunu']):%d.%m.%Y}")
+    if v.get("ertelemeler"):
+        satirlar.append(f"Ertelendi: {v['ertelemeler']}")
+    return satirlar
 
 
 def tur_cikar(detay: str) -> str:
@@ -376,6 +402,7 @@ class ServisTalepProfili(Profil):
                     # Parti verisi metin olarak saklanır: "kişi_id:ROL,..."
                     "atamalar": ",".join(f"{uid}:{esleyici.kisiler[uid][1]}" for uid in kisiler)
                     or None,
+                    "eslesmeyen": ", ".join(eslesmeyen) or None,
                     "yetkili": yetkili or None,
                     "musteri": musteri,
                     "detay": detay,
@@ -422,21 +449,13 @@ class ServisTalepProfili(Profil):
             if v.get("birlesti"):
                 continue  # ertelenen satır; sonraki satırdaki işe katıldı
             tamam = v["durum"] in ("TAMAMLANDI", "KAPATILDI")
-            ekler: list[str] = []
-            for etiket, alan in (
-                ("Personel", "personel"),
-                ("Araç", "arac"),
-                ("Planlanan tarih", "plan"),
-                ("Yetkili", "yetkili"),
-                ("Yetkili iletişim", "yetkili_iletisim"),
-                ("Not", "notlar"),
-                ("Excel'deki durum", "eski_durum"),
-                ("Ertelendi", "ertelemeler"),
-            ):
-                if v.get(alan):
-                    ekler.append(f"{etiket}: {v[alan]}")
+            ekler = aciklama_kur(v, tamam=tamam)
             konu = servis_goc.sigdir(v["detay"], KONU_SINIRI, "Talep", ekler)
             musteri = servis_goc.sigdir(v["musteri"], MUSTERI_SINIRI, "Müşteri", ekler)
+            yetkili = servis_goc.sigdir(v.get("yetkili"), ILETISIM_AD_SINIRI, "Yetkili", ekler)
+            telefon = servis_goc.sigdir(
+                v.get("yetkili_iletisim"), ILETISIM_TEL_SINIRI, "Yetkili iletişim", ekler
+            )
             talep = _an(date.fromisoformat(v["talep_gunu"])) if v.get("talep_gunu") else None
             plan = _an(date.fromisoformat(v["plan_gunu"])) if v.get("plan_gunu") else None
             acilis = talep or clock.now()
@@ -452,7 +471,9 @@ class ServisTalepProfili(Profil):
                 musteri_ham=musteri,
                 lokasyon_ham=v.get("lokasyon"),
                 konu=konu or "",
-                aciklama="\n".join(["Excel talep listesinden aktarıldı.", *ekler]),
+                aciklama="\n".join(ekler) or None,
+                iletisim_ad=yetkili,
+                iletisim_telefon=telefon,
                 acilis=acilis,
                 tamamlanma=bitis if tamam else None,
                 kapanis=bitis if v["durum"] == "KAPATILDI" else None,

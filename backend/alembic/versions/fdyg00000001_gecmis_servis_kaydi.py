@@ -10,8 +10,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
-revision = "fdx000000001"
-down_revision = "fdw000000001"
+revision = "fdyg00000001"
+down_revision = "fdx000000001"
 branch_labels = None
 depends_on = None
 

@@ -110,6 +110,7 @@ const ALAN_ADLARI: Record<string, string> = {
   irtibat_adi: "Saha yetkilisi",
   irtibat_telefon: "Telefon",
 };
+const TEKNISYEN_EKI: Record<string, string> = { STAJYER: " (stajyer)", KIRALAMA: " (kiralama)" };
 const SAHADA_KIMSE_YOK =
   "Sahada kimse yok: en az bir teknisyen seçin ya da \"Şef sahaya gidiyor\" kutusunu işaretleyin.";
 const CAKISMA_TURLERI: Record<string, string> = {
@@ -308,8 +309,8 @@ export default function PlanPenceresi({
     .filter((k) => k.saha_rolu === "SEF")
     .map((k) => ({ value: k.id, label: k.giris_acik ? k.ad : `${k.ad} (girişsiz)` }));
   const teknisyenSecenekleri = (kisiler.data ?? [])
-    .filter((k) => k.saha_rolu === "TEKNISYEN" || k.saha_rolu === "STAJYER")
-    .map((k) => ({ value: k.id, label: k.saha_rolu === "STAJYER" ? `${k.ad} (stajyer)` : k.ad }));
+    .filter((k) => k.saha_rolu !== "SEF")
+    .map((k) => ({ value: k.id, label: `${k.ad}${TEKNISYEN_EKI[k.saha_rolu] ?? ""}` }));
   const kisiAdi = (id: number | null) =>
     (kisiler.data ?? []).find((k) => k.id === id)?.ad ?? (id ? `#${id}` : "");
   const aracSecenekleri = (araclar.data ?? []).map((a) => ({
