@@ -6,6 +6,7 @@
 - `GET /api/pdks/ay?yil&ay&kisi_id`: aylık gün özetleri (K5 kapsamı).
 - `GET /api/pdks/kisiler`: görebildiğim kişiler (kendim, ekibim, İK'ya hepsi).
 - `GET/POST/DELETE /api/pdks/kapilar`: kapı QR'ı (`pdks.yonet`).
+- `PUT /api/pdks/kapilar/{id}/konum`: kapının yeri ve yarıçapı (`pdks.yonet`).
 - `POST /api/pdks/kapilar/yeni-qr`: ERP adresli kapı QR'ı üretir (telefon kamerası; `pdks.yonet`).
 - `GET /api/pdks/gun`, `GET /api/pdks/ay-toplu`: görülebilen bütün personel (Tüm personel).
 """
@@ -43,6 +44,12 @@ class BasisIn(BaseModel):
 
 class YeniKapiIn(BaseModel):
     ad: str = Field(min_length=2, max_length=80)
+
+
+class KapiKonumIn(BaseModel):
+    enlem: float = Field(ge=-90, le=90)
+    boylam: float = Field(ge=-180, le=180)
+    yaricap_m: int = Field(default=svc.VARSAYILAN_YARICAP_M, ge=50, le=2000)
 
 
 class KapiIn(BaseModel):
@@ -174,6 +181,7 @@ async def kapilar(db: DbDep, user: Yonetici) -> list[dict[str, Any]]:
             "tanitildi": k.created_at.isoformat(),
             # ERP'nin ürettiği QR'da kod (yazdırma); dışarıdan tanıtılanda null.
             "qr_kodu": k.qr_kodu,
+            **svc.kapi_yeri(k),
         }
         for k in await svc.kapilar(db)
     ]
@@ -202,6 +210,25 @@ async def kapi_olustur(
         raise _hata(exc) from exc
     await db.commit()
     return {"id": kapi.id, "ad": kapi.ad, "qr_kodu": kapi.qr_kodu}
+
+
+@router.put("/kapilar/{kapi_id}/konum")
+async def kapi_konumu(
+    kapi_id: int, govde: KapiKonumIn, request: Request, db: DbDep, user: Yonetici
+) -> dict[str, Any]:
+    try:
+        kapi = await svc.kapi_konumu(
+            db,
+            user,
+            kapi_id,
+            konum=KonumOkuma(govde.enlem, govde.boylam),
+            yaricap_m=govde.yaricap_m,
+            ip=client_ip(request),
+        )
+    except svc.PdksHatasi as exc:
+        raise _hata(exc) from exc
+    await db.commit()
+    return {"id": kapi.id, "ad": kapi.ad, **svc.kapi_yeri(kapi)}
 
 
 @router.delete("/kapilar/{kapi_id}", status_code=status.HTTP_204_NO_CONTENT)

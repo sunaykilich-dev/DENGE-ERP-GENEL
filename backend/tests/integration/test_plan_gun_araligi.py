@@ -93,7 +93,7 @@ async def test_ekipli_plan_tayin_edildi_yapar(ortam, is_ac, db) -> None:
 
 
 async def test_migration_ekipsiz_planlandi_isleri_duzeltir(ortam, is_ac, db) -> None:
-    yol = Path(__file__).resolve().parents[2] / "alembic/versions/fdy000000001_plan_gun_araligi.py"
+    yol = Path(__file__).resolve().parents[2] / "alembic/versions/fdz000000001_plan_gun_araligi.py"
     spec = importlib.util.spec_from_file_location("mig_fdy", yol)
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)

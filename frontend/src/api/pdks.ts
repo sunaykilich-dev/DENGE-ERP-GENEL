@@ -14,7 +14,9 @@ export interface PdksKaydi {
   kaynak: string;
   kaynak_adi: string;
   kapi: string | null;
-  ag_etiketi: "OFIS" | "DIS" | "BILINMIYOR";
+  /** Yalnız QR kaydında: kapıya uzaklıktan. BILINMIYOR = kapının konumu girilmemiş. */
+  yer_etiketi: "SIRKET" | "DIS" | "BILINMIYOR" | null;
+  uzaklik_m: number | null;
   konum_durumu: string | null;
   enlem?: number;
   boylam?: number;
@@ -28,7 +30,7 @@ export interface GunOzeti {
   son_cikis: string | null;
   gec_dk: number;
   calisilan_dk: number | null;
-  ofis_disi_qr: boolean;
+  sirket_disi_qr: boolean;
   kayit_sayisi: number;
   kayitlar?: PdksKaydi[];
 }
@@ -95,6 +97,9 @@ export interface PdksKapisi {
   tanitildi: string;
   /** ERP'nin ürettiği QR'da kapı kodu; dışarıdan tanıtılan QR'da null. */
   qr_kodu: string | null;
+  enlem: number | null;
+  boylam: number | null;
+  yaricap_m: number;
 }
 
 /** Telefon kamerasıyla okutulan kapı QR'ının adresi (bu ERP'nin kökünden). */
@@ -104,9 +109,12 @@ export function kapiQrAdresi(kod: string): string {
 
 export const pdksApi = {
   bugun: () => api.get<Bugun>("/api/pdks/bugun"),
-  /** Konum basış anında bir kez okunur; alınamazsa kayıt yine yapılır (K7). */
+  /**
+   * Konum basış anında bir kez okunur. QR'da zorunlu (30 Ara kararı; sunucu
+   * konumsuz QR'ı reddeder), düğmede alınamazsa kayıt yine yapılır (K7).
+   */
   basis: async (yon: Yon, qr_metni?: string) => {
-    const konum = await konumAl();
+    const konum = await konumAl(qr_metni ? 15_000 : undefined);
     return api.post<PdksKaydi>("/api/pdks/basis", { yon, qr_metni: qr_metni ?? null, konum });
   },
   aydinlatma: () => api.get<{ surum: string; metin: string; okundu: boolean }>("/api/pdks/aydinlatma"),
@@ -120,6 +128,8 @@ export const pdksApi = {
   gun: (gun: string) => api.get<GunToplu>(`/api/pdks/gun?gun=${gun}`),
   ayToplu: (yil: number, ay: number) => api.get<AyToplu>(`/api/pdks/ay-toplu?yil=${yil}&ay=${ay}`),
   kapilar: () => api.get<PdksKapisi[]>("/api/pdks/kapilar"),
+  kapiKonumu: (id: number, v: { enlem: number; boylam: number; yaricap_m: number }) =>
+    api.put<{ id: number; ad: string }>(`/api/pdks/kapilar/${id}/konum`, v),
   kapiOlustur: (ad: string) => api.post<{ id: number; ad: string; qr_kodu: string }>("/api/pdks/kapilar/yeni-qr", { ad }),
   kapiTanit: (ad: string, qr_metni: string) => api.post<{ id: number; ad: string }>("/api/pdks/kapilar", { ad, qr_metni }),
   kapiKaldir: (id: number) => api.delete<void>(`/api/pdks/kapilar/${id}`),

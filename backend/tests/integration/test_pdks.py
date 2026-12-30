@@ -4,13 +4,14 @@ Kilitlenenler:
 - İlk basıştan önce aydınlatma metni okunur (409 AYDINLATMA_GEREKLI).
 - Düğme ile giriş/çıkış; aynı yönde 2 dk içinde ikinci basış 409.
 - QR: tanıtılmamış kod 400; tanıtılmış kapıyla kaynak QR ve kapı adı.
-  Ofis ağı listesi doluyken dışarıdan okutulan QR "DIS" işaretlenir (engellenmez).
 - Kapı tanıtmak `pdks.yonet` ister; aynı QR iki kez tanıtılamaz.
 - ERP'nin ürettiği kapı QR'ı (19 Ara): kod sunucuda üretilir; telefon kamerası
   sayfası kodu, ERP içi okuyucu tam adresi gönderir, ikisi de aynı kapıya düşer;
   günün ilk okutması giriş, sonraki çıkış. Kaldırılan kapının QR'ı reddedilir.
 - Gün özeti: tolerans sınırı (08:55 geç değil, 08:56 geç), dünkü çıkışsız gün
   CIKIS_YOK, hafta sonu kaydı MESAI_DISI.
+- Şirket içi/dışı konumdan (30 Ara): kapıya uzaklık; QR'da konum zorunlu ve
+  yeterince kesin olmalı; ağ (IP) sonucu etkilemez. Düğmede konum isteğe bağlı.
 - Görünürlük: kişi kendini, yönetici bağlısını, İK herkesi; başkası 404.
 """
 
@@ -53,6 +54,14 @@ async def _saat(client, an: datetime, kim: str = "calisan"):
     """Saati atlat ve yeniden gir (uzun atlama oturumu düşürür)."""
     client.clock.set(an)
     await _giris(client, kim)
+
+
+# Örnek kapı; 0,001 derece enlem yaklaşık 111 m.
+KAPI = {"enlem": 39.92, "boylam": 32.85}
+
+
+def _konum(kuzey_m: float = 0, dogruluk_m: float | None = 15) -> dict:
+    return {**KAPI, "enlem": KAPI["enlem"] + kuzey_m / 111_195, "dogruluk_m": dogruluk_m}
 
 
 async def _bas(client, yon: str, **kw):
@@ -112,15 +121,16 @@ async def test_kapi_qr_tanit_ve_okut(client, db, ortam):
 
     await _hazir(client, "calisan")
     assert (await _bas(client, "GIRIS", qr_metni="SAHTE")).status_code == 400
-    cevap = await _bas(client, "GIRIS", qr_metni="DENGE-KAPI-1")
+    cevap = await _bas(client, "GIRIS", qr_metni="DENGE-KAPI-1", konum=_konum())
     assert cevap.status_code == 201, cevap.text
     k = cevap.json()
     assert k["kaynak"] == "QR" and k["kapi"] == "Merkez giriş"
-    assert k["ag_etiketi"] == "DIS"  # test istemcisi ofis ağında değil; engellenmez
+    # Konumu girilmemiş kapı: ofis ağı listesi dolu olsa da "dışarıda" denmez.
+    assert k["yer_etiketi"] == "BILINMIYOR" and k["uzaklik_m"] is None
 
     ay = (await client.get("/api/pdks/ay?yil=2026&ay=12")).json()
     gun = next(g for g in ay["gunler"] if g["gun"] == "2026-12-14")
-    assert gun["ofis_disi_qr"] is True
+    assert gun["sirket_disi_qr"] is False
 
 
 async def test_erp_kapi_qr_kamera_ile_giris_cikis(client, ortam):
@@ -143,7 +153,7 @@ async def test_erp_kapi_qr_kamera_ile_giris_cikis(client, ortam):
     await _hazir(client, "calisan")
     bugun = (await client.get("/api/pdks/bugun")).json()
     assert bugun["sonraki_yon"] == "GIRIS"
-    giris = await _bas(client, "GIRIS", qr_metni=kod)
+    giris = await _bas(client, "GIRIS", qr_metni=kod, konum=_konum())
     assert giris.status_code == 201, giris.text
     assert giris.json()["kaynak"] == "QR" and giris.json()["kapi"] == "Merkez giriş"
 
@@ -151,7 +161,7 @@ async def test_erp_kapi_qr_kamera_ile_giris_cikis(client, ortam):
     await _saat(client, _an(14, 18, 5))
     assert (await client.get("/api/pdks/bugun")).json()["sonraki_yon"] == "CIKIS"
     adres = f"https://erp.ornek.test/pdks/okut?k={kod}"
-    cikis = await _bas(client, "CIKIS", qr_metni=adres)
+    cikis = await _bas(client, "CIKIS", qr_metni=adres, konum=_konum())
     assert cikis.status_code == 201, cikis.text
     assert cikis.json()["yon"] == "CIKIS" and cikis.json()["kapi"] == "Merkez giriş"
 
@@ -163,6 +173,83 @@ async def test_erp_kapi_qr_kamera_ile_giris_cikis(client, ortam):
     await _giris(client, "calisan")
     await _saat(client, _an(15, 8, 20))
     assert (await _bas(client, "GIRIS", qr_metni=kod)).status_code == 400
+
+
+async def _konumlu_kapi(client, yaricap_m: int = 150) -> tuple[int, str]:
+    await _giris(client, "ik_uzmani")
+    kapi = (await client.post("/api/pdks/kapilar/yeni-qr", json={"ad": "Merkez"})).json()
+    cevap = await client.put(
+        f"/api/pdks/kapilar/{kapi['id']}/konum", json={**KAPI, "yaricap_m": yaricap_m}
+    )
+    assert cevap.status_code == 200, cevap.text
+    await client.post("/api/auth/logout")
+    return kapi["id"], kapi["qr_kodu"]
+
+
+@pytest.mark.parametrize(
+    ("kuzey_m", "dogruluk_m", "yer"),
+    [
+        (0, 10, "SIRKET"),
+        (140, 0, "SIRKET"),
+        (170, 0, "DIS"),
+        (220, 80, "SIRKET"),  # bina içi sapma payı kişinin lehine
+        (300, 400, "DIS"),  # pay en çok 100 m
+        (5000, 10, "DIS"),
+    ],
+)
+async def test_qr_yeri_konumdan(client, db, ortam, kuzey_m, dogruluk_m, yer):
+    client.clock.set(PAZARTESI)
+    # İstemci ofis ağında değil (mobil veri): sonuca etkisi yok.
+    await ayar_svc.set_many(db, {"ofis_ag_listesi": ["10.10.0.0/16"]}, None)
+    await db.commit()
+    _, kod = await _konumlu_kapi(client)
+    await _hazir(client, "calisan")
+    cevap = await _bas(client, "GIRIS", qr_metni=kod, konum=_konum(kuzey_m, dogruluk_m))
+    assert cevap.status_code == 201, cevap.text  # dışarıdaki de kaydedilir
+    assert cevap.json()["yer_etiketi"] == yer
+    assert abs(cevap.json()["uzaklik_m"] - kuzey_m) <= 2
+    ay = (await client.get("/api/pdks/ay?yil=2026&ay=12")).json()
+    gun = next(g for g in ay["gunler"] if g["gun"] == "2026-12-14")
+    assert gun["sirket_disi_qr"] is (yer == "DIS")
+
+
+@pytest.mark.parametrize(
+    ("konum", "neden"),
+    [
+        (None, "KONUM_GEREKLI"),
+        ({}, "KONUM_GEREKLI"),
+        ({"enlem": 95, "boylam": 32}, "KONUM_GEREKLI"),
+        (_konum(0, 501), "KONUM_KABA"),
+        (_konum(0, None), "KONUM_KABA"),
+        (_konum(0, -1), "KONUM_KABA"),
+    ],
+)
+async def test_qr_konumsuz_ya_da_kaba_kaydedilmez(client, ortam, konum, neden):
+    client.clock.set(PAZARTESI)
+    _, kod = await _konumlu_kapi(client)
+    await _hazir(client, "calisan")
+    cevap = await _bas(client, "GIRIS", qr_metni=kod, konum=konum)
+    assert cevap.status_code == 422, cevap.text
+    assert cevap.json()["detail"]["neden"] == neden
+    assert (await client.get("/api/pdks/bugun")).json()["kayitlar"] == []
+    # Düğme (saha) konumsuz da çalışır; yer etiketi taşımaz.
+    dugme = await _bas(client, "GIRIS", konum=konum)
+    assert dugme.status_code == 201 and dugme.json()["yer_etiketi"] is None
+
+
+async def test_kapi_konumu_yetki_ve_sinirlar(client, ortam):
+    client.clock.set(PAZARTESI)
+    kapi_id, _ = await _konumlu_kapi(client, 200)
+    yol = f"/api/pdks/kapilar/{kapi_id}/konum"
+    await _giris(client, "mudur")
+    assert (await client.put(yol, json=KAPI)).status_code == 403
+    await client.post("/api/auth/logout")
+    await _giris(client, "ik_uzmani")
+    kapi = (await client.get("/api/pdks/kapilar")).json()[0]
+    assert (kapi["enlem"], kapi["boylam"], kapi["yaricap_m"]) == (39.92, 32.85, 200)
+    assert (await client.put(yol, json={**KAPI, "yaricap_m": 10})).status_code == 422
+    assert (await client.put(yol, json={"enlem": 91, "boylam": 0})).status_code == 422
+    assert (await client.put("/api/pdks/kapilar/999999/konum", json=KAPI)).status_code == 404
 
 
 def test_qr_cozumle():

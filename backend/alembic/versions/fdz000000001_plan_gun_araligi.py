@@ -16,8 +16,8 @@ BEDEL / GERİ ALMA: downgrade'de günlük planların dakikası 480'e (tek gün)
 çevrilir ve bitiş tarihleri KAYBOLUR. İş durumları geri alınmaz (eski durum
 yanlıştı; hangi işlerin değiştiği geçmiş olaylarında durur).
 
-Revision ID: fdy000000001
-Revises: fdx000000001
+Revision ID: fdz000000001
+Revises: fdy000000001
 Create Date: 2026-12-30
 
 """
@@ -26,8 +26,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "fdy000000001"
-down_revision = "fdx000000001"
+revision = "fdz000000001"
+down_revision = "fdy000000001"
 branch_labels = None
 depends_on = None
 

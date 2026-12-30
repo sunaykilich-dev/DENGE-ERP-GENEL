@@ -28,6 +28,7 @@ from app.models.mixins import ActorMixin, PkMixin, TimestampMixin
 YONLER = ("GIRIS", "CIKIS", "BILINMIYOR")
 KAYNAKLAR = ("CIHAZ", "QR", "DUGME", "DUZELTME")
 AG_ETIKETLERI = ("OFIS", "DIS", "BILINMIYOR")
+YER_ETIKETLERI = ("SIRKET", "DIS", "BILINMIYOR")
 
 
 def _in(kolon: str, degerler: tuple[str, ...]) -> str:
@@ -39,6 +40,12 @@ class PdksKapisi(Base, PkMixin, TimestampMixin, ActorMixin):
     __table_args__ = (
         UniqueConstraint("qr_ozeti", name="uq_pdks_kapi_qr_ozeti"),
         UniqueConstraint("qr_kodu", name="uq_pdks_kapi_qr_kodu"),
+        CheckConstraint(
+            "(enlem IS NULL) = (boylam IS NULL)"
+            " AND (enlem IS NULL OR (enlem BETWEEN -90 AND 90 AND boylam BETWEEN -180 AND 180))",
+            name="ck_pdks_kapi_koordinat",
+        ),
+        CheckConstraint("yaricap_m BETWEEN 50 AND 2000", name="ck_pdks_kapi_yaricap"),
     )
 
     ad: Mapped[str] = mapped_column(String(80))
@@ -47,6 +54,10 @@ class PdksKapisi(Base, PkMixin, TimestampMixin, ActorMixin):
     # tanıtılan QR'da boş. Bkz. fdr000000001.
     qr_kodu: Mapped[str | None] = mapped_column(String(40))
     aktif: Mapped[bool] = mapped_column(Boolean, server_default=text("true"), default=True)
+    # Kapının yeri (fdy000000001): QR basışında telefonun uzaklığı buna ölçülür.
+    enlem: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    boylam: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
+    yaricap_m: Mapped[int] = mapped_column(Integer, server_default=text("150"), default=150)
 
 
 class PdksKaydi(Base, PkMixin, TimestampMixin, ActorMixin):
@@ -55,6 +66,9 @@ class PdksKaydi(Base, PkMixin, TimestampMixin, ActorMixin):
         CheckConstraint(_in("yon", YONLER), name="ck_pdks_kayit_yon"),
         CheckConstraint(_in("kaynak", KAYNAKLAR), name="ck_pdks_kayit_kaynak"),
         CheckConstraint(_in("ag_etiketi", AG_ETIKETLERI), name="ck_pdks_kayit_ag"),
+        CheckConstraint(
+            f"yer_etiketi IS NULL OR {_in('yer_etiketi', YER_ETIKETLERI)}", name="ck_pdks_kayit_yer"
+        ),
         CheckConstraint(
             "konum_durumu IS NULL OR konum_durumu IN ('ALINDI', 'ALINAMADI')",
             name="ck_pdks_kayit_konum",
@@ -81,6 +95,9 @@ class PdksKaydi(Base, PkMixin, TimestampMixin, ActorMixin):
     enlem: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     boylam: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))
     dogruluk_m: Mapped[int | None] = mapped_column(Integer)
+    # Yalnız QR kaydında: şirket içi/dışı, kapıya uzaklıktan (ağdan değil).
+    yer_etiketi: Mapped[str | None] = mapped_column(String(10))
+    uzaklik_m: Mapped[int | None] = mapped_column(Integer)
     iptal_edildi: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), default=False)
 
 
