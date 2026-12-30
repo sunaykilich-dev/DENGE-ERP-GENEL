@@ -5,7 +5,7 @@ ERP'de geçmiş iş olarak açılsın; önce 1 Aralık 2026'dan önceki 1.200 i�
 Kasım işleri ERP'dekilerle karşılaştırılarak. Aralık'taki 110 iş sonraya kaldı.
 
 Uygulama: `gecmis_servis` içe aktarma profili (İçe Aktarma › Geçmiş Servis
-Kayıtları), migration `fdx000000001`. Dal: `gecmis-servis-kayitlari`.
+Kayıtları), migration `fdyg00000001`. Dal: `gecmis-servis-kayitlari`.
 
 | Konu | Karar | Gerekçe |
 |---|---|---|
@@ -28,3 +28,23 @@ Kayıtları), migration `fdx000000001`. Dal: `gecmis-servis-kayitlari`.
 Deneme (2026-12-29, yerel deneme ERP'si, önce yedek alındı): 1.310 satır
 hatasız okundu; örnek 10 iş açıldı, aynı dosyanın ikinci yüklenişinde 10 satır
 da reddedildi.
+
+## Haberleşme formları (2026-12-30)
+
+Kullanıcı: "haberleşmenin servis formları, onları da al ve iş kayıtlarını
+oluşturup kapatacağız, güvenlikte olduğu gibi". Aynı profil kullanılır.
+
+| Konu | Karar | Gerekçe |
+|---|---|---|
+| Birim | Dosyada "Birim" sütunu (Güvenlik / Haberleşme; boş = Güvenlik). | Tek aktarım ekranı, tek kural seti. |
+| Numara | Haberleşme sırası ayrıdır: `H-2026-0001`. | Güvenlik numaralarıyla çakışmaz. |
+| Durum | Bütün işler kapalı açılır. Formda sonucu belirsiz olanın kalan işi "Kalan İş / Açıklama"da yazar; "Kararınız = Açık kalsın" açık bırakır. | Kullanıcı: "oluşturup kapatacağız". |
+| Kaynak | 170 sayfalık PDF'in tamamı ve yalnız zip'te bulunan 2 form yeniden okundu; hazır özet Excel ile karşılaştırıldı, farklara görüntüden bakıldı. | Özet Excel'de yanlış tarih ve seri no vardı. |
+| Aynı arıza | 4 işte iki form birleşti; 2 mükerrer sayfa tek sayıldı. | Güvenlik'teki kural. |
+| Demontaj tutanakları | Tutanaklar da ayrı demontaj işidir. | Yapılmış saha işi; cihaz serileri izlenir. |
+| 1 Aralık 2026 ve sonrası | İşaretlenir, seçilmedikçe açılmaz. | ERP'ye girilmiş olabilir. |
+| ERP'de elle açılmış eşleri | Dosyada "ERP'de Benzerleri" sayfasında listelenir; ERP'deki kayda dokunulmaz. | Hangisinin kalacağı kullanıcının kararı. |
+
+Deneme (yerel, ayrı veritabanı kopyası): 166 form → 162 iş, hatalı satır yok;
+149 iş kapalı açıldı, 13 Aralık işi bekletildi, ikinci yüklemede 149 satır
+reddedildi.
