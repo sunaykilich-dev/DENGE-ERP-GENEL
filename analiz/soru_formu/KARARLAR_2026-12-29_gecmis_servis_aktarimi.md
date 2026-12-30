@@ -42,12 +42,13 @@ oluşturup kapatacağız, güvenlikte olduğu gibi". Aynı profil kullanılır.
 | Kaynak | 170 sayfalık PDF'in tamamı ve yalnız zip'te bulunan 2 form yeniden okundu; hazır özet Excel ile karşılaştırıldı, farklara görüntüden bakıldı. | Özet Excel'de yanlış tarih ve seri no vardı. |
 | Aynı arıza | 4 işte iki form birleşti; 2 mükerrer sayfa tek sayıldı. | Güvenlik'teki kural. |
 | Demontaj tutanakları | Tutanaklar da ayrı demontaj işidir. | Yapılmış saha işi; cihaz serileri izlenir. |
-| 1 Aralık 2026 ve sonrası | İşaretlenir, seçilmedikçe açılmaz. | ERP'ye girilmiş olabilir. |
+| 1 Aralık 2026 ve sonrası | 13 iş de kapalı açılır. Yüklemede yine işaretli gelir; ERP'de aynısı yoksa seçilir. | Kullanıcı (2026-12-30): "Aralık'ı da aç". İşaret, canlıda elle girilmiş eşi yakalamak için duruyor. |
 | ERP'de elle açılmış eşleri | Dosyada "ERP'de Benzerleri" sayfasında listelenir; ERP'deki kayda dokunulmaz. | Hangisinin kalacağı kullanıcının kararı. |
 
 Deneme (yerel, ayrı veritabanı kopyası): 166 form → 162 iş, hatalı satır yok;
-149 iş kapalı açıldı, 13 Aralık işi bekletildi, ikinci yüklemede 149 satır
-reddedildi.
+önce 149 iş, karardan sonra 13 Aralık işi kapalı açıldı; yeniden yüklemede 162
+satırın hepsi reddedildi. Deneme kopyasındaki gerçek ERP kayıtları 27 Kasım
+2026'da bittiği için Aralık eşleri ancak canlı önizlemede görülebilir.
 
 Main: 2026-12-30, `0fe43bb`. Migration sırası: `fdx` → `fdy` (PDKS konum) → `fdz`
 (gün bazlı planlama) → `fdyg` (geçmiş servis).
