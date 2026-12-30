@@ -270,6 +270,11 @@ class TestAktarim:
         assert (so.birim, so.tur, so.status) == ("HABERLESME", "FREKANS_AYARLAMA", "KAPATILDI")
         assert (so.seriler[0].marka, so.seriler[0].model) == ("Hytera", "HM789")
         assert (await _is(db, "2026-0001")).birim == "GUVENLIK"
+        uc = f"/api/teknik-servis/isler/{so.id}"
+        d = (await client.get(uc)).json()
+        assert len(d["gecmis_bilgi"]["gidisler"]) == 1 and d["sonuc"]
+        r = await client.get(f"{uc}/servis-formu.pdf")
+        assert r.status_code == 200 and r.content[:4] == b"%PDF"
 
     async def test_ayni_is_isareti_ve_eksik_sayfa(self, client, kullanici_ac):
         await _giris(client, kullanici_ac)
