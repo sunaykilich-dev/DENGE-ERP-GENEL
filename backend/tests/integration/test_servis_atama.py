@@ -188,3 +188,51 @@ async def test_toplu_atama_karisik_birim_409(
     )
     assert r.status_code == 409
     assert await _aktif(db, a.id) == [] and await _aktif(db, h.id) == []
+
+
+async def test_guvenlik_isine_kiralama_personeli(
+    client, db, birimli_kullanici_ac, servis_isi_ac
+) -> None:
+    """2026-12-30: kiralama personeli Güvenlik işine saha rolü olmadan tayin
+    edilir ve listede görünür; başka birimde ve başka şirkette kural değişmez."""
+    sef = await birimli_kullanici_ac("sef_kp", "SERVIS_SEF", ["GUVENLIK", "BARIYER"])
+    uye = await birimli_kullanici_ac("kira_guv", "KIRALAMA_DEPO", ["GUVENLIK"])
+    ayni_sirket = await birimli_kullanici_ac("kira_bar", "KIRALAMA_DEPO", ["BARIYER"])
+    baska_sirket = await birimli_kullanici_ac("kira_hab", "KIRALAMA_DEPO", ["HABERLESME"])
+    pasif = await birimli_kullanici_ac("kira_pasif", "KIRALAMA_DEPO", ["GUVENLIK"])
+    pasif.is_active = False
+    ofis = await birimli_kullanici_ac("ofis_kp", "SERVIS_OPERASYON", ["GUVENLIK"])
+    await db.commit()
+    assert sef.id
+    so = await servis_isi_ac()
+    await giris(client, "sef_kp")
+
+    async def liste(**p) -> dict[int, str]:
+        r = await client.get("/api/personel/atanabilir", params=p)
+        assert r.status_code == 200, r.text
+        return {k["id"]: k["saha_rolu"] for k in r.json()}
+
+    guvenlik = await liste(birim="GUVENLIK")
+    assert guvenlik.get(uye.id) == guvenlik.get(ayni_sirket.id) == "KIRALAMA"
+    assert not {baska_sirket.id, pasif.id, ofis.id} & set(guvenlik)
+    assert uye.id not in await liste(birim="GUVENLIK", saha_rolu="SEF")
+    assert ayni_sirket.id not in await liste(birim="BARIYER")
+
+    def ekip(*kisiler):
+        return {
+            "atamalar": [
+                {"user_id": k.id, "rol": "TEKNISYEN", "is_lead": i == 0}
+                for i, k in enumerate(kisiler)
+            ]
+        }
+
+    yol = f"/api/teknik-servis/isler/{so.id}/atama"
+    assert (await client.put(yol, json=ekip(baska_sirket))).status_code == 400
+    assert (await client.put(yol, json=ekip(pasif))).status_code == 400
+    r = await client.put(yol, json=ekip(uye, ayni_sirket))
+    assert r.status_code == 200, r.text
+    assert {a.user_id for a in await _aktif(db, so.id)} == {uye.id, ayni_sirket.id}
+
+    bariyer = await servis_isi_ac(birim="BARIYER")
+    r = await client.put(f"/api/teknik-servis/isler/{bariyer.id}/atama", json=ekip(ayni_sirket))
+    assert r.status_code == 400

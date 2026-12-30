@@ -466,6 +466,11 @@ BIRIM_KAPSAMLARI = (SCOPE_OWN_UNITS, SCOPE_OWN_JOBS)
 # --- Personel sözlükleri (models.user ile aynı; tutarlılık unit testte) -------
 SAHA_ROLLERI = ("SEF", "TEKNISYEN", "STAJYER", "OFIS", "YOK")
 ATANABILIR_SAHA_ROLLERI = ("SEF", "TEKNISYEN", "STAJYER")
+# Kiralama personeli (2026-12-30 sahip kararı): Güvenlik işine saha rolü ve birim
+# üyeliği aranmadan tayin edilir (kiralık teslim/toplama işine onlar gider).
+# Aynı şirkete bağlı olma şartı sürer.
+KIRALAMA_PERSONELI_ROLLERI = ("KIRALAMA_DEPO",)
+KIRALAMA_TAYIN_BIRIMLERI = frozenset({"GUVENLIK"})
 # Saha rolünün BEKLENDİĞİ sistem rolleri (UI/UX I2, 2026-11-18): "Saha rolü
 # girilmemiş" KPI'sı ve satır uyarısı yalnız bu rollerdeki personeli sayar;
 # ofis rollerinde boş saha rolü eksik değildir. Atanabilirliği etkilemez.

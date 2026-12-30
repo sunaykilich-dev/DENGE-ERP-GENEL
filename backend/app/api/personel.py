@@ -439,6 +439,7 @@ async def atanabilir(
     """Bir birime atanabilecek saha personeli (planlama kaynak listesi).
 
     Ölçüt: aktif, ayrılmamış, saha rolü SEF/TEKNISYEN/STAJYER, birim üyesi.
+    Güvenlik'te kiralama personeli de gelir (`saha_rolu="KIRALAMA"`).
     Girişsiz personel listede (`giris_acik=false` bayrağıyla). Katalog dışı
     birim 400, kapsam dışı birim 404; teknisyen (`KENDI_ISLERI`) yalnız
     kendisini görür.

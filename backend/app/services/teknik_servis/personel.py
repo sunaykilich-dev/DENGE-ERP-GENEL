@@ -32,7 +32,8 @@ düşer. Ayrılmış personelin KVKK anonimleştirmesi `services/kvkk.py`'dedir.
 **Atanabilir personel (TS-009)** tek kaynaktır: planlama kaynak listesi,
 plan penceresi ve atama (D1-B/D1-D) kişi seçicileri yalnız buradan beslenir;
 gömülü isim listesi kalmaz. Ölçüt: aktif, ayrılmamış, saha rolü
-SEF/TEKNISYEN/STAJYER, birim üyesi. `giris_acik` SÜZÜLMEZ — girişsiz stajyer
+SEF/TEKNISYEN/STAJYER, birim üyesi; Güvenlik'te ayrıca kiralama personeli
+(2026-12-30). `giris_acik` SÜZÜLMEZ — girişsiz stajyer
 de sahaya gider; listede "giriş yok" bayrağıyla görünür.
 """
 
@@ -47,13 +48,16 @@ from typing import Any
 
 from sqlalchemy import Select, column, exists, false, func, or_, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.clock import Clock
 from app.models import (
+    BirimSirketi,
     Board,
     BoardColumn,
     Card,
     CardMember,
+    KullaniciSirketi,
     Role,
     ServiceOrder,
     ServiceOrderAssignment,
@@ -70,6 +74,8 @@ from app.models.user import AYRILIS_NEDENLERI, SAHA_ROLLERI
 from app.permissions import (
     ATANABILIR_SAHA_ROLLERI,
     BIRIMLER,
+    KIRALAMA_PERSONELI_ROLLERI,
+    KIRALAMA_TAYIN_BIRIMLERI,
     SAHA_ROLU_BEKLENEN_ROLLER,
     SCOPE_ALL,
     SCOPE_OWN_JOBS,
@@ -836,18 +842,47 @@ class AtanabilirKisi:
     giris_acik: bool
 
 
+def kiralama_tayini_mi(kisi: User, birim: str) -> bool:
+    """Kiralama personeli bu birimin işine tayin edilebilir mi (2026-12-30).
+
+    Şirket bağını çağıran denetler (`atama._sirket_disi_kisiler`)."""
+    return birim in KIRALAMA_TAYIN_BIRIMLERI and kisi.role.code in KIRALAMA_PERSONELI_ROLLERI
+
+
+def _ayni_sirket(birim: str):
+    """Kişi, birimin şirketine bağlı: o şirketin bir biriminde ya da şirkette
+    üye. Birim şirkete eşlenmemişse süzülmez (`_sirket_disi_kisiler` ile aynı)."""
+    isin = aliased(BirimSirketi)
+    sirket = select(isin.sirket_kod).where(isin.birim == birim)
+    return (
+        ~sirket.exists()
+        | exists().where(
+            UserUnit.user_id == User.id,
+            UserUnit.birim.in_(
+                select(BirimSirketi.birim).where(BirimSirketi.sirket_kod.in_(sirket))
+            ),
+        )
+        | exists().where(
+            KullaniciSirketi.user_id == User.id,
+            KullaniciSirketi.sirket_kod.in_(sirket),
+        )
+    )
+
+
 def atanabilir_kosulu(birim: str, saha_rolleri: Sequence[str] = ATANABILIR_SAHA_ROLLERI):
     """Atanabilirlik ölçütü — TEK TANIM (TS-009; D1-B atama kuralı da bunu kullanır).
 
     Aktif, ayrılmamış, saha rolü atanabilir, birim üyesi. `giris_acik`
-    bilinçli olarak YOK.
+    bilinçli olarak YOK. Güvenlik'te kiralama personeli de atanabilir
+    (`kiralama_tayini_mi`; teknisyen sayılır, yalnız şef istenince gelmez).
     """
-    return (
-        User.is_active.is_(True)
-        & User.ayrilis_tarihi.is_(None)
-        & User.saha_rolu.in_(tuple(saha_rolleri))
-        & _birim_uyesi(birim)
-    )
+    uygun = User.saha_rolu.in_(tuple(saha_rolleri)) & _birim_uyesi(birim)
+    if birim in KIRALAMA_TAYIN_BIRIMLERI and "TEKNISYEN" in saha_rolleri:
+        uygun = uygun | (
+            User.role_id.in_(select(Role.id).where(Role.code.in_(KIRALAMA_PERSONELI_ROLLERI)))
+            & _ayni_sirket(birim)
+        )
+    return User.is_active.is_(True) & User.ayrilis_tarihi.is_(None) & uygun
 
 
 def birim_dogrula(birim: str | None) -> str:
@@ -891,7 +926,8 @@ async def atanabilir_personel(
         AtanabilirKisi(
             id=k.id,
             ad=k.full_name,
-            saha_rolu=k.saha_rolu or "",
+            # Saha rolü olmayan yalnız kiralama personeli olabilir (ölçüt gereği).
+            saha_rolu=(k.saha_rolu if k.saha_rolu in ATANABILIR_SAHA_ROLLERI else "KIRALAMA"),
             birimler=k.birim_kodlari,
             birincil_birim=k.birincil_birim,
             giris_acik=k.giris_acik,

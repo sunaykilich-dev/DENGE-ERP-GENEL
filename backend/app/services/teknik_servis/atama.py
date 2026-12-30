@@ -215,7 +215,10 @@ async def _atanabilirlik_dogrula(
     """TS-009 ölçütü; ihlalin türüne göre okunur mesaj ve kod.
 
     `atolye=True` (iş kategorisi ATOLYE): saha rolü olmayan atölye ustası da
-    tayin edilebilir (`_atolye_ustasi_mi`)."""
+    tayin edilebilir (`_atolye_ustasi_mi`). Güvenlik işine kiralama personeli
+    saha rolü/birim üyeliği aranmadan tayin edilir (`kiralama_tayini_mi`)."""
+    from app.services.teknik_servis.personel import kiralama_tayini_mi
+
     if not kimlikler:
         return
     kisiler = {
@@ -230,6 +233,8 @@ async def _atanabilirlik_dogrula(
             raise ServisGirdiHatasi(f"Kullanıcı bulunamadı (#{kimlik})")
         if not kisi.is_active or kisi.ayrilis_tarihi is not None:
             raise ServisGirdiHatasi(f"{kisi.full_name} ayrılmış/pasif; tayin edilemez")
+        if kiralama_tayini_mi(kisi, birim):
+            continue
         if kisi.saha_rolu not in ATANABILIR_SAHA_ROLLERI and not (
             atolye and _atolye_ustasi_mi(kisi)
         ):

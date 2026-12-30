@@ -454,7 +454,8 @@ class TestServisTalepProfili:
         # KARARLAR 2026-11-27: tamamlanan KAPATILDI (kapanmış iş), tamamlanmayan
         # PLANLAMADA; ad bulunamazsa açıklamada kalır.
         assert isler["X-RAY ARIZA"].status == "KAPATILDI"
-        assert "ALİ KAYA" in isler["X-RAY ARIZA"].aciklama
+        assert isler["X-RAY ARIZA"].aciklama == "Tayin edilemeyen personel: ALI KAYA"
+        assert isler["BANT KURULUMU"].aciklama is None
         assert isler["BANT KURULUMU"].status == "PLANLAMADA"
         assert isler["BANT KURULUMU"].customer_name_raw == "YENİ MÜŞTERİ"
 
@@ -479,6 +480,49 @@ class TestServisTalepProfili:
             ),
         )
         assert any("daha önce" in h for h in r2.json()["satirlar"][0]["hatalar"])
+
+    async def test_aciklamaya_aktarim_dokumu_yazilmaz(self, client, kullanici_ac, db):
+        """2026-12-30: kendi alanı olan bilgi açıklamada tekrarlanmaz."""
+        onur = await kullanici_ac("onur yalın", "SERVIS_TEKNISYEN")
+        await _giris(client, kullanici_ac)
+        b = ["Talep Tarihi", "Müşteri / Firma", "Talep Detayı", "Durum", "Planlanan Tarih"]
+        b += ["Personel", "Araç", "Yetkili Kişi", "Yetkili İletişim"]
+        b += ["Not / Açıklama"]
+        gun = "30.12.2026"
+        r = await _yukle(
+            client,
+            "servis_talep",
+            xlsx(
+                [
+                    b,
+                    [gun, "A FİRMASI", "SADE İŞ", "Planlandı", gun, "ONUR YALIN", "34 GGA 161"]
+                    + ["VELİ BEY", "0555 111 22 33", ""],
+                    [gun, "B FİRMASI", "NOTLU İŞ", "Planlandı", "31.12.2026", "", "TOPLU TAŞIMA"]
+                    + ["", "", "KAPIDAN ARAYIN"],
+                ]
+            ),
+        )
+        assert r.status_code == 201, r.text
+        u = await client.post(
+            f"/api/ice-aktarma/partiler/{r.json()['parti']['id']}/uygula", json={}
+        )
+        assert u.json()["sonuc"]["eklendi"] == 2, u.text
+        sade = await db.scalar(select(ServiceOrder).where(ServiceOrder.konu == "SADE İŞ"))
+        assert sade.aciklama is None
+        assert sade.arac_plaka == "34 GGA 161"
+        assert (sade.iletisim_ad, sade.iletisim_telefon) == ("VELİ BEY", "0555 111 22 33")
+        kisi = await db.scalar(
+            select(ServiceOrderAssignment.user_id).where(
+                ServiceOrderAssignment.service_order_id == sade.id
+            )
+        )
+        assert kisi == onur.id
+        notlu = await db.scalar(select(ServiceOrder).where(ServiceOrder.konu == "NOTLU İŞ"))
+        assert notlu.aciklama.splitlines() == [
+            "KAPIDAN ARAYIN",
+            "Araç: TOPLU TAŞIMA",
+            "Planlanan tarih: 31.12.2026",
+        ]
 
     async def test_guvenlik_talep_takip_dosyasi(self, client, kullanici_ac, db):
         """KARARLAR 2026-11-27: Güvenlik Talep Takip Excel'i olduğu gibi yüklenir.

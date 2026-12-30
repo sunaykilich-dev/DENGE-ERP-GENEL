@@ -200,6 +200,8 @@ class IsTaslagi:
     # Excel talep listesi (KARARLAR 2026-11-27): sonuç notu ve elle yazılan plaka.
     sonuc_metni: str | None = None
     arac_plaka: str | None = None
+    iletisim_ad: str | None = None
+    iletisim_telefon: str | None = None
 
 
 def sigdir(deger: str | None, sinir: int, ad: str, ekler: list[str]) -> str | None:
@@ -550,6 +552,8 @@ async def is_yaz(db: AsyncSession, t: IsTaslagi, bag: YazmaBaglami) -> int | Non
         "aciklama": t.aciklama,
         "equipment_id": ekipman,
         "arac_plaka": t.arac_plaka,
+        "iletisim_ad": t.iletisim_ad,
+        "iletisim_telefon": t.iletisim_telefon,
         "source_system": GOC_SISTEMI,
         "source_ref": t.ref,
         "created_by": bag.user_id,
