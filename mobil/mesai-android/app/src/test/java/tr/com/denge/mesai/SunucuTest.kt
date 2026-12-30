@@ -52,7 +52,7 @@ class SunucuTest {
         val c = api.basis("CIKIS", qr, Konum(39.95, 32.85, 20f))
         assertTrue(c.disarida)
         assertEquals(2, api.bugun().kayitlar.size)
-        assertTrue(api.buAy().isNotEmpty())
+        assertTrue(api.buAy().gunler.isNotEmpty())
         api.cikis()
         hataBekle(401, null) { api.bugun() }
     }

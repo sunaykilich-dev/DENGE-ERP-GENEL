@@ -1,4 +1,4 @@
 <resources>
-    <color name="lacivert">#1D2D3E</color>
+    <color name="lacivert">#1F5092</color>
     <style name="Theme.Mesai" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

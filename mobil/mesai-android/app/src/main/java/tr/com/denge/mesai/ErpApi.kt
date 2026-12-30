@@ -17,9 +17,25 @@ data class Bugun(
     val sonrakiYon: String,
     val aydinlatmaOkundu: Boolean,
     val kayitlar: List<Kayit>,
+    val ilkGiris: String?,
+    val sonCikis: String?,
+    val calisilanDk: Int?,
 )
 
-data class Gun(val gun: String, val durum: String, val giris: String?, val cikis: String?)
+/** Mesai saatleri, "08:45" biçiminde. */
+data class Mesai(val baslangic: String, val bitis: String)
+
+data class AyOzeti(val gunler: List<Gun>, val mesai: Mesai)
+
+data class Gun(
+    val gun: String,
+    val durum: String,
+    val durumAdi: String,
+    val giris: String?,
+    val cikis: String?,
+    val gecDk: Int,
+    val calisilanDk: Int?,
+)
 
 data class Konum(val enlem: Double, val boylam: Double, val dogrulukM: Float)
 
@@ -79,7 +95,7 @@ class ErpApi(private val adres: String, private val jeton: String?) {
         ).govde,
     )
 
-    fun buAy(): List<Gun> = gunleriCoz(istek("GET", "/api/pdks/ay").govde)
+    fun buAy(): AyOzeti = ayCoz(istek("GET", "/api/pdks/ay").govde)
 
     private class Yanit(val govde: JSONObject, val jeton: String?)
 
@@ -166,10 +182,25 @@ fun bugunCoz(j: JSONObject) = Bugun(
     sonrakiYon = j.getString("sonraki_yon"),
     aydinlatmaOkundu = j.getBoolean("aydinlatma_okundu"),
     kayitlar = j.getJSONArray("kayitlar").esle(::kayitCoz),
+    ilkGiris = j.optJSONObject("ozet")?.metin("ilk_giris"),
+    sonCikis = j.optJSONObject("ozet")?.metin("son_cikis"),
+    calisilanDk = j.optJSONObject("ozet")?.sayi("calisilan_dk"),
 )
 
-fun gunleriCoz(j: JSONObject): List<Gun> = j.getJSONArray("gunler").esle {
-    Gun(it.getString("gun"), it.getString("durum_adi"), it.metin("ilk_giris"), it.metin("son_cikis"))
+private fun JSONObject.sayi(ad: String): Int? = if (isNull(ad)) null else getInt(ad)
+
+fun ayCoz(j: JSONObject): AyOzeti {
+    val m = j.getJSONObject("mesai")
+    return AyOzeti(
+        j.getJSONArray("gunler").esle {
+            Gun(
+                it.getString("gun"), it.getString("durum"), it.getString("durum_adi"),
+                it.metin("ilk_giris"), it.metin("son_cikis"),
+                it.optInt("gec_dk"), it.sayi("calisilan_dk"),
+            )
+        },
+        Mesai(m.getString("baslangic"), m.getString("bitis")),
+    )
 }
 
 /**

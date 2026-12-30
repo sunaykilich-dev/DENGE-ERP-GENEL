@@ -19,19 +19,27 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,10 +52,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -60,9 +74,9 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
 import zxingcpp.BarcodeReader
-import java.util.concurrent.Executors
 
 private val IZINLER = arrayOf(
     Manifest.permission.CAMERA,
@@ -164,16 +178,9 @@ fun OkutEkrani(m: MesaiModel, yon: String) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            if (yon == "GIRIS") "Mesaiye başlıyorsunuz" else "Mesaiyi bitiriyorsunuz",
-            fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
-        )
+    val dene: () -> Unit = { m.yenidenDene() }
+    Box(Modifier.fillMaxSize().background(Renk.kamera)) {
         if (izinli) {
-            Text("Kapıdaki QR'ı çerçeveye getirin.")
             Kamera(
                 etkin = !m.mesgul && m.hata == null,
                 okundu = { m.qrOkundu(yon, it) },
@@ -182,53 +189,154 @@ fun OkutEkrani(m: MesaiModel, yon: String) {
                     m.tani("kamera-acilamadi")
                 },
                 kareler = { m.tani("kare-$it") },
-                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black),
+                Modifier.fillMaxSize(),
             )
-            if (m.mesgul) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    Text("QR okundu, konumunuz alınıyor…")
-                }
-            }
-            Text(
-                m.konumDurumu,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
-            )
-            if (m.konumAyari) {
-                OutlinedButton({
-                    ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                }) { Text("Konum ayarını aç") }
-            }
-            if (kameraYok) HataMetni("Kamera açılamadı. Kamerayı kullanan başka uygulamayı kapatıp yeniden deneyin.")
-            if (gecikti && !m.mesgul && m.hata == null) {
-                Text("QR okunamıyor mu? Telefonu 20–30 cm uzakta tutun, QR'ın tamamı çerçevede olsun.")
-            }
-            HataMetni(m.hata)
-            if (m.hata != null) Button({ m.yenidenDene() }) { Text("Yeniden dene") }
-        } else if (soruldu) {
-            Text(
-                "QR okutmak için kamera, şirkette olduğunuzu anlamak için kesin konum izni gerekir. " +
-                    "Konumunuz ERP'ye yalnız QR okuttuğunuzda gönderilir.",
-            )
-            Button({ izinIste.launch(IZINLER); izinli = hepsiVar() }) { Text("İzin ver") }
-            OutlinedButton({
+        }
+        OkutOrtusu(
+            yon, izinli, izinSoruldu = soruldu, mesgul = m.mesgul,
+            hata = if (kameraYok) {
+                "Kamera açılamadı. Kamerayı kullanan başka uygulamayı kapatıp yeniden deneyin."
+            } else m.hata,
+            konum = m.konumDurumu, konumAyari = m.konumAyari, gecikti = gecikti,
+            vazgec = { m.anaEkran() },
+            yenidenDene = dene.takeIf { m.hata != null },
+            konumAyariniAc = { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
+            izinVer = { izinIste.launch(IZINLER); izinli = hepsiVar() },
+            telefonAyari = {
                 ctx.startActivity(
                     Intent(
                         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", ctx.packageName, null),
                     ),
                 )
-            }) { Text("Telefon ayarlarını aç") }
+            },
+        )
+    }
+}
+
+/** Kameranın üstündeki yazılar, çerçeve ve düğmeler. */
+@Composable
+fun OkutOrtusu(
+    yon: String,
+    izinli: Boolean,
+    izinSoruldu: Boolean,
+    mesgul: Boolean,
+    hata: String?,
+    konum: String,
+    konumAyari: Boolean,
+    gecikti: Boolean,
+    vazgec: () -> Unit,
+    yenidenDene: (() -> Unit)?,
+    konumAyariniAc: () -> Unit,
+    izinVer: () -> Unit,
+    telefonAyari: () -> Unit,
+) = Column(Modifier.fillMaxSize()) {
+    val perde = Color.Black.copy(alpha = 0.72f)
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(perde, perde, Color.Transparent)))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 30.dp),
+    ) {
+        TextButton(vazgec, Modifier.offset(x = (-12).dp).heightIn(min = 48.dp)) {
+            Text("Vazgeç", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
-        TextButton({ m.anaEkran() }) {
-            Text("Vazgeç", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (yon == "GIRIS") "Mesaiye başlıyorsunuz" else "Mesaiyi bitiriyorsunuz",
+            color = Color.White, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold,
+        )
+        if (izinli) {
+            Text(
+                if (gecikti && !mesgul && hata == null) {
+                    "Okunmuyor mu? Telefonu 20–30 cm uzakta tutun, QR'ın tamamı çerçevede olsun."
+                } else "Kapıdaki QR'ı çerçeveye getirin.",
+                Modifier.padding(top = 4.dp), Color.White, fontSize = 16.sp, lineHeight = 22.sp,
+            )
+        }
+    }
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+        if (izinli && hata == null) Cerceve(minOf(maxWidth - 80.dp, maxHeight - 12.dp, 270.dp))
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, perde)))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(22.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        when {
+            !izinli && izinSoruldu -> {
+                Text(
+                    "QR okutmak için kamera, şirkette olduğunuzu anlamak için kesin konum izni gerekir. " +
+                        "Konumunuz ERP'ye yalnız QR okuttuğunuzda gönderilir.",
+                    color = Color.White, fontSize = 17.sp, lineHeight = 25.sp,
+                )
+                BuyukDugme("İzin ver", zemin = Color.White, yazi = Renk.yazi, tikla = izinVer)
+                IkinciDugme("Telefon ayarlarını aç", telefonAyari)
+            }
+            hata != null -> {
+                Text(
+                    hata,
+                    Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp)).padding(16.dp),
+                    color = Renk.hata, fontSize = 16.sp, lineHeight = 23.sp,
+                )
+                if (yenidenDene != null) {
+                    BuyukDugme("Yeniden dene", zemin = Color.White, yazi = Renk.yazi, tikla = yenidenDene)
+                }
+                if (konumAyari) IkinciDugme("Konum ayarını aç", konumAyariniAc)
+            }
+            izinli -> {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xCC232A33), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    val hazir = konum.startsWith("Konum hazır")
+                    if (mesgul || !hazir && !konumAyari) {
+                        CircularProgressIndicator(Modifier.size(18.dp), Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Box(
+                            Modifier.size(10.dp).background(
+                                if (hazir) Color(0xFF7CE0A8) else Color(0xFFFFC778), CircleShape,
+                            ),
+                        )
+                    }
+                    Text(
+                        if (mesgul) "QR okundu, kaydediliyor…" else konum.ifEmpty { "Konum aranıyor…" },
+                        color = Color.White, fontSize = 15.sp, lineHeight = 21.sp,
+                    )
+                }
+                if (konumAyari) IkinciDugme("Konum ayarını aç", konumAyariniAc)
+            }
         }
     }
 }
+
+@Composable
+private fun IkinciDugme(metin: String, tikla: () -> Unit) = OutlinedButton(
+    tikla, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(18.dp),
+    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
+) { Text(metin, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium) }
+
+/** QR'ın geleceği yeri gösteren dört köşe. */
+@Composable
+private fun Cerceve(boy: Dp) = Box(
+    Modifier.size(boy)
+        .drawBehind {
+            val kol = size.minDimension * 0.2f
+            val yari = 20.dp.toPx()
+            val kalem = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
+            for (sx in listOf(1f, -1f)) for (sy in listOf(1f, -1f)) {
+                scale(sx, sy) {
+                    val yol = Path().apply {
+                        moveTo(0f, kol)
+                        lineTo(0f, yari)
+                        quadraticTo(0f, 0f, yari, 0f)
+                        lineTo(kol, 0f)
+                    }
+                    drawPath(yol, Color.White, style = kalem)
+                }
+            }
+        },
+)
 
 @Composable
 private fun Kamera(

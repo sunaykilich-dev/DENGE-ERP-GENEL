@@ -25,7 +25,7 @@ sealed interface Ekran {
     data class Aydinlatma(val metin: String) : Ekran
     data class Okut(val yon: String) : Ekran
     data class Sonuc(val kayit: Kayit) : Ekran
-    data class Ay(val gunler: List<Gun>) : Ekran
+    data class Ay(val ay: AyOzeti) : Ekran
 }
 
 private const val EN_COK_BEKLEME_MS = 30_000L
@@ -44,6 +44,12 @@ class MesaiModel(app: Application) : AndroidViewModel(app) {
         private set
     var bugun by mutableStateOf<Bugun?>(null)
         private set
+    /** Gün çubuğunun iki ucu; ilk açılışta ERP'den okunur, sonra telefonda hazır durur. */
+    var mesai by mutableStateOf(
+        depo.getString("mesai", null)?.split("-")?.takeIf { it.size == 2 }?.let { Mesai(it[0], it[1]) },
+    )
+        private set
+    private var mesaiOkundu = false
     var ad by mutableStateOf(depo.getString("ad", "").orEmpty())
         private set
     val kayitliAdres: String
@@ -146,6 +152,16 @@ class MesaiModel(app: Application) : AndroidViewModel(app) {
             val izinli = okutmaIzinleriVar(getApplication())
             if (b.takipEdilir && b.aydinlatmaOkundu && izinli) okutmaEkrani()
         }
+        if (!mesaiOkundu) {
+            // Süs bilgisi: okutmayı bekletmesin, alınamazsa hata göstermesin.
+            viewModelScope.launch { runCatching { ag { buAy() } }.onSuccess { mesaiyiSakla(it.mesai) } }
+        }
+    }
+
+    private fun mesaiyiSakla(yeni: Mesai) {
+        mesaiOkundu = true
+        mesai = yeni
+        depo.edit().putString("mesai", "${yeni.baslangic}-${yeni.bitis}").apply()
     }
 
     /** Uygulama öne geldi; uzun aradan sonra geldiyse yine doğrudan okutma açılır. */
@@ -270,7 +286,11 @@ class MesaiModel(app: Application) : AndroidViewModel(app) {
         if (!araniyor) konumuTazele()
     }
 
-    fun ayiAc() = calistir { ekran = Ekran.Ay(ag { buAy() }) }
+    fun ayiAc() = calistir {
+        val ay = ag { buAy() }
+        mesaiyiSakla(ay.mesai)
+        ekran = Ekran.Ay(ay)
+    }
 
     fun anaEkran() {
         // Gönderilmiş bir kayıt vazgeçilse de ERP'ye yazılmış olabilir: istek

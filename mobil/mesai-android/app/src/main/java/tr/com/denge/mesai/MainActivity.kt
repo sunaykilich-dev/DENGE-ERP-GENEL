@@ -7,29 +7,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-
-private val renkler = lightColorScheme(
-    primary = Color(0xFF0064D9),
-    onPrimary = Color.White,
-    secondary = Color(0xFF1D2D3E),
-    background = Color(0xFFF5F6F7),
-    surface = Color(0xFFF5F6F7),
-    onSurface = Color(0xFF1D2D3E),
-    onSurfaceVariant = Color(0xFF556B82),
-    error = Color(0xFFAA0808),
-)
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private val m: MesaiModel by viewModels()
@@ -50,9 +37,17 @@ class MainActivity : ComponentActivity() {
         val seffaf = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.light(seffaf, seffaf), SystemBarStyle.light(seffaf, seffaf))
         setContent {
-            MaterialTheme(colorScheme = renkler) {
+            MesaiTemasi {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val e = m.ekran
+                    // Renkli ekranlar kenardan kenara; saat ve pil simgeleri orada beyaz olur.
+                    val koyu = e is Ekran.Okut || e is Ekran.Sonuc
+                    LaunchedEffect(koyu) {
+                        WindowCompat.getInsetsController(window, window.decorView).run {
+                            isAppearanceLightStatusBars = !koyu
+                            isAppearanceLightNavigationBars = !koyu
+                        }
+                    }
                     // Uygulama ertesi gün arka plandan dönerse dünün durumu görünmesin.
                     val yasam = LocalLifecycleOwner.current
                     LaunchedEffect(yasam, e is Ekran.Ana) {
@@ -69,16 +64,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     BackHandler(enabled = e !is Ekran.Ana && e !is Ekran.Giris) { m.anaEkran() }
-                    Box(Modifier.safeDrawingPadding()) {
-                        when (e) {
-                            Ekran.Giris -> GirisEkrani(m)
-                            is Ekran.Kod -> KodEkrani(m, e.bekleyenJeton)
-                            Ekran.Ana -> AnaEkran(m)
-                            is Ekran.Aydinlatma -> AydinlatmaEkrani(m, e.metin)
-                            is Ekran.Okut -> OkutEkrani(m, e.yon)
-                            is Ekran.Sonuc -> SonucEkrani(m, e.kayit)
-                            is Ekran.Ay -> AyEkrani(m, e.gunler)
-                        }
+                    when (e) {
+                        Ekran.Giris -> GirisEkrani(m)
+                        is Ekran.Kod -> KodEkrani(m, e.bekleyenJeton)
+                        Ekran.Ana -> AnaEkran(m)
+                        is Ekran.Aydinlatma -> AydinlatmaEkrani(m, e.metin)
+                        is Ekran.Okut -> OkutEkrani(m, e.yon)
+                        is Ekran.Sonuc -> SonucEkrani(e.kayit) { m.anaEkran() }
+                        is Ekran.Ay -> AyEkrani(e.ay, LocalDate.now()) { m.anaEkran() }
                     }
                 }
             }

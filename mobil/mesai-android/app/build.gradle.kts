@@ -16,8 +16,8 @@ android {
         applicationId = "tr.com.denge.mesai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 11
+        versionName = "1.1.0"
         buildConfigField("String", "ERP_ADRESI", "\"$erpAdresi\"")
     }
 
@@ -31,7 +31,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "kurallar.pro")
         }
     }
     buildFeatures {
