@@ -1,6 +1,6 @@
 """Rapor parametre doğrulaması ve hesap kuralları (TS-181, TS-184, TS-186, TS-187, TS-201).
 
-- Katalog dışı parametre 422 (`Literal`), tarih sırası / 24 ay 400, yetkisiz
+- Katalog dışı parametre 422 (`Literal`), tarih sırası / 60 ay 400, yetkisiz
   birim 403 (kontrol B14).
 - Varsayılan dönem içinde bulunulan ay (FakeClock, Türkiye günü).
 - Tekrar arıza penceresi istekte 7–180; özel pencerede Servis İşleri yolu yok.
@@ -65,7 +65,7 @@ async def ortam(client, db, kullanici_ac, birimli_kullanici_ac, servis_isi_ac):
     ("params", "kod"),
     [
         ({"baslangic": "2026-03-31", "bitis": "2026-03-01"}, 400),
-        ({"baslangic": "2024-01-01", "bitis": "2026-01-31"}, 400),
+        ({"baslangic": "2021-01-01", "bitis": "2026-01-31"}, 400),
         ({**DONEM, "sehir": "Atlantis"}, 400),
         ({**DONEM, "kategori": "XYZ"}, 422),
         ({**DONEM, "birim": "UZAY"}, 422),

@@ -10,7 +10,7 @@ listesinin `X-Toplam-Kayit` başlığıyla AYNI süzgeçten gelir; rapor ucu
 değil çağıranda uygulanır (panel sözleşmesi).
 
 **Dönem** rapor KPI'sında serbest aralıktır: `donem=YYYYAAGG-YYYYAAGG`
-(`panel.aralik_gunleri`; Türkiye günleri, iki uç dahil, en çok 24 ay).
+(`panel.aralik_gunleri`; Türkiye günleri, iki uç dahil, en çok 60 ay).
 
 **Tanımlar** (eski sistem §2.3 K01…K15 ile E09/E10 düzeltmeleri):
 - Gelen = dönemde AÇILAN iş (`created_at`), kategori ayrımı kırılımda.
@@ -37,7 +37,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Integer, and_, cast, distinct, exists, func, not_, or_, select
+from sqlalchemy import Integer, and_, case, cast, distinct, exists, func, literal, not_, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
 from app.models import (
@@ -59,7 +60,8 @@ SLA_KATEGORISI = "GUNLUK_SERVIS"
 UZAKTAN_KANALLAR = ("TELEFON", "UZAKTAN")
 TEKRAR_GUN_ALT, TEKRAR_GUN_UST = 7, 180
 
-# Rapor sınırları. Aralık (24 ay) kod sabitidir (eşzamanlı süzgeç doğrulaması).
+# Rapor sınırları. Aralık (60 ay; geçmiş kayıtlar 2023'ten başlar) kod sabitidir
+# (eşzamanlı süzgeç doğrulaması).
 # Excel satır sınırı Dalga 4'te `servis_rapor_excel_azami_satir` ayarına taşındı;
 # `EXCEL_AZAMI_SATIR` yalnız ayarın okunamadığı durumdaki varsayılandır —
 # çağıranlar `excel_azami_satir(db)` kullanır.
@@ -173,9 +175,19 @@ def yerel_gun_ifadesi(sutun):
     return func.date(func.timezone(SAAT_DILIMI, sutun))
 
 
+def _form_gun_sayisi():
+    """Geçmiş kayıtta kâğıt formların farklı gidiş tarihi sayısı."""
+    g = func.jsonb_array_elements(
+        func.coalesce(ServiceOrder.gecmis_bilgi["gidisler"], literal([], JSONB)),
+        type_=JSONB,
+    ).column_valued("g", joins_implicitly=True)
+    return select(func.count(distinct(g["tarih"].astext))).correlate(ServiceOrder).scalar_subquery()
+
+
 def saha_gun_sayisi():
-    """İşin SAHA faaliyetli farklı Türkiye günü sayısı (geçerli bölümler)."""
-    return (
+    """İşin SAHA faaliyetli farklı Türkiye günü sayısı (geçerli bölümler).
+    Geçmiş kayıtta süre bölümü yoktur; gidiş günleri formlardan sayılır."""
+    bolum_gunu = (
         select(func.count(distinct(yerel_gun_ifadesi(ServiceTimeEntry.started_at))))
         .where(
             ServiceTimeEntry.service_order_id == ServiceOrder.id,
@@ -184,6 +196,10 @@ def saha_gun_sayisi():
         )
         .correlate(ServiceOrder)
         .scalar_subquery()
+    )
+    return case(
+        (ServiceOrder.gecmis_bilgi.is_not(None), func.greatest(bolum_gunu, _form_gun_sayisi())),
+        else_=bolum_gunu,
     )
 
 
@@ -294,8 +310,11 @@ def _s_yeniden_acilan_pb(stmt, user=None, clock=None, donem=None):
 
 
 def tekrar_paydasi(stmt, clock, donem):
-    """Tekrar arıza/ziyaret oranının paydası: dönemde çözülen saha + atölye işi."""
-    return _cozulen(stmt, clock, donem).where(ServiceOrder.kategori.in_(TEKRAR_ARIZA_KATEGORILERI))
+    """Tekrar arıza oranının paydası: dönemde çözülen saha + atölye işi. Geçmiş
+    kayıtlar hariç: tekrar arıza teyidi yapılmamıştır, oranı yapay düşürürlerdi."""
+    return _cozulen(stmt, clock, donem).where(
+        ServiceOrder.kategori.in_(TEKRAR_ARIZA_KATEGORILERI), ServiceOrder.gecmis_bilgi.is_(None)
+    )
 
 
 def tekrar_ariza_suzgeci(*, onayli: bool, gun: int | None = None):
@@ -331,6 +350,8 @@ def _sla(sonuc: str | None):
         stmt = _taban(stmt).where(
             ServiceOrder.kategori == SLA_KATEGORISI,
             ServiceOrder.status != "IPTAL",
+            # Kâğıt formda SLA hedefi, çoğunda saat de yok; ölçülemez, "damgasız"ı şişirmez.
+            ServiceOrder.gecmis_bilgi.is_(None),
             _arada(ServiceOrder.first_completed_at, bas, bit),
         )
         if sonuc is None:
@@ -473,6 +494,9 @@ NOTLAR = (
     "Ay ve gün gruplamaları Türkiye saatine (Europe/Istanbul) göredir.",
     "Olay geçmişi olmayan göç işlerinde dönem sonu açık sayısı güncel duruma göre "
     "kurulur; geçmiş dönem değerleri değişebilir.",
+    "Kâğıt formlardan aktarılan geçmiş servis kayıtları iş sayılarına, kırılımlara ve tekrar "
+    "ziyarete girer. Formların çoğunda saat yazmadığı için kişi-saat, süre eksik, çözüm süresi, SLA ve "
+    "tekrar arıza oranına girmez.",
 )
 
 

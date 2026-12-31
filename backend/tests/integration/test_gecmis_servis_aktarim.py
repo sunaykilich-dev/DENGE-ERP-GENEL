@@ -323,6 +323,51 @@ class TestGunlukIslereEtkisi:
         d = (await client.get(f"{uc}/{so.id}")).json()
         assert {g["hedef"] for g in d["gecisler"]} & {"TAMAMLANDI", "KAPATILDI", "ISLEMDE"}
 
+    async def test_raporlara_girer(self, client, kullanici_ac, db):
+        """Geçmiş iş sayılara ve kırılımlara girer; formda olmayan ölçüyü bozmaz."""
+        await kullanici_ac("deniz örnek", "SERVIS_TEKNISYEN")
+        await _giris(client, kullanici_ac)
+        await _aktar(client, dosya(
+            [is_satiri("2023-0001", G(2023, 1, 12), Teknisyenler="Deniz Örnek"),
+             is_satiri("2025-0001", G(2025, 1, 22), Kapanış=G(2025, 2, 6))],
+            gidisler=[
+                ["2023-0001", G(2023, 1, 12), "1", "a.jpg", "Kart değişti", "Deniz Örnek", None],
+                ["2025-0001", G(2025, 1, 22), "2", "b.jpg", "Kasa alındı", None, None],
+                ["2025-0001", G(2025, 2, 6), "3", "c.jpg", "Kasa takıldı", None, None],
+            ],
+        ))  # fmt: skip
+        kok = "/api/teknik-servis/raporlar"
+        # 2023'ten bugüne tek rapor (sınır 60 ay).
+        q = {"baslangic": "2022-01-01", "bitis": "2026-12-31"}
+        r = await client.get(f"{kok}/ozet", params=q)
+        assert r.status_code == 200, r.text
+        o = r.json()
+        k = {x["kod"]: x["deger"] for x in o["kpiler"]}
+        assert (k["rapor_gelen"], k["rapor_cozulen"], o["toplamlar"]["cozuldu"]) == (2, 2, 2)
+        assert k["rapor_donem_sonu_acik"] == 0
+        assert (k["rapor_tekrar_ziyaret"], k["rapor_ziyaret_kaydi_yok"]) == (1, 0)
+        for kod in ("rapor_sure_eksik", "rapor_sla_damgasiz", "rapor_tekrar_payda"):
+            assert k[kod] == 0, kod
+        olcu = {x["kod"]: x["deger"] for x in o["olcumler"]}
+        assert olcu["tekrar_ziyaret_orani"] == 50.0
+        for kod in ("kisi_saat", "cozum_suresi_ort", "sla_uyum", "tekrar_ariza_orani"):
+            assert olcu[kod] is None, kod  # "—", 0 değil
+        assert o["gecmis_degisebilir"] is False
+        # Sayı = tıklanınca açılan liste.
+        for kod in ("rapor_cozulen", "rapor_tekrar_ziyaret"):
+            liste = await client.get(f"{kok}/kpi-liste", params={**q, "kpi": kod})
+            assert int(liste.headers["X-Toplam-Kayit"]) == k[kod], kod
+        r = await client.get(f"{kok}/kirilim", params={**q, "boyut": "teknisyen"})
+        satir = {s["ad"].lower(): s for s in r.json()["satirlar"]}["deniz örnek"]
+        assert (satir["cozuldu"], satir["sure_eksik"], satir["kisi_saat"]) == (1, 0, None)
+        # Panel "Tamamlanan" kutusu da aynı işleri sayar.
+        saat = FakeClock(datetime(2026, 12, 29, 9, tzinfo=UTC))
+        stmt = panel.kpi_suzgeci("tamamlanan").suzgec(
+            select(ServiceOrder.id), None, saat, "20250201-20250228"
+        )
+        assert len((await db.scalars(stmt)).all()) == 1
+        assert (await client.get(f"{kok}/kitap.xlsx", params=q)).status_code == 200
+
     async def test_bakim_formunda_yapilan_is_ve_saat(self, client, kullanici_ac, db):
         """Tek gidişte saat ve yapılan iş, kâğıt formdaki gibi basılır."""
         await _giris(client, kullanici_ac)

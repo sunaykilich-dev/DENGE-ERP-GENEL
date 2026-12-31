@@ -216,7 +216,7 @@ DEFAULTS: dict[str, Any] = {
     # --- Erişim gözden geçirme / raporlar (TS-214, E12) -------------------------
     # "Uzun süredir girişsiz" eşiği (gün); güvenlik sabiti değil (E13-16).
     "erisim_girissiz_gun": 60,
-    # Servis/bakım Excel'lerinin satır üst sınırı. Aralık sınırı (24 ay) kod
+    # Servis/bakım Excel'lerinin satır üst sınırı. Aralık sınırı (60 ay) kod
     # sabitidir (`panel.RAPOR_AZAMI_AY`, E12-08): eşzamanlı süzgeç doğrulaması
     # ayar okuyamaz ve sınırın gevşetilmesi sorgu maliyetini büyütür.
     "servis_rapor_excel_azami_satir": 50_000,

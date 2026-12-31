@@ -130,7 +130,7 @@ def donem_dogrula(donem: str | None) -> str:
 # sayısı `/isler?kpi=<kod>&donem=<aralık>` listesinin toplamıyla aynı süzgeçten
 # gelsin diye serbest aralık da bir "dönem"dir. Uç: Türkiye günleri, iki uç dahil.
 ARALIK_KALIBI = re.compile(r"^(\d{8})-(\d{8})$")
-RAPOR_AZAMI_AY = 24
+RAPOR_AZAMI_AY = 60
 
 
 def ay_ekle(gun: date, ay: int) -> date:
@@ -329,7 +329,9 @@ def _tamamlanan(stmt: Select, clock: Clock | None, donem: str | None) -> Select:
 
 
 def _s_tamamlanan(stmt, user=None, clock=None, donem=None):
-    return _tamamlanan(_servis(stmt), clock, donem)
+    # Geçmiş servis kayıtları da tamamlanan iştir; sayı rapordaki "Çözülen"le aynı olsun.
+    taban = stmt.where(ServiceOrder.is_deleted.is_(False), ServiceOrder.tur != "PB")
+    return _tamamlanan(taban, clock, donem)
 
 
 def _uzaktan_kosulu():

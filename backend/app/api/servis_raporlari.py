@@ -11,7 +11,7 @@ yanıtta yer almaz). Her liste/KPI kapsam fonksiyonlarından geçer (KPI sayıs�
 açılan liste `X-Toplam-Kayit`; `/kpi-liste` ve `/isler?kpi=&donem=` aynı süzgeç).
 
 Parametre doğrulaması (kontrol B14): katalog dışı değer `Literal` ile 422;
-tarih sırası / 24 ay sınırı 400; kullanıcının birimi olmayan `birim` ve
+tarih sırası / 60 ay sınırı 400; kullanıcının birimi olmayan `birim` ve
 izinsiz `teknisyen_id` 403. Yolda `{id}` YOK (rapor uçları kayıt açmaz;
 iş satırı `/servis-isleri/{id}`'ye gider).
 

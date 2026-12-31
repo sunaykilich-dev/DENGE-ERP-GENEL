@@ -237,7 +237,7 @@ def suzgec_hazirla(
     bas: date | None = None,
     bit: date | None = None,
 ) -> AnaPanelSuzgeci:
-    """Doğrulama: bilinmeyen birim/durum grubu, ters ya da 24 aydan uzun dönem →
+    """Doğrulama: bilinmeyen birim/durum grubu, ters ya da 60 aydan uzun dönem →
     `PanelHatasi` (400); kapsam dışı birim → `PermissionError` (403, panel kuralı)."""
     birim = panel.birim_dogrula(user, birim)
     if durum_grubu in ("", None):

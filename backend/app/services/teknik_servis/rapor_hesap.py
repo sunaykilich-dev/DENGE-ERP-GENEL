@@ -308,6 +308,8 @@ def _sla_kumesi(user: User, clock: Clock, f: rm.RaporFiltresi) -> Select:
     stmt = rm.filtre_uygula(select(ServiceOrder.id), f).where(
         ServiceOrder.kategori == rt.SLA_KATEGORISI,
         ServiceOrder.status != "IPTAL",
+        # Geçmiş kayıtta yalnız gün bellidir; aynı gün kapanan iş "0 saat" çıkardı.
+        ServiceOrder.gecmis_bilgi.is_(None),
         ServiceOrder.first_completed_at >= bas,
         ServiceOrder.first_completed_at < bit,
     )

@@ -15,7 +15,7 @@ toptan gönderilmez (JSON en çok `JSON_AZAMI_SATIR`). Python'da yalnız
 gruplanmış satırlar birleştirilir (şehir adı normalizasyonu, lokasyon anahtarı).
 
 **Doğrulama** (kontrol B14): katalog dışı değer Pydantic `Literal` ile 422
-(API); tarih sırası ve 24 ay sınırı `RaporHatasi` → 400; kullanıcının birimi
+(API); tarih sırası ve 60 ay sınırı `RaporHatasi` → 400; kullanıcının birimi
 olmayan `birim` ve izinsiz `teknisyen_id` → `RaporYetkiHatasi` → 403.
 
 Kişi kırılımı / ham süre / iletişim yalnız `servis_rapor.personel` ile; para
@@ -540,7 +540,12 @@ async def kategori_ozeti(
 
 async def gecmis_degisebilir_mi(db: AsyncSession, user: User, f: RaporFiltresi) -> bool:
     """Olay geçmişi olmayan göç işi var mı (dönem sonu açık yedek kurala düşer)."""
-    stmt = temel_kimlikler(user, f).where(ServiceOrder.source_system.is_not(None)).limit(1)
+    stmt = (
+        temel_kimlikler(user, f)
+        # Kâğıt formdan gelen geçmiş kaydın kapanış günü bellidir, değeri değişmez.
+        .where(ServiceOrder.source_system.is_not(None), ServiceOrder.gecmis_bilgi.is_(None))
+        .limit(1)
+    )
     return (await db.scalar(stmt)) is not None
 
 

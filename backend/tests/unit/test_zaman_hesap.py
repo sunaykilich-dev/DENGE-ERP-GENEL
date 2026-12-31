@@ -51,6 +51,22 @@ def test_sure_durumu_tablosu(durum, uzaktan, olanlar, teknisyenler, beklenen) ->
     )
 
 
+def test_gecmis_kayitta_sure_beklenmez() -> None:
+    """Kâğıt formda sayaç yoktur; elle süre girilirse olağan kural işler."""
+
+    def durum(olanlar):
+        return zaman.sure_durumu_hesapla(
+            durum="KAPATILDI",
+            uzaktan_cozum=False,
+            dahil_bolumu_olanlar=olanlar,
+            teknisyenler={1: "Ali Veli", 2: "Ayşe Kaya"},
+            gecmis_kayit=True,
+        )
+
+    assert durum(set()) == ("BEKLENMIYOR", ())
+    assert durum({1}) == ("KISMI", ("Ayşe Kaya",))
+
+
 def test_beklenmiyor_durumlari_katalogdan() -> None:
     assert zaman.BEKLENMIYOR_DURUMLAR <= set(m.SERVIS_DURUMLARI)
     # tamamlanan/kapatılan iş her zaman süre bekler

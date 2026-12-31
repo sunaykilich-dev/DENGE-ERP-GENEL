@@ -376,8 +376,8 @@ async def test_suzgec_dogrulamasi(client, veri) -> None:
     assert (await client.get(YOL, params={"durum_grubu": "YOK"})).status_code == 400
     r = await client.get(YOL, params={"bas": "2026-02-01", "bit": "2026-01-01"})
     assert r.status_code == 400
-    r = await client.get(YOL, params={"bas": "2023-01-01", "bit": "2026-01-01"})
-    assert r.status_code == 400  # 24 aydan uzun dönem
+    r = await client.get(YOL, params={"bas": "2021-01-01", "bit": "2026-01-01"})
+    assert r.status_code == 400  # 60 aydan uzun dönem
 
 
 async def test_donem_tamamlanani_ve_onceki_deger(client, veri) -> None:

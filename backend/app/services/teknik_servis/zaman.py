@@ -1327,8 +1327,10 @@ def _eksik_teknisyen_var() -> ColumnElement[bool]:
 
 
 def calisilmis_ifadesi() -> ColumnElement[bool]:
-    """Süre BEKLENEN iş: çalışılmış durumda ve uzaktan/telefonla çözülmemiş."""
+    """Süre BEKLENEN iş: çalışılmış durumda, uzaktan/telefonla çözülmemiş ve
+    kâğıt formdan aktarılmamış (çoğu formda saat yazmaz, süresi sonradan girilmez)."""
     return and_(
+        ServiceOrder.gecmis_bilgi.is_(None),
         ServiceOrder.status.not_in(sorted(BEKLENMIYOR_DURUMLAR)),
         not_(_uzaktan_cozum_ifadesi()),
     )
@@ -1361,6 +1363,7 @@ def sure_durumu_hesapla(
     uzaktan_cozum: bool,
     dahil_bolumu_olanlar: set[int],
     teknisyenler: dict[int, str],
+    gecmis_kayit: bool = False,
 ) -> tuple[str, tuple[str, ...]]:
     """Saf kural (birim testli): `(sure_durumu, eksik_kisiler)`.
 
@@ -1368,7 +1371,7 @@ def sure_durumu_hesapla(
     kişiler (açık bölüm dahil). `teknisyenler`: aktif TEKNISYEN atamaları.
     """
     if not dahil_bolumu_olanlar:
-        if durum in BEKLENMIYOR_DURUMLAR or uzaktan_cozum:
+        if durum in BEKLENMIYOR_DURUMLAR or uzaktan_cozum or gecmis_kayit:
             return "BEKLENMIYOR", ()
         return "EKSIK", tuple(sorted(teknisyenler.values()))
     if durum == "IPTAL" or uzaktan_cozum:
@@ -1409,10 +1412,15 @@ async def sure_ozeti_toplu(db: AsyncSession, so_idler: Sequence[int]) -> dict[in
         )
     ).all()
     isler = {
-        i: (d, sure)
-        for i, d, sure in (
+        i: (d, sure, gecmis)
+        for i, d, sure, gecmis in (
             await db.execute(
-                select(ServiceOrder.id, ServiceOrder.status, ServicePlan.duration_min)
+                select(
+                    ServiceOrder.id,
+                    ServiceOrder.status,
+                    ServicePlan.duration_min,
+                    ServiceOrder.gecmis_bilgi.is_not(None),
+                )
                 .outerjoin(
                     ServicePlan,
                     and_(
@@ -1491,12 +1499,13 @@ async def sure_ozeti_toplu(db: AsyncSession, so_idler: Sequence[int]) -> dict[in
     for so_id in idler:
         if so_id not in isler:
             continue
-        durum, tahmini = isler[so_id]
+        durum, tahmini, gecmis = isler[so_id]
         sure_durumu, eksikler = sure_durumu_hesapla(
             durum=durum,
             uzaktan_cozum=so_id in uzaktan,
             dahil_bolumu_olanlar=dahil_kisiler[so_id],
             teknisyenler=teknisyenler[so_id],
+            gecmis_kayit=gecmis,
         )
         kisi_saat = round(toplam_sn[so_id] / 60) if kapali_var[so_id] else None
         sonuc[so_id] = SureOzeti(
@@ -1548,6 +1557,7 @@ async def sure_eksik_kapanis_dogrula(
         and ozet.kisi_saat_dk is None
         and so.status in BEKLENMIYOR_DURUMLAR
         and so.status != "IPTAL"
+        and so.gecmis_bilgi is None
         and not await db.scalar(
             select(
                 exists().where(

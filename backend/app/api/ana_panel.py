@@ -6,7 +6,7 @@ parametrelerini doğrular ve yanıt şemasını (Türkçe alan adları) tanımla
 Yanıtta para/maliyet alanı YOKTUR (şema bunu da sabitler: yeni alan ancak
 buraya yazılarak eklenebilir).
 
-Hata kodları: bilinmeyen birim/durum grubu, ters ya da 24 aydan uzun dönem →
+Hata kodları: bilinmeyen birim/durum grubu, ters ya da 60 aydan uzun dönem →
 400; kapsam dışı birim → 403 (Servis Paneli kuralı).
 """
 

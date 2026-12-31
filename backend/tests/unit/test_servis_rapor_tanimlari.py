@@ -5,7 +5,7 @@
 - `servis_rapor.personel` yalnız SERVIS_YONETICI / SERVIS_SEF (+ADMIN);
   YONETIM'e otomatik inmez (kontrol B17: "her izin bir rolde" testi yetmez).
 - Kişisel sütun izinsiz kullanıcının şemasında HİÇ yoktur.
-- Rapor aralığı doğrulaması (ters sıra, 24 ay, geçersiz gün) ve tipli Excel
+- Rapor aralığı doğrulaması (ters sıra, 60 ay, geçersiz gün) ve tipli Excel
   (sıfırlı/19 haneli seri METİN, formül metin, adlı tablo).
 """
 
@@ -83,7 +83,7 @@ def test_gecikme_nedeni_adlari_tek_sozluk():
 
 @pytest.mark.parametrize(
     "donem",
-    ["20260331-20260301", "20240101-20260131", "20260230-20260301", "2026-03-01", "x"],
+    ["20260331-20260301", "20210101-20260131", "20260230-20260301", "2026-03-01", "x"],
 )
 def test_rapor_araligi_gecersiz(donem):
     with pytest.raises(panel.PanelHatasi):
@@ -92,7 +92,7 @@ def test_rapor_araligi_gecersiz(donem):
 
 def test_rapor_araligi_gecerli_ve_ay_ekle():
     assert panel.aralik_gunleri("20260301-20260331") == (date(2026, 3, 1), date(2026, 3, 31))
-    assert panel.donem_dogrula("20240201-20260131") == "20240201-20260131"  # 24 ay - 1 gün
+    assert panel.donem_dogrula("20210201-20260131") == "20210201-20260131"  # 60 ay - 1 gün
     assert panel.ay_ekle(date(2026, 1, 31), 1) == date(2026, 2, 28)
     assert panel.ay_ekle(date(2026, 3, 1), -3) == date(2025, 12, 1)
     assert panel.ay_ekle(date(2026, 12, 15), 1) == date(2027, 1, 15)

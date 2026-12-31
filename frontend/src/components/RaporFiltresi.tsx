@@ -11,7 +11,7 @@ import { useAuth } from "../auth/AuthContext";
  * Tarih aralığı + hazır düğmeler, tarih esası, kategori, birim (yalnız
  * kullanıcının birimleri; TÜMÜ kapsamında hepsi), durum grubu, öncelik,
  * şehir ve (isteğe bağlı) tekrar arıza penceresi. Değer URL'de tutulur;
- * doğrulama SUNUCUDADIR (katalog dışı 422, tarih sırası / 24 ay 400,
+ * doğrulama SUNUCUDADIR (katalog dışı 422, tarih sırası / 60 ay 400,
  * yetkisiz birim 403) — bileşen yalnız seçenek sunar.
  */
 /** İskelet adı (D3-S) — diğer ekranlar (Zaman Takibi) aynı tipi kullanır. */
@@ -53,12 +53,17 @@ function hazirAraliklar(): { ad: string; aralik: [Dayjs, Dayjs] }[] {
   const bugun = dayjs();
   const pazartesi = bugun.subtract((bugun.day() + 6) % 7, "day");
   const gecenAy = bugun.subtract(1, "month");
+  const gecenYil = bugun.subtract(1, "year");
   return [
     { ad: "Bugün", aralik: [bugun, bugun] },
     { ad: "Bu hafta", aralik: [pazartesi, bugun] },
     { ad: "Bu ay", aralik: [bugun.startOf("month"), bugun] },
     { ad: "Son 30 gün", aralik: [bugun.subtract(29, "day"), bugun] },
     { ad: "Geçen ay", aralik: [gecenAy.startOf("month"), gecenAy.endOf("month")] },
+    { ad: "Bu yıl", aralik: [bugun.startOf("year"), bugun] },
+    { ad: "Geçen yıl", aralik: [gecenYil.startOf("year"), gecenYil.endOf("year")] },
+    // Sunucu sınırı 60 aydır; geçmiş servis kayıtlarının tamamı bu aralıktadır.
+    { ad: "Son 5 yıl", aralik: [bugun.subtract(5, "year").add(1, "day"), bugun] },
   ];
 }
 
