@@ -60,3 +60,17 @@ Kullanıcı: "bütün geçmiş kayıtları kapat bu formlardaki". Güvenlik dosy
 ve KONTROL EDİLECEK (311) işler son gidiş tarihiyle kapanır, kalan iş notları
 durur. Haberleşme dosyasındaki 162 iş zaten kapalıydı. Bu, yukarıdaki "açık
 bırakırız" kararının yerine geçer; kod değişmedi.
+
+## Raporlar (2026-12-31)
+
+Kullanıcı: "geçmiş açtığımız işler rapora dahil edilmiyor mu, raporlama sistemine
+de dahil edelim". Geçmiş işler Servis Raporları'nda kendi tarihleriyle zaten
+sayılıyordu; ekran içinde bulunulan ayla açıldığı ve aralık 24 ayla sınırlı
+olduğu için görünmüyordu.
+
+| Konu | Karar | Gerekçe |
+|---|---|---|
+| Dönem | Azami aralık 60 ay; "Bu yıl", "Geçen yıl", "Son 5 yıl" düğmeleri. Açılıştaki dönem yine bu ay. | Kayıtlar 2023'ten başlıyor. |
+| Sayılar | Gelen, çözülen, dönem sonu açık, kırılımlar, trend ve Excel geçmiş işleri sayar. Paneldeki "Tamamlanan" da sayar; açık iş sayaçları saymaz. | Panel ile rapor aynı sayıyı versin. |
+| Tekrar ziyaret | Geçmiş işte gidiş günleri formlardan sayılır. | Bilgi formlarda var. |
+| Süre eksik, kişi-saat, çözüm süresi, SLA, tekrar arıza oranı | Geçmiş işler girmez. | 1.601 formun yalnız 160 kadarında saat var; aynı gün kapanan iş "0 saat", hepsi "süre eksik" çıkıyordu. |
