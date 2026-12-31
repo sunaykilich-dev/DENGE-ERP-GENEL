@@ -495,8 +495,8 @@ NOTLAR = (
     "Olay geçmişi olmayan göç işlerinde dönem sonu açık sayısı güncel duruma göre "
     "kurulur; geçmiş dönem değerleri değişebilir.",
     "Kâğıt formlardan aktarılan geçmiş servis kayıtları iş sayılarına, kırılımlara ve tekrar "
-    "ziyarete girer. Formların çoğunda saat yazmadığı için kişi-saat, süre eksik, çözüm süresi, SLA ve "
-    "tekrar arıza oranına girmez.",
+    "ziyarete girer. Formların çoğunda saat yazmadığı için kişi-saat, süre eksik, çözüm "
+    "süresi, SLA ve tekrar arıza oranına girmez.",
 )
 
 
